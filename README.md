@@ -64,6 +64,18 @@ opencode mcp list                 # should report cineo connected
 Copy or link `core/skills/*` into the OpenCode skills directory (or add the
 directory to `skills` in OpenCode config).
 
+## Bun (Phase 2 tooling)
+
+Bun is installed inside the project at `.bun/bin/bun` (1.4.5), not globally:
+
+```sh
+export PATH="$PWD/.bun/bin:$PATH"
+export BUN_INSTALL_CACHE_DIR="$PWD/.bun/cache"
+bun --version
+```
+
+The binary and cache are ignored by Git.
+
 ## Tests
 
 ```sh
