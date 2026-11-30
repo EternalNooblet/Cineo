@@ -1,0 +1,29 @@
+---
+import "../styles/global.css";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in · Cineo</title>
+  </head>
+  <body class="grid min-h-screen place-items-center px-6">
+    <main class="w-full max-w-md rounded-xl border border-line bg-surface-raised p-8">
+      <div class="flex items-center gap-3">
+        <span class="grid h-9 w-9 place-items-center rounded-lg bg-accent font-mono text-sm text-surface">C</span>
+        <h1 class="text-lg font-semibold">Sign in to Cineo</h1>
+      </div>
+      <p class="mt-4 text-sm text-muted">Open the bootstrap link printed by the local service:</p>
+      <pre class="mt-3 overflow-x-auto rounded-lg border border-line bg-surface px-4 py-3 font-mono text-xs text-accent">cineo serve --open</pre>
+      <p class="mt-4 text-sm text-muted">
+        Already serving? Run <code class="rounded bg-surface px-1.5 py-0.5 font-mono text-xs">cineo open</code>
+        to print a fresh sign-in link.
+      </p>
+      <a href="/" class="mt-6 inline-flex rounded-lg border border-line px-4 py-2 text-sm text-ink hover:border-accent/60 hover:text-accent">
+        Back to Cineo
+      </a>
+    </main>
+  </body>
+</html>

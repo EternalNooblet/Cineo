@@ -7,10 +7,13 @@ files keep working.
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import inspect
 import json
 import os
+import queue
+import re
 import shutil
 import sys
 import time
@@ -22,19 +25,43 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.staticfiles import StaticFiles
 
 from . import UPSTREAM_COMMIT, UPSTREAM_VERSION, VERSION
 from .auth import COOKIE_NAME, CSRF_HEADER, Auth
 from .config import Config, is_loopback_host
+from .events import EventBus, install_core_events, sse_line
+from .folders import FolderError, add_folder, list_folders, path_allowed, project_folder_name, remove_folder, resolve_folder
+from .media import MediaRefs, enrich_feed, stream_media, thumb_media
 from .state import Layout, clear_runtime, write_runtime
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SHIMS_DIR = Path(__file__).resolve().with_name("shims")
 DEFAULT_CORE_DIR = REPO_ROOT / "core"
-PUBLIC_PATHS = frozenset({"/", "/login", "/login/", "/api/health", "/api/health/core", "/api/runtime", "/api/capabilities"})
+WEB_DIST = REPO_ROOT / "web" / "dist"
+PUBLIC_PATHS = frozenset({
+    "/", "/login", "/login/", "/project", "/project/", "/jobs", "/jobs/",
+    "/media", "/media/", "/settings", "/settings/", "/api/health",
+    "/api/health/core", "/api/runtime", "/api/capabilities", "/favicon.ico",
+    "/favicon.svg",
+})
+PUBLIC_PREFIXES = ("/auth/", "/_astro/")
 STARTED_AT = datetime.now(timezone.utc).isoformat()
+
+
+class FolderAddRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    path: str = Field(min_length=1, max_length=32767)
+
+
+class BrowserProjectCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    name: str = Field(min_length=1, max_length=120)
+    folder_id: str | None = Field(default=None, max_length=64)
+    directory: str | None = Field(default=None, min_length=1, max_length=32767)
+    copy_state: dict[str, Any] | None = None
 
 
 class CoreUnavailable(RuntimeError):
@@ -135,6 +162,9 @@ def create_app(
     from .mcp import create_mcp_runtime
 
     mcp_runtime = create_mcp_runtime(cfg, core)
+    bus = EventBus()
+    media_refs = MediaRefs()
+    install_core_events(getattr(core, "film_events", None), bus)
 
     auth = Auth(layout)
     auth.token  # create the bearer token file at startup, mode 0600
@@ -151,6 +181,8 @@ def create_app(
         "auth": auth,
         "core": core,
         "mcp": mcp_runtime,
+        "bus": bus,
+        "media_refs": media_refs,
         "started_at": STARTED_AT,
         "testing": testing,
     }
@@ -162,6 +194,10 @@ def create_app(
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        if request.scope.get("path") == "/mcp":
+            # Starlette Mount matches the trailing-slash form; keep the MCP
+            # client's exact /mcp URL working without a redirect.
+            request.scope["path"] = "/mcp/"
         host = request.headers.get("host")
         if not Auth.host_allowed(host, allowed_hosts):
             return _error("invalid_host", "Cineo only answers on loopback", 400)
@@ -170,7 +206,7 @@ def create_app(
         cookie_ok = auth.validate_session(cookie)
         request.state.cineo_auth = "bearer" if bearer else ("cookie" if cookie_ok else None)
         path = request.url.path
-        public = path in PUBLIC_PATHS or path.startswith("/auth/")
+        public = path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES)
         if not public and not (bearer or cookie_ok):
             return _error("unauthorized", "Sign in through the bootstrap URL printed by cineo serve", 401)
         if request.method not in ("GET", "HEAD", "OPTIONS") and cookie_ok and not bearer:
@@ -264,13 +300,113 @@ def create_app(
                     "endpoint": "/mcp"},
         }
 
+    @app.get("/events")
+    async def events(request: Request) -> Response:
+        async def stream():
+            q = bus.subscribe()
+            try:
+                yield "retry: 3000\n\n"
+                yield sse_line("hello", bus.hello_payload())
+                last = time.monotonic()
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        event, payload = q.get_nowait()
+                    except queue.Empty:
+                        if time.monotonic() - last >= 15:
+                            yield ": keepalive\n\n"
+                            last = time.monotonic()
+                        await asyncio.sleep(0.25)
+                        continue
+                    yield sse_line(event, payload)
+            finally:
+                bus.unsubscribe(q)
+
+        return StreamingResponse(stream(), media_type="text/event-stream", headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        })
+
+    @app.get("/media/thumb")
+    async def media_thumb(ref: str = "") -> Response:
+        return await thumb_media(core, media_refs, ref)
+
+    @app.api_route("/media/stream", methods=["GET", "HEAD"])
+    async def media_stream(request: Request, ref: str = "") -> Response:
+        return await stream_media(core, media_refs, request, ref)
+
+    @app.get("/api/folders")
+    async def folders_list() -> dict[str, Any]:
+        return {"folders": list_folders(cfg)}
+
+    @app.post("/api/folders")
+    async def folders_add(request: Request, body: FolderAddRequest) -> Any:
+        if getattr(request.state, "cineo_auth", None) != "cookie":
+            return _error("artist_only", "Folder approval is the artist's action in the browser", 403)
+        try:
+            folder = add_folder(cfg, body.path)
+        except FolderError as exc:
+            return _error("folder_invalid", str(exc), 422)
+        return {"ok": True, "folder": folder}
+
+    @app.delete("/api/folders/{folder_id}")
+    async def folders_remove(request: Request, folder_id: str) -> Any:
+        if getattr(request.state, "cineo_auth", None) != "cookie":
+            return _error("artist_only", "Folder approval is the artist's action in the browser", 403)
+        if not remove_folder(cfg, folder_id):
+            return _error("folder_not_found", "That approved folder was not found", 404)
+        return {"ok": True}
+
+    @app.post("/api/projects/create")
+    async def browser_project_create(request: Request, body: BrowserProjectCreateRequest) -> Any:
+        if getattr(request.state, "cineo_auth", None) != "cookie":
+            return _error("artist_only", "Create projects from the browser with a session", 403)
+        if body.folder_id:
+            try:
+                folder = resolve_folder(cfg, body.folder_id)
+            except FolderError as exc:
+                return _error("folder_unavailable", str(exc), 422)
+            target = folder / project_folder_name(body.name)
+            try:
+                target.mkdir(parents=False, exist_ok=True)
+            except OSError:
+                return _error("folder_invalid", "The project folder could not be created", 422)
+        elif body.directory:
+            target = Path(body.directory).expanduser()
+            if not path_allowed(cfg, target):
+                return _error("folder_not_approved", "Choose one of the approved folders", 403)
+        else:
+            return _error("folder_required", "folder_id or directory is required", 422)
+        request_model = core.ProjectCreateRequest(directory=str(target), name=body.name)
+        if body.copy_state is not None:
+            request_model = request_model.model_copy(update={"copy_state": body.copy_state})
+        result = core.projects_create(request_model)
+        if inspect.isawaitable(result):
+            result = await result
+        return result
+
+    @app.get("/api/projects/{project_id}/media")
+    async def project_media(project_id: str, limit: int = 200, kind: str = "all") -> Any:
+        if not re.fullmatch(r"prj_[0-9a-f]{32}", project_id):
+            return _error("invalid_project", "Invalid project ID", 422)
+        return await enrich_feed(core, mcp_runtime, media_refs, project_id,
+                                 limit=max(1, min(limit, 500)), kind=kind)
+
     @app.get("/", response_class=HTMLResponse)
-    async def index(request: Request) -> str:
+    async def index(request: Request) -> Any:
+        page = WEB_DIST / "index.html"
+        if page.is_file():
+            return FileResponse(page, media_type="text/html")
         return _root_page(request.state.cineo_auth is not None)
 
     @app.get("/login", response_class=HTMLResponse)
     @app.get("/login/", response_class=HTMLResponse)
-    async def login() -> str:
+    async def login() -> Any:
+        page = WEB_DIST / "login" / "index.html"
+        if page.is_file():
+            return FileResponse(page, media_type="text/html")
         return (
             "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Cineo sign in</title></head>"
             "<body style='font:15px/1.5 system-ui,sans-serif;max-width:40rem;margin:4rem auto;background:#111315;color:#e7e5e2'>"
@@ -304,7 +440,7 @@ def create_app(
     app.include_router(core.router, prefix="/api")
     app.mount("/mcp", mcp_runtime.mount)
 
-    dist = REPO_ROOT / "web" / "dist"
+    dist = WEB_DIST
     if dist.is_dir():
         app.mount("/", StaticFiles(directory=str(dist), html=True), name="web")
 

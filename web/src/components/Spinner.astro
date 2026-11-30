@@ -1,0 +1,11 @@
+---
+interface Props {
+  label?: string;
+}
+const { label = "Loading" } = Astro.props;
+---
+
+<div class="flex items-center gap-3 text-sm text-muted" role="status">
+  <span class="h-4 w-4 animate-spin rounded-full border-2 border-line border-t-accent"></span>
+  <span>{label}</span>
+</div>

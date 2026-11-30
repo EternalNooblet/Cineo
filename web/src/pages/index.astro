@@ -1,0 +1,51 @@
+---
+import Shell from "../layouts/Shell.astro";
+---
+
+<Shell title="Projects" active="projects">
+  <section class="space-y-6">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="text-xs uppercase tracking-[0.18em] text-muted">Control room</p>
+        <h1 class="mt-1 text-2xl font-semibold tracking-tight">Projects</h1>
+      </div>
+      <button id="refresh-projects" class="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:border-accent/60 hover:text-ink">
+        Refresh
+      </button>
+    </div>
+
+    <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <div class="rounded-xl border border-line bg-surface-raised p-5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-medium">Recent</h2>
+          <span id="project-count" class="font-mono text-xs text-muted"></span>
+        </div>
+        <div id="project-list" class="mt-4 grid gap-2">
+          <p class="text-sm text-muted">Loading projects…</p>
+        </div>
+      </div>
+
+      <div class="rounded-xl border border-line bg-surface-raised p-5">
+        <h2 class="text-sm font-medium">New project</h2>
+        <form id="create-project" class="mt-4 space-y-3">
+          <label class="block text-xs text-muted" for="new-project-name">Name</label>
+          <input id="new-project-name" name="name" required maxlength="120" placeholder="A new film"
+            class="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-accent" />
+          <label class="block text-xs text-muted" for="folder-select">Approved folder</label>
+          <select id="folder-select" name="folder_id"
+            class="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-accent"></select>
+          <p id="folder-hint" class="text-xs text-muted"></p>
+          <button id="create-project-button" type="submit"
+            class="w-full rounded-lg bg-accent px-3 py-2 text-sm font-medium text-surface hover:opacity-90 disabled:opacity-50">
+            Create project
+          </button>
+        </form>
+      </div>
+    </div>
+  </section>
+</Shell>
+
+<script>
+  import { initProjects } from "../scripts/projects";
+  initProjects();
+</script>

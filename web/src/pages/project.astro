@@ -1,0 +1,65 @@
+---
+import Shell from "../layouts/Shell.astro";
+---
+
+<Shell title="Project" active="projects">
+  <section class="space-y-6">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="text-xs uppercase tracking-[0.18em] text-muted">Project brief</p>
+        <h1 id="brief-title" class="mt-1 text-2xl font-semibold tracking-tight">Project</h1>
+        <p id="brief-subtitle" class="mt-1 text-sm text-muted">Read the current project state, script, jobs and media.</p>
+      </div>
+      <button id="refresh-project" class="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:border-accent/60 hover:text-ink">
+        Refresh
+      </button>
+    </div>
+
+    <div id="brief-body" class="space-y-6">
+      <div id="project-summary" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"></div>
+
+      <div class="grid gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(20rem,0.65fr)]">
+        <div class="rounded-xl border border-line bg-surface-raised p-5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-medium">Script</h2>
+            <span id="script-revision" class="font-mono text-xs text-muted"></span>
+          </div>
+          <div id="script-scenes" class="scrollbar-thin mt-4 max-h-[34rem] space-y-2 overflow-y-auto pr-1">
+            <p class="text-sm text-muted">Loading script…</p>
+          </div>
+        </div>
+        <div class="space-y-6">
+          <div class="rounded-xl border border-line bg-surface-raised p-5">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-medium">Jobs</h2>
+              <a href="/jobs/" class="text-xs text-muted hover:text-accent">All jobs</a>
+            </div>
+            <div id="project-jobs" class="mt-4 space-y-2"></div>
+          </div>
+          <div class="rounded-xl border border-line bg-surface-raised p-5">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-medium">Recent media</h2>
+              <a href="/media/" class="text-xs text-muted hover:text-accent">All media</a>
+            </div>
+            <div id="project-media" class="mt-4 grid grid-cols-2 gap-2"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="project-empty" class="hidden"></div>
+  </section>
+</Shell>
+
+<dialog id="media-dialog" class="w-[min(64rem,calc(100vw-2rem))] rounded-xl border border-line bg-surface-raised p-0 text-ink backdrop:bg-black/70">
+  <div class="flex items-center justify-between border-b border-line px-4 py-3">
+    <h2 id="media-title" class="text-sm font-medium">Media</h2>
+    <button id="media-close" class="rounded-md border border-line px-3 py-1.5 text-xs text-muted hover:text-ink">Close</button>
+  </div>
+  <div id="media-body" class="grid max-h-[75vh] place-items-center overflow-auto bg-black/40 p-3"></div>
+</dialog>
+
+<script>
+  import { initProject } from "../scripts/project";
+  initProject();
+</script>

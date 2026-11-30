@@ -1,0 +1,10 @@
+---
+interface Props {
+  message?: string;
+}
+const { message = "Loading media…" } = Astro.props;
+---
+
+<div id="media-grid" class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+  <p class="col-span-full text-sm text-muted">{message}</p>
+</div>

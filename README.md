@@ -1,36 +1,36 @@
 # Cineo
 
 Cineo is the standalone local build of Continuo: one process serves the existing
-Python core, the MCP surface, and (in Phase 2) a browser control room.
+Python core, the MCP surface, and the browser control room.
 
 This repository is a hard fork. The upstream core lives in `core/` as a
 documented snapshot; see `UPSTREAM.md` for the exact mapping. It is a derivative
 work under the upstream MIT license.
 
-## Phase 1 status
+## Phase 2 status
 
 Done and verified:
 
-- MCP streamable HTTP at `/mcp`, protected by the same bearer token as the CLI.
-- All 201 headless route tools exposed, plus 7 composites: `brief`, `wait`,
-  `script_apply`, `media_import`, `export`, `artifact_path`, `help`.
-- Compact tool descriptions and annotations; full documentation is available
-  through `cineo://docs/tools/<name>` and `help`.
-- `full` and `core` profiles (`CINEO_MCP_PROFILE=full|core`).
-- Resources for capabilities, projects, jobs, project brief/script/timeline,
-  media refs, tool docs, bundled skills, and the tool catalog.
-- Bundled skills under `core/skills/`.
-- `cineo mcp-config` prints the OpenCode config block.
-- Phase 0 still works: loopback auth, CSRF, state, project create/list, health,
-  single-instance lock, and clean shutdown.
+- Astro control room (Projects, project brief, Jobs, Media, Settings, Sign in)
+  with Tailwind 4 and vanilla TypeScript, built by Bun.
+- Projects can be created inside approved folders; folder add/remove is a
+  browser action in Settings.
+- Project brief shows project state, read-only script scenes, jobs and media.
+- Jobs page shows live state counts and progress.
+- Media page filters by kind and plays pictures, clips and sounds in-page.
+- `/media/stream` supports HTTP Range and HEAD; `/media/thumb` serves cached
+  thumbnails.
+- `/events` SSE carries the core `jobs.changed`, `media.changed`,
+  `project.changed`, `script.changed`, `timeline.changed` and `shoot.changed`
+  events; the client falls back to 5-second polling.
+- Static `web/dist` is served by FastAPI; assets are public, APIs stay behind
+  the session cookie or bearer token.
+- Phase 1 MCP remains: 201 route tools, 7 composites, resources, skills, and
+  OpenCode config.
 
-MCP wire names are unprefixed (`projects_list`); OpenCode exposes them as
-`cineo_projects_list`. The full profile lists 201 route tools and costs more
-context; use `CINEO_MCP_PROFILE=core` for about 45 high-value tools.
-
-Not in Phase 1: folder routes, media streaming, SSE, the Astro UI, and the
-standalone caller principal. Those are later phases in
-`docs/cineo-local-plan-astro.md`.
+Not in Phase 2: general generation forms, full script editing, timeline editing,
+deliver/QC screens, uploads, and the standalone caller principal. Those are later
+phases in `docs/cineo-local-plan-astro.md`.
 
 ## Run
 
@@ -48,9 +48,25 @@ to point at another checkout.
 .venv/bin/python -m local.cineo open          # fresh sign-in link
 .venv/bin/python -m local.cineo doctor        # Python, ffmpeg, ComfyUI, state, port
 .venv/bin/python -m local.cineo token         # bearer token
+.venv/bin/python -m local.cineo folders list  # approved folders
 .venv/bin/python -m local.cineo mcp-config    # OpenCode MCP block
 .venv/bin/python -m local.cineo migrate --from ~/.hermes
 ```
+
+## Web build
+
+The browser app lives in `web/` and builds to `web/dist`:
+
+```sh
+cd web
+BUN_INSTALL_CACHE_DIR=../.bun/cache ../.bun/bin/bun install
+BUN_INSTALL_CACHE_DIR=../.bun/cache ../.bun/bin/bun run check
+BUN_INSTALL_CACHE_DIR=../.bun/cache ../.bun/bin/bun run build
+```
+
+Rebuild after changing `web/`; `cineo serve` serves the current `web/dist`.
+For development, `bun run dev` proxies `/api`, `/events`, `/media` and `/mcp`
+to `http://127.0.0.1:8765`.
 
 ## OpenCode
 
@@ -82,10 +98,11 @@ The binary and cache are ignored by Git.
 .venv/bin/python -m pytest tests -q
 ```
 
-The suite covers the MCP handshake, bearer rejection, all 201 tools, composites,
-resources, a sample-film script/timeline/export flow, artifact paths, and the
-Phase 0 auth/state behavior. FastAPI is pinned to 0.130.0 because newer releases
-wrap included routers and break the core's flat tool catalog; see `UPSTREAM.md`.
+The suite covers the Phase 0 auth/state behavior, the MCP handshake and all 201
+tools, a sample-film script/timeline/export flow, folders, the static pages,
+media refs, thumbnails, and HTTP Range streaming. FastAPI is pinned to 0.130.0
+because newer releases wrap included routers and break the core's flat tool
+catalog; see `UPSTREAM.md`.
 
 ## Versioning
 
@@ -108,7 +125,9 @@ tagged `vX.Y.Z`. Commit subjects use `feat:`, `fix:`, `docs:`, `test:`,
 
 ```text
 core/           ported upstream dashboard and agent_tools (see UPSTREAM.md)
-local/cineo/    standalone package: app, auth, config, state, CLI, shims
-tests/          Phase 0 smoke suite
+local/cineo/    standalone package: app, auth, config, state, folders, media,
+                events, MCP, CLI, shims
+web/            Astro + Tailwind + vanilla TypeScript control room
+tests/          Phase 0–2 suites
 docs/           plans and audit evidence
 ```

@@ -23,6 +23,7 @@
 |---|---|---|---|
 | 2026-11-30 | 1.2.2 / 0b72b1f | initial port | Phase 0 baseline |
 | 2026-11-30 | 1.2.2 / 0b72b1f | Phase 1 | skills ported; MCP surface added locally |
+| 2026-11-30 | 1.2.2 / 0b72b1f | Phase 2 | browser control room, folders, media refs, SSE added locally |
 
 ## Rejected or deferred upstream files
 
@@ -39,6 +40,10 @@
 | local/cineo/app.py | standalone FastAPI composition |
 | local/cineo/mcp.py | MCP server, dispatch, composites and resources |
 | local/cineo/catalog.py | compact tool catalog and annotations |
+| local/cineo/folders.py | approved-folder management |
+| local/cineo/media.py | opaque media refs, thumbnails, Range streaming |
+| local/cineo/events.py | SSE bus bridged from core film events |
+| web/ | Astro control room |
 | local/cineo/auth.py | loopback cookie/bearer auth |
 | local/cineo/config.py | CINEO_HOME config |
 | local/cineo/state.py | state layout, runtime file, single-instance lock, migration |

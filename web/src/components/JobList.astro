@@ -1,0 +1,10 @@
+---
+interface Props {
+  limit?: number;
+}
+const { limit = 50 } = Astro.props;
+---
+
+<div id="job-list" data-limit={limit} class="grid gap-2">
+  <p class="text-sm text-muted">Loading jobs…</p>
+</div>

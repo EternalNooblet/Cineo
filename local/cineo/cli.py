@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import secrets
@@ -17,6 +18,7 @@ from pathlib import Path
 from . import UPSTREAM_COMMIT, UPSTREAM_VERSION, VERSION
 from .auth import Auth
 from .config import Config, atomic_write, is_loopback_host
+from .folders import FolderError, add_folder, list_folders, remove_folder
 from .state import AlreadyRunning, Layout, SingleInstanceLock, StateError, clear_runtime, migrate, read_runtime
 
 
@@ -233,6 +235,33 @@ def cmd_migrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_folders(args: argparse.Namespace) -> int:
+    config = Config.load(args.home)
+    if args.folders_command == "list":
+        folders = list_folders(config)
+        paths = {}
+        for path in config.data.get("folders", []):
+            if isinstance(path, str):
+                paths[hashlib.sha256(path.encode("utf-8")).hexdigest()[:12]] = path
+        for folder in folders:
+            print(f"{folder['id']}\t{folder['name']}\t{'ok' if folder['available'] else 'missing'}\t{paths.get(folder['id'], '')}")
+        return 0
+    if args.folders_command == "add":
+        try:
+            folder = add_folder(config, args.path)
+        except FolderError as exc:
+            print(f"folder refused: {exc}", file=sys.stderr)
+            return 1
+        print(f"{folder['id']}\t{folder['name']}")
+        return 0
+    if args.folders_command == "remove":
+        if not remove_folder(config, args.folder_id):
+            print("folder not found", file=sys.stderr)
+            return 1
+        return 0
+    return 2
+
+
 def cmd_mcp_config(args: argparse.Namespace) -> int:
     config = Config.load(args.home)
     layout = _layout(config)
@@ -292,6 +321,17 @@ def build_parser() -> argparse.ArgumentParser:
     migrate_cmd = sub.add_parser("migrate", help="copy legacy state into CINEO_HOME")
     migrate_cmd.add_argument("--from", dest="source", required=True)
     migrate_cmd.set_defaults(func=cmd_migrate)
+
+    folders = sub.add_parser("folders", help="manage approved folders")
+    folders_sub = folders.add_subparsers(dest="folders_command", required=True)
+    folders_list = folders_sub.add_parser("list")
+    folders_list.set_defaults(func=cmd_folders)
+    folders_add = folders_sub.add_parser("add")
+    folders_add.add_argument("path")
+    folders_add.set_defaults(func=cmd_folders)
+    folders_remove = folders_sub.add_parser("remove")
+    folders_remove.add_argument("folder_id")
+    folders_remove.set_defaults(func=cmd_folders)
 
     mcp_config = sub.add_parser("mcp-config", help="print the OpenCode MCP config block")
     mcp_config.set_defaults(func=cmd_mcp_config)

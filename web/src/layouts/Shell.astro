@@ -1,0 +1,82 @@
+---
+import "../styles/global.css";
+import ProjectBar from "../components/ProjectBar.astro";
+
+interface Props {
+  title: string;
+  active?: string;
+}
+
+const { title, active = "" } = Astro.props;
+const nav = [
+  { key: "projects", label: "Projects", href: "/" },
+  { key: "jobs", label: "Jobs", href: "/jobs/" },
+  { key: "media", label: "Media", href: "/media/" },
+  { key: "settings", label: "Settings", href: "/settings/" }
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>{title} · Cineo</title>
+  </head>
+  <body class="bg-surface text-ink">
+    <div class="min-h-screen lg:flex">
+      <aside class="flex w-full shrink-0 flex-col border-b border-line bg-surface-raised px-4 py-4 lg:min-h-screen lg:w-56 lg:border-b-0 lg:border-r lg:px-3 lg:py-6">
+        <a href="/" class="flex items-center gap-3 px-2 text-lg font-semibold tracking-tight">
+          <span class="grid h-8 w-8 place-items-center rounded-lg bg-accent font-mono text-sm text-surface">C</span>
+          Cineo
+        </a>
+        <nav class="mt-6 flex gap-1 overflow-x-auto lg:flex-col" aria-label="Main">
+          {
+            nav.map((item) => (
+              <a
+                href={item.href}
+                data-nav={item.key}
+                class:list={[
+                  "rounded-lg px-3 py-2 text-sm transition-colors",
+                  active === item.key
+                    ? "bg-surface-soft text-ink"
+                    : "text-muted hover:bg-surface-soft hover:text-ink"
+                ]}
+              >
+                {item.label}
+              </a>
+            ))
+          }
+        </nav>
+        <div class="mt-auto hidden gap-3 px-2 pt-8 text-xs text-muted lg:grid">
+          <div class="flex items-center gap-2">
+            <span id="mcp-dot" class="inline-block h-2 w-2 rounded-full bg-muted"></span>
+            <span id="mcp-status">MCP …</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="comfy-dot" class="inline-block h-2 w-2 rounded-full bg-muted"></span>
+            <span id="comfy-status">ComfyUI …</span>
+          </div>
+          <div class="pt-2 font-mono text-[11px] text-muted/70" id="app-version">Cineo</div>
+        </div>
+      </aside>
+
+      <div class="flex min-h-screen min-w-0 flex-1 flex-col">
+        <ProjectBar />
+        <main class="mx-auto w-full max-w-7xl flex-1 px-4 py-6 lg:px-8 lg:py-8">
+          <slot />
+        </main>
+        <footer class="mx-auto flex w-full max-w-7xl items-center justify-between gap-4 px-4 pb-5 text-xs text-muted lg:px-8">
+          <span>Local only · <span id="footer-mcp">MCP …</span></span>
+          <span class="font-mono" id="footer-session"></span>
+        </footer>
+      </div>
+    </div>
+    <div id="toasts" class="pointer-events-none fixed bottom-5 right-5 z-50 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"></div>
+    <script>
+      import { initShell } from "../scripts/app";
+      initShell();
+    </script>
+  </body>
+</html>

@@ -65,11 +65,18 @@ def test_bootstrap_is_single_use_and_sets_cookie(app):
 
 
 def test_create_and_list_project(signed_in, tmp_path):
-    project_dir = tmp_path / "film"
-    project_dir.mkdir()
+    folder = tmp_path / "films"
+    folder.mkdir()
+    added = signed_in.post(
+        "/api/folders",
+        json={"path": str(folder)},
+        headers={"X-Cineo-CSRF": "1", "Origin": "http://testserver"},
+    )
+    assert added.status_code == 200, added.text
+    folder_id = added.json()["folder"]["id"]
     created = signed_in.post(
         "/api/projects/create",
-        json={"directory": str(project_dir), "name": "Phase Zero"},
+        json={"name": "Phase Zero", "folder_id": folder_id},
         headers={"X-Cineo-CSRF": "1", "Origin": "http://testserver"},
     )
     assert created.status_code == 200, created.text

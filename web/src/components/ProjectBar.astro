@@ -1,0 +1,30 @@
+---
+const projectHref = "/project/";
+---
+
+<header class="sticky top-0 z-20 border-b border-line bg-surface/90 backdrop-blur">
+  <div class="mx-auto flex w-full max-w-7xl flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between lg:px-8">
+    <div class="min-w-0">
+      <div class="flex items-baseline gap-2">
+        <a href={projectHref} id="project-link" class="truncate text-sm font-medium text-ink hover:text-accent">
+          No project
+        </a>
+        <span id="project-revision" class="hidden rounded-full border border-line px-2 py-0.5 font-mono text-[11px] text-muted"></span>
+      </div>
+      <p id="project-context" class="truncate text-xs text-muted">Choose a project to begin.</p>
+    </div>
+    <div class="flex items-center gap-3 text-xs text-muted">
+      <span class="inline-flex items-center gap-1.5">
+        <span id="bar-comfy-dot" class="inline-block h-2 w-2 rounded-full bg-muted"></span>
+        <span id="bar-comfy">ComfyUI</span>
+      </span>
+      <span class="inline-flex items-center gap-1.5">
+        <span id="bar-mcp-dot" class="inline-block h-2 w-2 rounded-full bg-muted"></span>
+        <span id="bar-mcp">MCP</span>
+      </span>
+      <a href="/settings/" class="rounded-md border border-line px-2.5 py-1.5 text-ink hover:border-accent/60 hover:text-accent">
+        Settings
+      </a>
+    </div>
+  </div>
+</header>

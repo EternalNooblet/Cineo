@@ -1,0 +1,40 @@
+---
+import Shell from "../layouts/Shell.astro";
+---
+
+<Shell title="Media" active="media">
+  <section class="space-y-6">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="text-xs uppercase tracking-[0.18em] text-muted">Project library</p>
+        <h1 class="mt-1 text-2xl font-semibold tracking-tight">Media</h1>
+        <p id="media-subtitle" class="mt-1 text-sm text-muted">Pictures, clips and sounds owned by the selected project.</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button data-kind="all" class="media-filter rounded-lg border border-accent/60 bg-accent/10 px-3 py-2 text-sm text-accent">All</button>
+        <button data-kind="image" class="media-filter rounded-lg border border-line px-3 py-2 text-sm text-muted hover:text-ink">Images</button>
+        <button data-kind="video" class="media-filter rounded-lg border border-line px-3 py-2 text-sm text-muted hover:text-ink">Clips</button>
+        <button data-kind="audio" class="media-filter rounded-lg border border-line px-3 py-2 text-sm text-muted hover:text-ink">Sound</button>
+      </div>
+    </div>
+    <div class="rounded-xl border border-line bg-surface-raised p-4">
+      <div id="media-grid-page" class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+        <p class="col-span-full text-sm text-muted">Loading media…</p>
+      </div>
+    </div>
+    <div id="media-empty" class="hidden"></div>
+  </section>
+</Shell>
+
+<dialog id="media-dialog" class="w-[min(64rem,calc(100vw-2rem))] rounded-xl border border-line bg-surface-raised p-0 text-ink backdrop:bg-black/70">
+  <div class="flex items-center justify-between border-b border-line px-4 py-3">
+    <h2 id="media-title" class="text-sm font-medium">Media</h2>
+    <button id="media-close" class="rounded-md border border-line px-3 py-1.5 text-xs text-muted hover:text-ink">Close</button>
+  </div>
+  <div id="media-body" class="grid max-h-[75vh] place-items-center overflow-auto bg-black/40 p-3"></div>
+</dialog>
+
+<script>
+  import { initMedia } from "../scripts/media";
+  initMedia();
+</script>

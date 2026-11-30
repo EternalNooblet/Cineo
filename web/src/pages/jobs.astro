@@ -1,0 +1,30 @@
+---
+import Shell from "../layouts/Shell.astro";
+---
+
+<Shell title="Jobs" active="jobs">
+  <section class="space-y-6">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="text-xs uppercase tracking-[0.18em] text-muted">Project queue</p>
+        <h1 class="mt-1 text-2xl font-semibold tracking-tight">Jobs</h1>
+        <p id="jobs-subtitle" class="mt-1 text-sm text-muted">Image, video and delivery work for the selected project.</p>
+      </div>
+      <button id="refresh-jobs" class="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:border-accent/60 hover:text-ink">
+        Refresh
+      </button>
+    </div>
+    <div id="job-counts" class="flex flex-wrap gap-2"></div>
+    <div class="rounded-xl border border-line bg-surface-raised p-4">
+      <div id="jobs-list" class="space-y-2">
+        <p class="text-sm text-muted">Loading jobs…</p>
+      </div>
+    </div>
+    <div id="jobs-empty" class="hidden"></div>
+  </section>
+</Shell>
+
+<script>
+  import { initJobs } from "../scripts/jobs";
+  initJobs();
+</script>

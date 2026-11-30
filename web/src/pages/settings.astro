@@ -1,0 +1,78 @@
+---
+import Shell from "../layouts/Shell.astro";
+---
+
+<Shell title="Settings" active="settings">
+  <section class="space-y-6">
+    <div>
+      <p class="text-xs uppercase tracking-[0.18em] text-muted">Local service</p>
+      <h1 class="mt-1 text-2xl font-semibold tracking-tight">Settings</h1>
+      <p class="mt-1 text-sm text-muted">Engine address, approved folders and the MCP surface.</p>
+    </div>
+
+    <div class="grid gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(20rem,0.8fr)]">
+      <form id="engine-settings" class="rounded-xl border border-line bg-surface-raised p-5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-medium">ComfyUI</h2>
+          <span id="comfy-state" class="font-mono text-xs text-muted"></span>
+        </div>
+        <p id="comfy-source" class="mt-1 text-xs text-muted"></p>
+        <div class="mt-4 grid gap-3 sm:grid-cols-2">
+          <label class="block text-xs text-muted sm:col-span-2">Address
+            <input id="comfy-url" name="comfy_url" placeholder="http://127.0.0.1:8188"
+              class="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink outline-none focus:border-accent" />
+          </label>
+          <label class="block text-xs text-muted">ComfyUI folder
+            <input id="comfy-root" name="comfy_root" placeholder="/path/to/ComfyUI"
+              class="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink outline-none focus:border-accent" />
+          </label>
+          <label class="block text-xs text-muted">Models folder
+            <input id="comfy-models" name="comfy_models" placeholder="/path/to/models"
+              class="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink outline-none focus:border-accent" />
+          </label>
+          <label class="block text-xs text-muted">Free models after (minutes)
+            <input id="unload-minutes" name="unload_after_minutes" type="number" min="0" max="1440" step="1"
+              class="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink outline-none focus:border-accent" />
+          </label>
+        </div>
+        <button type="submit" class="mt-4 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-surface hover:opacity-90">
+          Save engine settings
+        </button>
+      </form>
+
+      <div class="space-y-6">
+        <div class="rounded-xl border border-line bg-surface-raised p-5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-medium">Approved folders</h2>
+            <span id="folder-count" class="font-mono text-xs text-muted"></span>
+          </div>
+          <div id="folder-list" class="mt-3 space-y-2">
+            <p class="text-sm text-muted">Loading folders…</p>
+          </div>
+          <form id="add-folder" class="mt-4 flex gap-2">
+            <input id="folder-path" placeholder="/absolute/local/folder"
+              class="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-accent" />
+            <button type="submit" class="rounded-lg border border-line px-3 py-2 text-sm text-ink hover:border-accent/60 hover:text-accent">Add</button>
+          </form>
+          <p class="mt-2 text-xs text-muted">Projects are created inside an approved folder. The browser never sees the full path.</p>
+        </div>
+
+        <div class="rounded-xl border border-line bg-surface-raised p-5">
+          <h2 class="text-sm font-medium">MCP</h2>
+          <dl class="mt-3 space-y-2 text-sm">
+            <div class="flex justify-between gap-3"><dt class="text-muted">Endpoint</dt><dd class="font-mono text-xs" id="mcp-endpoint">/mcp</dd></div>
+            <div class="flex justify-between gap-3"><dt class="text-muted">Profile</dt><dd class="font-mono text-xs" id="mcp-profile">—</dd></div>
+            <div class="flex justify-between gap-3"><dt class="text-muted">Tools</dt><dd class="font-mono text-xs" id="mcp-tools">—</dd></div>
+            <div class="flex justify-between gap-3"><dt class="text-muted">Token</dt><dd class="text-xs" id="mcp-token">Stored on disk, never shown</dd></div>
+          </dl>
+        </div>
+      </div>
+    </div>
+    <div id="settings-empty" class="hidden"></div>
+  </section>
+</Shell>
+
+<script>
+  import { initSettings } from "../scripts/settings";
+  initSettings();
+</script>

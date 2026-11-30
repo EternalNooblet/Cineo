@@ -6,6 +6,7 @@ __pycache__/
 *.egg-info/
 node_modules/
 web/dist/
+web/.astro/
 runtime/
 logs/
 config.json

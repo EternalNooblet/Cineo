@@ -1,0 +1,19 @@
+---
+interface Props {
+  title: string;
+  body: string;
+  href?: string;
+  action?: string;
+}
+const { title, body, href, action } = Astro.props;
+---
+
+<div class="rounded-xl border border-dashed border-line bg-surface-raised/60 p-10 text-center">
+  <p class="text-sm font-medium text-ink">{title}</p>
+  <p class="mx-auto mt-2 max-w-md text-sm text-muted">{body}</p>
+  {href && action && (
+    <a href={href} class="mt-5 inline-flex rounded-lg bg-accent px-4 py-2 text-sm font-medium text-surface hover:opacity-90">
+      {action}
+    </a>
+  )}
+</div>

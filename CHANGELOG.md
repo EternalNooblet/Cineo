@@ -4,6 +4,29 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-11-30
+
+### Added
+
+- Astro 7 control room with Tailwind 4 and vanilla TypeScript, built by Bun.
+- Projects page: recent projects, approved-folder selection, project creation.
+- Project brief page: state, read-only script scenes, jobs and recent media.
+- Jobs page with live state counts and progress.
+- Media page with kind filters, thumbnails, and in-page playback.
+- Settings page for ComfyUI address/folders, approved folders, and MCP facts.
+- `/events` SSE bus bridged from the core film events, with browser fallback
+  polling.
+- `/media/stream` with HTTP Range and HEAD support, and `/media/thumb`.
+- `/api/folders` and a browser-only project-create path restricted to approved
+  folders.
+- `cineo folders list|add|remove`.
+
+### Changed
+
+- Static pages are served from `web/dist` by the same FastAPI process.
+- `/mcp` accepts the exact client URL despite Starlette's trailing-slash mount
+  behaviour.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added
@@ -58,5 +81,6 @@ All notable changes to Cineo are recorded here. The format follows
 - State, config, token, and runtime files are written atomically with private
   modes.
 
+[0.3.0]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.3.0
 [0.2.0]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.2.0
 [0.1.0]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.1.0
