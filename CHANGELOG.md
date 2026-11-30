@@ -4,6 +4,14 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-11-30
+
+### Fixed
+
+- The project brief page read the screenplay from the wrong path; it now uses
+  `/api/projects/script/read`, so scenes render and MCP script edits appear in
+  the browser.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added
@@ -81,6 +89,7 @@ All notable changes to Cineo are recorded here. The format follows
 - State, config, token, and runtime files are written atomically with private
   modes.
 
+[0.3.1]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.3.1
 [0.3.0]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.3.0
 [0.2.0]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.2.0
 [0.1.0]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.1.0

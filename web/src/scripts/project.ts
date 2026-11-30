@@ -211,7 +211,7 @@ async function load(): Promise<void> {
         method: "POST",
         body: JSON.stringify({ project_ref: { project_id: pid } })
       }),
-      api<ScriptData>("/api/script/read", {
+      api<ScriptData>("/api/projects/script/read", {
         method: "POST",
         body: JSON.stringify({ project_ref: { project_id: pid }, view: "structured" })
       }),
