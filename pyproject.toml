@@ -1,6 +1,6 @@
 [project]
 name = "cineo-local"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cineo standalone local service (Phase 0)"
 requires-python = ">=3.11"
 dependencies = [
@@ -12,6 +12,7 @@ dependencies = [
   "pydantic>=2",
   "starlette",
   "httpx",
+  "mcp==2.3.0",
   "numpy",
   "librosa",
   "soundfile",

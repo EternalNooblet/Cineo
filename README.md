@@ -1,29 +1,36 @@
 # Cineo
 
 Cineo is the standalone local build of Continuo: one process serves the existing
-Python core, a browser surface, and (in Phase 1) MCP.
+Python core, the MCP surface, and (in Phase 2) a browser control room.
 
 This repository is a hard fork. The upstream core lives in `core/` as a
 documented snapshot; see `UPSTREAM.md` for the exact mapping. It is a derivative
 work under the upstream MIT license.
 
-## Phase 0 status
+## Phase 1 status
 
 Done and verified:
 
-- `cineo serve` starts one loopback process.
-- The existing Continuo router is mounted at `/api`.
-- `GET /api/health` answers with version, core status, ComfyUI status, ffmpeg,
-  and MCP state.
-- Browser bootstrap uses a one-time link and an HttpOnly, SameSite=Strict cookie.
-- Mutating browser requests require `X-Cineo-CSRF: 1` and a same-origin Origin.
-- CLI (and later MCP) use a bearer token stored at `CINEO_HOME/runtime/token` (mode 0600).
-- A project can be created and listed through the real core routes.
-- A second `cineo serve` on the same state root is refused.
-- `runtime.json` is written on startup and removed on shutdown.
+- MCP streamable HTTP at `/mcp`, protected by the same bearer token as the CLI.
+- All 201 headless route tools exposed, plus 7 composites: `brief`, `wait`,
+  `script_apply`, `media_import`, `export`, `artifact_path`, `help`.
+- Compact tool descriptions and annotations; full documentation is available
+  through `cineo://docs/tools/<name>` and `help`.
+- `full` and `core` profiles (`CINEO_MCP_PROFILE=full|core`).
+- Resources for capabilities, projects, jobs, project brief/script/timeline,
+  media refs, tool docs, bundled skills, and the tool catalog.
+- Bundled skills under `core/skills/`.
+- `cineo mcp-config` prints the OpenCode config block.
+- Phase 0 still works: loopback auth, CSRF, state, project create/list, health,
+  single-instance lock, and clean shutdown.
 
-Not in Phase 0: folder routes, media streaming, SSE, MCP, the Astro UI, and the
-standalone caller principal. Those are later phases in `docs/cineo-local-plan-astro.md`.
+MCP wire names are unprefixed (`projects_list`); OpenCode exposes them as
+`cineo_projects_list`. The full profile lists 201 route tools and costs more
+context; use `CINEO_MCP_PROFILE=core` for about 45 high-value tools.
+
+Not in Phase 1: folder routes, media streaming, SSE, the Astro UI, and the
+standalone caller principal. Those are later phases in
+`docs/cineo-local-plan-astro.md`.
 
 ## Run
 
@@ -41,8 +48,21 @@ to point at another checkout.
 .venv/bin/python -m local.cineo open          # fresh sign-in link
 .venv/bin/python -m local.cineo doctor        # Python, ffmpeg, ComfyUI, state, port
 .venv/bin/python -m local.cineo token         # bearer token
+.venv/bin/python -m local.cineo mcp-config    # OpenCode MCP block
 .venv/bin/python -m local.cineo migrate --from ~/.hermes
 ```
+
+## OpenCode
+
+```sh
+.venv/bin/cineo serve
+export CINEO_TOKEN="$(.venv/bin/cineo token)"
+.venv/bin/cineo mcp-config        # merge under mcp.servers in opencode.json
+opencode mcp list                 # should report cineo connected
+```
+
+Copy or link `core/skills/*` into the OpenCode skills directory (or add the
+directory to `skills` in OpenCode config).
 
 ## Tests
 
@@ -50,9 +70,10 @@ to point at another checkout.
 .venv/bin/python -m pytest tests -q
 ```
 
-The Phase 0 suite also proves the ported core still exposes all 201 route
-tools (`agent_tools.schemas_for`). FastAPI is pinned to 0.130.0 because newer
-releases wrap included routers and break that flat catalog; see `UPSTREAM.md`.
+The suite covers the MCP handshake, bearer rejection, all 201 tools, composites,
+resources, a sample-film script/timeline/export flow, artifact paths, and the
+Phase 0 auth/state behavior. FastAPI is pinned to 0.130.0 because newer releases
+wrap included routers and break the core's flat tool catalog; see `UPSTREAM.md`.
 
 ## Versioning
 

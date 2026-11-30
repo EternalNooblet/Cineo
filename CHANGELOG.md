@@ -4,6 +4,27 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-11-30
+
+### Added
+
+- MCP streamable-HTTP server at `/mcp`, bearer-token protected.
+- All 201 headless route tools exposed with compact descriptions and
+  read-only/destructive/idempotent/open-world annotations.
+- `full` (201 route tools) and `core` (about 45 tools) MCP profiles via
+  `CINEO_MCP_PROFILE`.
+- Composite tools: `brief`, `wait`, `script_apply`, `media_import`, `export`,
+  `artifact_path`, and `help`.
+- Resources: capabilities, projects, jobs, project brief/script/timeline,
+  media refs, tool docs, bundled skills, and the compact tool catalog.
+- `cineo mcp-config` for OpenCode, with the `cineo_<tool>` naming documented.
+- Bundled Cineo skills under `core/skills/`.
+
+### Changed
+
+- MCP tool names are unprefixed on the wire; OpenCode presents them as
+  `cineo_<name>`.
+
 ## [0.1.0] - 2026-11-30
 
 ### Added
@@ -37,4 +58,5 @@ All notable changes to Cineo are recorded here. The format follows
 - State, config, token, and runtime files are written atomically with private
   modes.
 
+[0.2.0]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.2.0
 [0.1.0]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.1.0

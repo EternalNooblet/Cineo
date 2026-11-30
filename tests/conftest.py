@@ -32,7 +32,7 @@ def app(cineo_home):
     return create_app(config, testing=True)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture()
 def client(app):
     from fastapi.testclient import TestClient
 

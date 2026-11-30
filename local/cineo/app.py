@@ -132,6 +132,9 @@ def create_app(
     env_core = os.environ.get("CINEO_CORE")
     selected_core = Path(core_dir) if core_dir is not None else (Path(env_core) if env_core else DEFAULT_CORE_DIR)
     core = _load_core(selected_core)
+    from .mcp import create_mcp_runtime
+
+    mcp_runtime = create_mcp_runtime(cfg, core)
 
     auth = Auth(layout)
     auth.token  # create the bearer token file at startup, mode 0600
@@ -147,6 +150,7 @@ def create_app(
         "layout": layout,
         "auth": auth,
         "core": core,
+        "mcp": mcp_runtime,
         "started_at": STARTED_AT,
         "testing": testing,
     }
@@ -222,7 +226,7 @@ def create_app(
             "state": {"ready": True},
             "comfy": _comfy_status(cfg),
             "ffmpeg": shutil.which("ffmpeg") is not None,
-            "mcp": {"enabled": False, "phase": 1},
+            "mcp": mcp_runtime.health(),
             "auth": {"cookie": True, "bearer": True},
         }
 
@@ -243,7 +247,7 @@ def create_app(
             "core": {"loaded": True, "routes": len(getattr(core.router, "routes", ()))},
             "pages": [],
             "generation": {"local_comfy": True, "paid": False},
-            "mcp": {"enabled": False, "profile": None, "phase": 1},
+            "mcp": mcp_runtime.capabilities(),
             "features": {"browser_ui": False, "media_stream": False, "sse": False},
         }
 
@@ -256,7 +260,8 @@ def create_app(
             "host": cfg.host,
             "started_at": STARTED_AT,
             "core": "loaded",
-            "mcp": {"enabled": False, "profile": None},
+            "mcp": {"enabled": mcp_runtime.mount.running, "profile": mcp_runtime.profile,
+                    "endpoint": "/mcp"},
         }
 
     @app.get("/", response_class=HTMLResponse)
@@ -290,11 +295,14 @@ def create_app(
         clear_runtime(layout)
 
     app.router.add_event_handler("startup", _startup)
+    app.router.add_event_handler("startup", mcp_runtime.start)
+    app.router.add_event_handler("shutdown", mcp_runtime.stop)
     app.router.add_event_handler("shutdown", _shutdown)
 
     # Include the core after the host's own routes so /api/health is the
     # standalone health answer, not the core's dependency probe.
     app.include_router(core.router, prefix="/api")
+    app.mount("/mcp", mcp_runtime.mount)
 
     dist = REPO_ROOT / "web" / "dist"
     if dist.is_dir():

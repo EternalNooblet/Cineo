@@ -163,7 +163,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     print(f"Python {sys.version.split()[0]} ({sys.executable})")
     ok &= _check(True, "state root", str(layout.home))
     ok &= _check(os.access(layout.home, os.W_OK), "state root writable")
-    for name in ("fastapi", "uvicorn", "httpx", "pydantic", "numpy", "PIL", "librosa", "soundfile"):
+    for name in ("fastapi", "uvicorn", "httpx", "pydantic", "numpy", "PIL", "librosa", "soundfile", "mcp"):
         try:
             module = __import__(name)
             version = getattr(module, "__version__", "")
@@ -233,6 +233,34 @@ def cmd_migrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp_config(args: argparse.Namespace) -> int:
+    config = Config.load(args.home)
+    layout = _layout(config)
+    runtime = read_runtime(layout) or {}
+    host = runtime.get("host") or config.host
+    port = runtime.get("port") or config.port
+    value = {
+        "$schema": "https://opencode.ai/config.json",
+        "mcp": {
+            "servers": {
+                "cineo": {
+                    "type": "remote",
+                    "url": f"http://{_browser_host(str(host))}:{port}/mcp",
+                    "oauth": False,
+                    "headers": {"Authorization": "Bearer {env:CINEO_TOKEN}"},
+                }
+            }
+        },
+    }
+    print(json.dumps(value, indent=2))
+    print(
+        "Set CINEO_TOKEN to `cineo token`; OpenCode exposes tools as cineo_<name>. "
+        "Skills: core/skills/.",
+        file=sys.stderr,
+    )
+    return 0
+
+
 def cmd_version(args: argparse.Namespace) -> int:
     print(f"Cineo {VERSION}")
     print(f"Upstream Continuo {UPSTREAM_VERSION} ({UPSTREAM_COMMIT})")
@@ -264,6 +292,9 @@ def build_parser() -> argparse.ArgumentParser:
     migrate_cmd = sub.add_parser("migrate", help="copy legacy state into CINEO_HOME")
     migrate_cmd.add_argument("--from", dest="source", required=True)
     migrate_cmd.set_defaults(func=cmd_migrate)
+
+    mcp_config = sub.add_parser("mcp-config", help="print the OpenCode MCP config block")
+    mcp_config.set_defaults(func=cmd_mcp_config)
 
     version = sub.add_parser("version", help="print versions")
     version.set_defaults(func=cmd_version)

@@ -23,7 +23,9 @@ def test_health_is_public(app, client):
     assert body["upstream"] == {"version": UPSTREAM_VERSION, "commit": UPSTREAM_COMMIT}
     assert body["core"]["loaded"] is True
     assert body["core"]["routes"] > 0
-    assert body["mcp"]["enabled"] is False
+    assert body["mcp"]["enabled"] is True
+    assert body["mcp"]["profile"] == "full"
+    assert body["mcp"]["tools"] == 208
     assert "token" not in response.text.lower()
 
 
