@@ -1,0 +1,12 @@
+Cineo is a derivative work of Continuo.
+
+Upstream project: Continuo
+Upstream repository: https://github.com/realartsbro/continuo
+Pinned upstream version: 1.2.2
+Pinned upstream commit: 0b72b1f
+Upstream copyright: Copyright (c) 2026 Arts Bro
+
+The upstream code is MIT licensed. Cineo has been modified: the host model,
+authentication, state layout, UI stack, and tool surface differ from upstream.
+
+This project is not endorsed by the upstream authors.

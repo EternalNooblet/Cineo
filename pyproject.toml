@@ -1,0 +1,32 @@
+[project]
+name = "cineo-local"
+version = "0.1.0"
+description = "Cineo standalone local service (Phase 0)"
+requires-python = ">=3.11"
+dependencies = [
+  # The ported core reads a flat router.routes list (agent_tools.schemas_for).
+  # FastAPI 0.140+ wraps included routers in _IncludedRouter; keep the last
+  # known-good flat-include release until the MCP catalog adapts.
+  "fastapi==0.130.0",
+  "uvicorn>=0.30",
+  "pydantic>=2",
+  "starlette",
+  "httpx",
+  "numpy",
+  "librosa",
+  "soundfile",
+  "pillow",
+  "pyyaml",
+  "python-multipart",
+]
+
+[project.scripts]
+cineo = "local.cineo.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["local*"]

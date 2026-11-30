@@ -1,0 +1,40 @@
+# Changelog
+
+All notable changes to Cineo are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-11-30
+
+### Added
+
+- Standalone `cineo` package and CLI (`serve`, `open`, `token`, `doctor`,
+  `migrate`, `version`).
+- FastAPI composition mounting the ported Continuo router at `/api`.
+- Loopback-only browser auth with one-time bootstrap links, HttpOnly
+  SameSite=Strict cookie sessions, CSRF checks, and same-origin checks.
+- Bearer token for CLI/agent access, stored at `CINEO_HOME/runtime/token`
+  with mode `0600`.
+- `CINEO_HOME` config, state layout, runtime advertisement, single-instance
+  lock, and non-destructive legacy state migration.
+- `GET /api/health`, `/api/capabilities`, `/api/runtime`, and the core health
+  alias at `/api/health/core`.
+- Phase 0 smoke suite: auth, CSRF, Host/Origin rejection, project create/list,
+  settings write/read, state layout, migration, lock, and all 201 core tool
+  schemas.
+
+### Changed
+
+- Ported Continuo 1.2.2 (`0b72b1f`) into `core/`; see `UPSTREAM.md`.
+- Pinned FastAPI to 0.130.0 so the ported core keeps a flat `router.routes`
+  list for `agent_tools.schemas_for`.
+
+### Security
+
+- Service binds to loopback only and rejects non-loopback `Host` headers.
+- Mutating browser requests require `X-Cineo-CSRF: 1` and an exact-origin
+  `Origin` header.
+- State, config, token, and runtime files are written atomically with private
+  modes.
+
+[0.1.0]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.1.0
