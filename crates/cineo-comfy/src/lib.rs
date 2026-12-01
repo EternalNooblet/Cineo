@@ -1,3 +1,5 @@
+#![allow(clippy::result_large_err)]
+
 //! Generic ComfyUI workflow manifest compiler.
 //!
 //! Cineo has 35 workflow manifests but only two shapes:

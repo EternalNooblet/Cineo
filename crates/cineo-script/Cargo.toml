@@ -1,0 +1,11 @@
+[package]
+name = "cineo-script"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rand.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

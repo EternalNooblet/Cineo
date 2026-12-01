@@ -279,6 +279,11 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             post(projects_state).put(projects_state_write),
         )
         .route("/projects/script/read", post(projects_script_read))
+        .route("/projects/script/write", post(projects_script_write))
+        .route(
+            "/projects/script/revisions",
+            post(projects_script_revisions),
+        )
         .route("/projects/timeline/read", post(projects_timeline_read))
         .fallback(any(proxy_handler));
 
@@ -663,6 +668,80 @@ async fn projects_script_read(
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ScriptWriteBody {
+    project_ref: ProjectReferenceBody,
+    expected_revision: u64,
+    fountain: String,
+    #[serde(default)]
+    by: Option<String>,
+}
+
+async fn projects_script_write(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptWriteBody>,
+) -> Response {
+    if !valid_project_id(&body.project_ref.project_id) {
+        return script_error("invalid_script", "The project identity is invalid");
+    }
+    if body.fountain.len() > 8 * 1024 * 1024 {
+        return script_error("script_too_large", "the script document exceeds 8 MiB");
+    }
+    let by = body.by.as_deref().unwrap_or("artist");
+    if by != "artist" && by != "hermes" {
+        return script_error("invalid_op", "by must be artist or hermes");
+    }
+    match cineo_store::project::write_script(
+        &state.layout.home,
+        &body.project_ref.project_id,
+        body.project_ref.directory.as_deref(),
+        body.expected_revision,
+        &body.fountain,
+        by,
+    ) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => script_error(&error.code, &error.message),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScriptRevisionsBody {
+    project_ref: ProjectReferenceBody,
+    #[serde(default)]
+    revision: Option<u64>,
+    #[serde(default)]
+    view: Option<String>,
+}
+
+async fn projects_script_revisions(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptRevisionsBody>,
+) -> Response {
+    if !valid_project_id(&body.project_ref.project_id) {
+        return script_error("invalid_script", "The project identity is invalid");
+    }
+    let result = match body.revision {
+        Some(revision) => cineo_store::project::read_script_revision(
+            &state.layout.home,
+            &body.project_ref.project_id,
+            body.project_ref.directory.as_deref(),
+            revision,
+            body.view.as_deref().unwrap_or("structured"),
+        ),
+        None => cineo_store::project::script_revisions(
+            &state.layout.home,
+            &body.project_ref.project_id,
+            body.project_ref.directory.as_deref(),
+        ),
+    };
+    match result {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => script_error(&error.code, &error.message),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TimelineReadBody {
     project_ref: ProjectReferenceBody,
     #[serde(default, rename = "detail")]
@@ -770,6 +849,26 @@ fn open_response(directory: &Path, expected_id: Option<&str>) -> Response {
 
 fn project_error(code: &str, message: &str) -> Response {
     Json(json!({"error": {"code": code, "message": message}})).into_response()
+}
+
+fn script_error(code: &str, message: &str) -> Response {
+    let retryable = matches!(
+        code,
+        "scene_conflict"
+            | "order_conflict"
+            | "script_conflict"
+            | "revision_unknown"
+            | "project_conflict"
+    );
+    Json(json!({
+        "error": {
+            "code": code,
+            "message": message,
+            "retryable": retryable,
+            "next": if retryable { "Reload the script and retry." } else { "The script was not changed." }
+        }
+    }))
+    .into_response()
 }
 
 fn valid_project_id(value: &str) -> bool {

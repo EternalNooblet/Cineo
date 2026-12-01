@@ -361,6 +361,82 @@ async fn project_recent_open_and_state_read_the_reference_files() {
     assert_eq!(value["revision"], 5);
     assert!(value["fountain"].as_str().unwrap().contains("INT. ROOM"));
     assert!(value["state"]["scenes"].get("s-11111111").is_some());
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/script/write")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "expected_revision": 5,
+                        "fountain": "[[s-11111111]]\nINT. ROOM - NIGHT\n\nHello again.\n",
+                        "by": "artist"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["saved"], true);
+    assert_eq!(value["revision"], 6);
+    assert_eq!(
+        value["state"]["scenes"]["s-11111111"]["text"],
+        "INT. ROOM - NIGHT\n\nHello again."
+    );
+    assert!(project_dir.join("script/script.json.r6").is_file());
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/script/revisions")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"project_ref": {"project_id": project_id}}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["revision"], 6);
+    assert_eq!(value["revisions"][0]["revision"], 6);
+
+    let response = app
+        .oneshot(
+            request("POST", "/api/projects/script/revisions")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "revision": 6,
+                        "view": "both"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["revision"], 6);
+    assert!(value["fountain"].as_str().unwrap().contains("Hello again."));
+    assert_eq!(
+        value["state"]["scenes"]["s-11111111"]["text"],
+        "INT. ROOM - NIGHT\n\nHello again."
+    );
 }
 
 #[tokio::test]

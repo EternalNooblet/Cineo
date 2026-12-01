@@ -308,8 +308,25 @@ fn default_config() -> Value {
 }
 
 pub fn pretty_json(value: &Value) -> String {
-    // serde_json's default map is ordered, matching the Python sort_keys writer.
-    let mut text = serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".to_string());
+    // The Python config writer uses sort_keys=True; serde_json uses insertion
+    // order for compatibility with JSON envelopes, so sort a copy for config.
+    fn sorted(value: &Value) -> Value {
+        match value {
+            Value::Object(map) => {
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort();
+                let mut out = serde_json::Map::new();
+                for key in keys {
+                    out.insert(key.clone(), sorted(&map[key]));
+                }
+                Value::Object(out)
+            }
+            Value::Array(items) => Value::Array(items.iter().map(sorted).collect()),
+            _ => value.clone(),
+        }
+    }
+    let mut text =
+        serde_json::to_string_pretty(&sorted(value)).unwrap_or_else(|_| "{}".to_string());
     text.push('\n');
     text
 }

@@ -4,6 +4,22 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0] - 2026-12-01
+
+### Added
+
+- Rust whole-script writes and revision routes: Fountain parse/apply, scene ID
+  preservation, revision files, plain `script.fountain` regeneration and
+  expected-revision conflicts.
+- `cineo-script` Fountain parser/writer with shot-note preservation and a
+  Python-byte conformance fixture for a script save.
+- Rust script revision list/read with structured, fountain and both views.
+
+### Notes
+
+- Scene-level script writes, sample-project copy, timeline writes, media and
+  generation still proxy to Python.
+
 ## [0.12.0] - 2026-12-01
 
 ### Added

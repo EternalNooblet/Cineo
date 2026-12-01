@@ -617,6 +617,205 @@ pub fn read_script(
     Ok(answer)
 }
 
+pub fn write_script(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+    expected_revision: u64,
+    fountain: &str,
+    by: &str,
+) -> Result<Value, ProjectError> {
+    let current = read_script(home, project_id, directory, "structured")?;
+    let revision = current.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    if expected_revision > revision {
+        return Err(ProjectError::new(
+            "script_conflict",
+            &format!("expected_revision {expected_revision} is newer than the script (revision {revision})"),
+        ));
+    }
+    let parsed = cineo_script::parse(fountain);
+    let current_state = current
+        .get("state")
+        .cloned()
+        .unwrap_or_else(|| json!({
+            "title_page": [], "scenes": {}, "order": [], "order_revision": 0, "numbers_locked": false
+        }));
+    let (state, report) =
+        cineo_script::apply_write(&current_state, expected_revision, revision + 1, by, &parsed)
+            .map_err(|error| ProjectError::new(&error.code, &error.message))?;
+    let unchanged = report
+        .get("unchanged")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if unchanged {
+        return Ok(json!({
+            "saved": false,
+            "revision": revision,
+            "result": report,
+            "state": current_state
+        }));
+    }
+    let directory = match directory.filter(|value| !value.trim().is_empty()) {
+        Some(directory) => PathBuf::from(directory),
+        None => find_recent(home, project_id)?,
+    };
+    let directory = fs::canonicalize(directory).map_err(|_| {
+        ProjectError::new("project_unavailable", "The project folder is unavailable")
+    })?;
+    let stamp = next_timestamp(
+        current
+            .get("updated_at")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    );
+    let envelope = json!({
+        "schema": "studio.script/1",
+        "project_id": project_id,
+        "revision": revision + 1,
+        "updated_at": stamp,
+        "label": "write script",
+        "by": by,
+        "state": state
+    });
+    let payload = serde_json::to_vec(&envelope)
+        .map_err(|_| ProjectError::new("invalid_script", "The script document is invalid"))?;
+    if payload.len() > 4 * 1024 * 1024 {
+        return Err(ProjectError::new(
+            "script_too_large",
+            "the script document exceeds 4 MiB",
+        ));
+    }
+    let script_dir = directory.join("script");
+    fs::create_dir_all(&script_dir).map_err(|_| {
+        ProjectError::new("script_unavailable", "script folder could not be created")
+    })?;
+    crate::atomic_write(&script_dir.join("script.json"), &payload, 0o600)
+        .map_err(|_| ProjectError::new("script_unavailable", "script could not be saved"))?;
+    crate::atomic_write(
+        &script_dir.join(format!("script.json.r{}", revision + 1)),
+        &payload,
+        0o600,
+    )
+    .map_err(|_| ProjectError::new("script_unavailable", "script could not be saved"))?;
+    let plain = cineo_script::write_fountain(&state, false);
+    crate::atomic_write(&script_dir.join("script.fountain"), plain.as_bytes(), 0o600)
+        .map_err(|_| ProjectError::new("script_unavailable", "script could not be saved"))?;
+    Ok(json!({
+        "saved": true,
+        "revision": revision + 1,
+        "updated_at": stamp,
+        "result": report,
+        "state": state,
+        "fountain_written": true,
+        "review_saved": true
+    }))
+}
+
+pub fn script_revisions(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+) -> Result<Value, ProjectError> {
+    let directory = resolve_directory(home, project_id, directory)?;
+    let script_dir = directory.join("script");
+    let current = read_script(home, project_id, directory.to_str(), "structured")?;
+    let mut rows = Vec::new();
+    if let Ok(entries) = fs::read_dir(&script_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Some(number) = name
+                .strip_prefix("script.json.r")
+                .and_then(|value| value.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            if let Ok(raw) = read_bounded(&entry.path(), 4 * 1024 * 1024) {
+                if let Ok(envelope) = serde_json::from_str::<Value>(&raw) {
+                    if envelope.get("revision").and_then(Value::as_u64) == Some(number) {
+                        rows.push(json!({
+                            "revision": number,
+                            "updated_at": envelope.get("updated_at").cloned().unwrap_or(Value::Null),
+                            "label": envelope.get("label").and_then(Value::as_str).unwrap_or(""),
+                            "by": envelope.get("by").and_then(Value::as_str).unwrap_or("artist")
+                        }));
+                    }
+                }
+            }
+        }
+    }
+    rows.sort_by_key(|row| {
+        std::cmp::Reverse(row.get("revision").and_then(Value::as_u64).unwrap_or(0))
+    });
+    Ok(json!({
+        "revision": current.get("revision").cloned().unwrap_or(Value::Number(0.into())),
+        "revisions": rows
+    }))
+}
+
+pub fn read_script_revision(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+    revision: u64,
+    view: &str,
+) -> Result<Value, ProjectError> {
+    if revision == 0 {
+        return Err(ProjectError::new(
+            "invalid_op",
+            "revision must be an integer >= 1",
+        ));
+    }
+    let directory = resolve_directory(home, project_id, directory)?;
+    let path = directory
+        .join("script")
+        .join(format!("script.json.r{revision}"));
+    let raw = read_bounded(&path, 4 * 1024 * 1024).map_err(|_| {
+        ProjectError::new(
+            "revision_unknown",
+            &format!("revision {revision} is not kept"),
+        )
+    })?;
+    let envelope: Value = serde_json::from_str(&raw)
+        .map_err(|_| ProjectError::new("invalid_script", "The script document is invalid"))?;
+    if envelope.get("schema").and_then(Value::as_str) != Some("studio.script/1")
+        || envelope.get("project_id").and_then(Value::as_str) != Some(project_id)
+        || envelope.get("revision").and_then(Value::as_u64) != Some(revision)
+    {
+        return Err(ProjectError::new(
+            "invalid_script",
+            "The script document is invalid",
+        ));
+    }
+    let state = envelope.get("state").cloned().unwrap_or(Value::Null);
+    let mut answer = json!({
+        "revision": revision,
+        "updated_at": envelope.get("updated_at").cloned().unwrap_or(Value::Null),
+        "label": envelope.get("label").and_then(Value::as_str).unwrap_or(""),
+        "by": envelope.get("by").and_then(Value::as_str).unwrap_or("artist"),
+        "derived": {"numbers": {}, "pages": {"total": 0}, "shots": [], "lines": [], "characters": []}
+    });
+    if view != "structured" {
+        answer["fountain"] = Value::String(cineo_script::write_fountain(&state, false));
+    }
+    if view != "fountain" {
+        answer["state"] = state;
+    }
+    Ok(answer)
+}
+
+fn resolve_directory(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+) -> Result<PathBuf, ProjectError> {
+    let directory = match directory.filter(|value| !value.trim().is_empty()) {
+        Some(directory) => PathBuf::from(directory),
+        None => find_recent(home, project_id)?,
+    };
+    fs::canonicalize(directory)
+        .map_err(|_| ProjectError::new("project_unavailable", "The project folder is unavailable"))
+}
+
 fn read_bounded(path: &Path, limit: u64) -> Result<String, ()> {
     let metadata = fs::metadata(path).map_err(|_| ())?;
     if metadata.len() > limit || !metadata.is_file() {
