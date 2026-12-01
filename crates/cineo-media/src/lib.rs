@@ -5,6 +5,7 @@ pub mod derivation;
 pub mod edits;
 mod ledger;
 pub mod marks;
+pub mod mask;
 pub mod peaks;
 pub mod probe;
 

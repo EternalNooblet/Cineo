@@ -4,6 +4,29 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.56.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/image/mask-job`: BiRefNet background and SAM3 click/box/text
+  masks for an owned, published picture, with the Python request validation,
+  API-format graph, ComfyUI temp upload, submit/history/view round trip, a
+  48-entry result cache, two-minute class-info cache and 20-second long poll.
+- `cineo_media::mask`: mask PNG decoding, PIL-style luma, resize to the source
+  picture, hole fill/largest-region cleanup for click and box masks, bbox,
+  coverage and 8-bit grayscale PNG output.
+- ComfyUI client `upload_image` and `submit_extra`; `submit` now delegates.
+- Tests cover unknown/foreign pictures, invalid points, whitespace text
+  normalization and the deterministic engine-down `comfyui_unreachable` path,
+  plus mask post-processing unit tests.
+
+### Notes
+
+- The SAM3 sky colour refinement (`refine_sky_png`) still proxies; resized masks
+  use the `image` crate's triangle filter rather than PIL bilinear.
+- An HTTP 400 from ComfyUI's prompt endpoint is reported as unreachable, which
+  matches the Python client's behaviour.
+
 ## [0.55.0] - 2026-12-01
 
 ### Added

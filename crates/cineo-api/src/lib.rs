@@ -34,6 +34,7 @@ mod folders;
 mod image_catalog;
 mod image_loras;
 mod image_mask_caps;
+mod image_mask_jobs;
 mod image_model_files;
 mod image_options;
 mod image_upscale_caps;
@@ -363,6 +364,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             "/image/mask-capabilities",
             get(image_mask_caps::capabilities),
         )
+        .route("/image/mask-job", post(image_mask_jobs::mask_job))
         .route(
             "/projects/image-producer/session",
             post(image_producer_session),

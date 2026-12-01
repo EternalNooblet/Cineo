@@ -836,19 +836,103 @@ impl ComfyClient {
     }
 
     pub async fn submit(&self, graph: &Value, client_id: &str) -> Result<String, GenerationError> {
+        self.submit_extra(graph, client_id, json!({})).await
+    }
+
+    pub async fn submit_extra(
+        &self,
+        graph: &Value,
+        client_id: &str,
+        extra_data: Value,
+    ) -> Result<String, GenerationError> {
         let value = self
             .json(
                 reqwest::Method::POST,
                 "/prompt",
-                Some(json!({"prompt": graph, "client_id": client_id})),
+                Some(json!({"prompt": graph, "client_id": client_id, "extra_data": extra_data})),
             )
             .await?;
-        value
+        if let Some(prompt_id) = value
             .get("prompt_id")
             .and_then(Value::as_str)
             .filter(|value| !value.is_empty())
-            .map(ToString::to_string)
-            .ok_or_else(|| GenerationError::new("unreachable", "ComfyUI did not take the prompt"))
+        {
+            return Ok(prompt_id.to_string());
+        }
+        let node = value
+            .get("node_errors")
+            .and_then(Value::as_object)
+            .and_then(|errors| errors.keys().next())
+            .map(|key| format!(" ({key})"))
+            .unwrap_or_default();
+        Err(GenerationError::new(
+            "rejected",
+            &format!("ComfyUI refused the prompt{node}"),
+        ))
+    }
+
+    /// Upload a picture to ComfyUI's temp folder and name it for `LoadImage`.
+    pub async fn upload_image(
+        &self,
+        data: &[u8],
+        filename: &str,
+    ) -> Result<String, GenerationError> {
+        let boundary = format!("----filmsuite{}", uuid::Uuid::new_v4().simple());
+        let filename = filename.replace(['"', '\r', '\n'], "_");
+        let mut body = Vec::with_capacity(data.len() + 512);
+        for (key, value) in [("type", "temp"), ("overwrite", "true")] {
+            body.extend_from_slice(
+                format!(
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}\r\n"
+                )
+                .as_bytes(),
+            );
+        }
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{filename}\"\r\nContent-Type: image/png\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(data);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let response = self
+            .client
+            .post(format!("{}/upload/image", self.origin))
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .timeout(std::time::Duration::from_secs(30))
+            .body(body)
+            .send()
+            .await
+            .map_err(|_| GenerationError::new("unreachable", "ComfyUI is unreachable"))?;
+        if !response.status().is_success() {
+            return Err(GenerationError::new(
+                "mask_upload_failed",
+                "ComfyUI did not take the picture",
+            ));
+        }
+        let answer = response.json::<Value>().await.map_err(|_| {
+            GenerationError::new("mask_upload_failed", "ComfyUI did not take the picture")
+        })?;
+        let stored = answer
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                GenerationError::new("mask_upload_failed", "ComfyUI did not take the picture")
+            })?;
+        let subfolder = answer
+            .get("subfolder")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        Ok(if subfolder.is_empty() {
+            format!("{stored} [temp]")
+        } else {
+            format!("{subfolder}/{stored} [temp]")
+        })
     }
 
     pub async fn history(&self, prompt_id: &str) -> Result<Value, GenerationError> {
