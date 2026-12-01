@@ -273,7 +273,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/recent", get(projects_recent))
         .route("/projects/open", post(projects_open))
         .route("/projects/open-recent", post(projects_open_recent))
-        .route("/projects/state", post(projects_state))
+        .route(
+            "/projects/state",
+            post(projects_state).put(projects_state_write),
+        )
         .route("/projects/timeline/read", post(projects_timeline_read))
         .fallback(any(proxy_handler));
 
@@ -539,6 +542,42 @@ struct TimelineReadBody {
     project_ref: ProjectReferenceBody,
     #[serde(default, rename = "detail")]
     _detail: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectStateWriteBody {
+    project_ref: ProjectReferenceBody,
+    expected_revision: u64,
+    state: Value,
+}
+
+async fn projects_state_write(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ProjectStateWriteBody>,
+) -> Response {
+    if !valid_project_id(&body.project_ref.project_id) {
+        return project_error("project_invalid", "The project identity is invalid");
+    }
+    if !body.state.is_object() {
+        return project_error("project_invalid", "The project state is invalid");
+    }
+    match cineo_store::project::write_state(
+        &state.layout.home,
+        &body.project_ref.project_id,
+        body.project_ref.directory.as_deref(),
+        body.expected_revision,
+        body.state,
+    ) {
+        Ok(project) => Json(json!({
+            "project_id": project.project_id,
+            "revision": project.state_revision,
+            "updated_at": project.updated_at,
+            "state": project.state
+        }))
+        .into_response(),
+        Err(error) => project_error(&error.code, &error.message),
+    }
 }
 
 async fn projects_timeline_read(

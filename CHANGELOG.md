@@ -4,6 +4,21 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-01
+
+### Added
+
+- Rust project state writes with expected-revision conflicts, atomic
+  `state/shoot.json` replacement and unchanged-state revision preservation.
+- Rust project read routes now cover open, open-recent, state reads and timeline
+  reads from the reference files.
+- `cineo-comfy` workflow compiler with legacy and slot manifest support.
+
+### Notes
+
+- Project creation, script, timeline writes, media and generation still proxy to
+  Python.
+
 ## [0.9.0] - 2026-12-01
 
 ### Added

@@ -257,6 +257,77 @@ pub fn read_timeline(
     }))
 }
 
+pub fn write_state(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+    expected_revision: u64,
+    state: Value,
+) -> Result<ProjectSnapshot, ProjectError> {
+    use std::sync::Mutex;
+    static WRITE_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = WRITE_LOCK.lock().map_err(|_| {
+        ProjectError::new(
+            "project_unavailable",
+            "The project write lock is unavailable",
+        )
+    })?;
+    let directory = match directory.filter(|value| !value.trim().is_empty()) {
+        Some(directory) => PathBuf::from(directory),
+        None => find_recent(home, project_id)?,
+    };
+    let current = read_project(&directory, Some(project_id))?;
+    if current.state_revision != expected_revision {
+        return Err(ProjectError::new(
+            "project_conflict",
+            "The project state changed meanwhile",
+        ));
+    }
+    if current.state == state {
+        return Ok(current);
+    }
+    let next_revision = expected_revision + 1;
+    let updated_at = next_timestamp(current.updated_at.as_deref().unwrap_or(""));
+    let envelope = json!({
+        "schema": STATE_SCHEMA,
+        "project_id": project_id,
+        "revision": next_revision,
+        "updated_at": updated_at,
+        "state": state
+    });
+    let payload = serde_json::to_vec(&envelope)
+        .map_err(|_| ProjectError::new("project_invalid", "The project state is invalid"))?;
+    if payload.len() > MAX_STATE_BYTES as usize {
+        return Err(ProjectError::new(
+            "project_invalid",
+            "The project state is too large",
+        ));
+    }
+    crate::atomic_write(
+        &Path::new(&directory).join("state/shoot.json"),
+        &payload,
+        0o600,
+    )
+    .map_err(|_| {
+        ProjectError::new(
+            "project_io_failed",
+            "The project state could not be written",
+        )
+    })?;
+    read_project(&directory, Some(project_id))
+}
+
+fn next_timestamp(previous: &str) -> String {
+    use chrono::{Duration, SecondsFormat, Utc};
+    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+    if now.as_str() > previous {
+        return now;
+    }
+    chrono::DateTime::parse_from_rfc3339(previous)
+        .map(|value| (value + Duration::seconds(1)).to_rfc3339_opts(SecondsFormat::Secs, true))
+        .unwrap_or_else(|_| Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true))
+}
+
 fn read_bounded(path: &Path, limit: u64) -> Result<String, ()> {
     let metadata = fs::metadata(path).map_err(|_| ())?;
     if metadata.len() > limit || !metadata.is_file() {

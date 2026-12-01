@@ -265,6 +265,30 @@ async fn project_recent_open_and_state_read_the_reference_files() {
     assert_eq!(value["state"]["prompt"], "hello");
 
     let response = app
+        .clone()
+        .oneshot(
+            request("PUT", "/api/projects/state")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "expected_revision": 2,
+                        "state": {"mode": "text_to_video", "prompt": "written"}
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["revision"], 3);
+    assert_eq!(value["state"]["prompt"], "written");
+
+    let response = app
         .oneshot(
             request("POST", "/api/projects/timeline/read")
                 .header(header::COOKIE, &cookie)
