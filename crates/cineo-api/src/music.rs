@@ -207,6 +207,18 @@ fn neutral_error(code: &str) -> Response {
     Json(json!({"ok": false, "reason_code": code, "message": message})).into_response()
 }
 
+fn invalid_request_response() -> Response {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({
+            "ok": false,
+            "reason_code": "invalid_music_request",
+            "message": "Music request is invalid."
+        })),
+    )
+        .into_response()
+}
+
 fn music_project_directory(state: &AppState, reference: &ProjectReferenceBody) -> Option<PathBuf> {
     project_directory(state, reference)
 }
@@ -335,7 +347,7 @@ pub async fn interpretation_read(
     Json(body): Json<MusicInterpretationReadBody>,
 ) -> Response {
     if !music_contracts::valid_sha(&body.track_sha256) {
-        return neutral_error("invalid_music_request");
+        return invalid_request_response();
     }
     match read_interpretation(&state, &body.track_sha256, body.project_ref.as_ref()) {
         Ok(result) => {
@@ -392,14 +404,17 @@ pub async fn interpretation_write(
     State(state): State<Arc<AppState>>,
     Json(body): Json<MusicInterpretationWriteBody>,
 ) -> Response {
-    if !music_contracts::valid_sha(&body.track_sha256) || body.expected_revision < 0 {
-        return neutral_error("invalid_music_request");
+    if !music_contracts::valid_sha(&body.track_sha256)
+        || body.expected_revision < 0
+        || !body.value.is_object()
+    {
+        return invalid_request_response();
     }
     let evidence_id = match &body.evidence_id {
         Value::String(value) if value == "__missing__" => None,
-        Value::Null => return neutral_error("invalid_music_request"),
+        Value::Null => return invalid_request_response(),
         Value::String(value) if music_contracts::valid_sha(value) => Some(value.clone()),
-        _ => return neutral_error("invalid_music_request"),
+        _ => return invalid_request_response(),
     };
     let body_value = body.value.clone();
     let validated = if let Some(evidence_id) = &evidence_id {
@@ -1554,11 +1569,11 @@ pub async fn map_resolve(
     if !music_contracts::valid_sha(&body.track_sha256)
         || !music_contracts::valid_sha(&body.evidence_id)
     {
-        return neutral_error("invalid_music_request");
+        return invalid_request_response();
     }
     if let Some(reference) = &body.project_ref {
         if !valid_project_id(&reference.project_id) {
-            return neutral_error("invalid_music_request");
+            return invalid_request_response();
         }
     }
     let home = state.layout.home.clone();
@@ -1612,8 +1627,9 @@ pub async fn map_preview(
 ) -> Response {
     if !music_contracts::valid_sha(&body.track_sha256)
         || !music_contracts::valid_sha(&body.evidence_id)
+        || !body.value.is_object()
     {
-        return neutral_error("invalid_music_request");
+        return invalid_request_response();
     }
     let home = state.layout.home.clone();
     let track = body.track_sha256.clone();
@@ -1701,7 +1717,7 @@ pub async fn evidence_read(
     if !music_contracts::valid_sha(&body.track_sha256)
         || !music_contracts::valid_sha(&body.evidence_id)
     {
-        return neutral_error("invalid_music_request");
+        return invalid_request_response();
     }
     let Some(store) = music_evidence::EvidenceStore::new(&state.layout.home) else {
         return neutral_error("music_state_unavailable");
@@ -1734,7 +1750,7 @@ pub async fn waveform(
     if !music_contracts::valid_sha(&body.track_sha256)
         || !music_contracts::valid_sha(&body.evidence_id)
     {
-        return neutral_error("invalid_music_request");
+        return invalid_request_response();
     }
     let home = state.layout.home.clone();
     let track = body.track_sha256.clone();
@@ -1772,7 +1788,7 @@ pub async fn evidence_import(
     if !music_contracts::valid_sha(&body.track_sha256)
         || !matches!(body.engine.as_deref(), None | Some("beat_this" | "librosa"))
     {
-        return neutral_error("invalid_music_request");
+        return invalid_request_response();
     }
     let home = state.layout.home.clone();
     let track = body.track_sha256.clone();
@@ -1910,13 +1926,6 @@ fn confined_music_path(
 
 fn valid_engine(engine: Option<&str>) -> bool {
     matches!(engine, None | Some("beat_this" | "librosa"))
-}
-
-fn valid_sha(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn open_payload(home: &Path, source: &Path, engine: Option<&str>) -> Result<Value, String> {
@@ -2237,14 +2246,17 @@ pub async fn analyse_start(
             "The music request is invalid",
         );
     }
-    let by_content = body.path.is_none();
-    if by_content
-        && body
-            .track_sha256
-            .as_deref()
-            .is_none_or(|value| !valid_sha(value))
+    if body
+        .track_sha256
+        .as_deref()
+        .is_some_and(|value| !music_contracts::valid_sha(value))
+        || body.path.as_deref().is_some_and(str::is_empty)
     {
-        return Json(json!({"error": "A path or a track_sha256 is required."})).into_response();
+        return invalid_request_response();
+    }
+    let by_content = body.path.is_none();
+    if by_content && body.track_sha256.is_none() {
+        return Json(json!({"error": "That track could not be analysed."})).into_response();
     }
     let source = match body.path.as_deref() {
         Some(path) => match confined_music_path(
