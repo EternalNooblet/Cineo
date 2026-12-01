@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{any, delete, get, post};
+use axum::routing::{any, delete, get, post, put};
 use axum::{Extension, Json, Router};
 use base64::Engine as _;
 use bytes::Bytes;
@@ -29,6 +29,8 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
 use url::Url;
+
+mod suite_bridge;
 
 pub const COOKIE_NAME: &str = "cineo_session";
 pub const CSRF_HEADER: &str = "x-cineo-csrf";
@@ -284,6 +286,13 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         )
         .route("/projects/references/read", post(projects_references_read))
         .route("/projects/references/use", post(projects_references_use))
+        .route("/projects/settings/naming", put(projects_settings_naming))
+        .route("/projects/rename", post(projects_rename))
+        .route("/projects/metadata", put(projects_metadata))
+        .route(
+            "/projects/timeline/revisions",
+            post(projects_timeline_revisions),
+        )
         .route("/projects/script/read", post(projects_script_read))
         .route("/projects/script/write", post(projects_script_write))
         .route("/projects/script/scene/add", post(script_scene_add))
@@ -309,6 +318,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/export", post(projects_script_export))
         .route("/image/edits/read", post(image_edits_read))
         .route("/image/edits/write", post(image_edits_write))
+        .route("/generation/catalog", get(generation_catalog))
         .route("/jobs/list", post(jobs_list))
         .route("/jobs/dismiss", post(jobs_dismiss))
         .route("/submit", post(generation_submit))
@@ -341,6 +351,9 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/previz/figure", post(projects_previz_figure))
         .route("/projects/previz/review", post(projects_previz_review))
         .route("/projects/previz/clip", post(projects_previz_clip))
+        .route("/suite/bridge/state", post(suite_bridge::state))
+        .route("/suite/bridge/actions", post(suite_bridge::actions))
+        .route("/suite/bridge/ack", post(suite_bridge::ack))
         .route("/projects/shot-plan/read", post(projects_shot_plan_read))
         .route("/projects/shot-plan/write", post(projects_shot_plan_write))
         .route("/projects/previz/read", post(projects_previz_read))
@@ -348,6 +361,12 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/timeline/read", post(projects_timeline_read))
         .route("/projects/timeline/write", post(projects_timeline_write))
         .route("/projects/timeline/apply", post(projects_timeline_apply))
+        .route("/voice/state/read", post(voice_state_read))
+        .route("/voice/state/write", post(voice_state_write))
+        .route("/voice/take/set", post(voice_take_set))
+        .route("/voice/match", post(voice_match))
+        .route("/voice/history/read", post(voice_history_read))
+        .route("/voice/history/add", post(voice_history_add))
         .fallback(any(proxy_handler));
 
     let media = Router::new()
@@ -4634,6 +4653,195 @@ async fn projects_timeline_read(
     }
 }
 
+fn reference_directory(
+    state: &AppState,
+    reference: &ProjectReferenceBody,
+) -> Result<PathBuf, Box<Response>> {
+    if !valid_project_id(&reference.project_id) {
+        return Err(Box::new(project_error(
+            "project_invalid",
+            "The project identity is invalid",
+        )));
+    }
+    match reference.directory.clone() {
+        Some(directory) if !directory.trim().is_empty() => Ok(PathBuf::from(directory)),
+        _ => cineo_store::project::find_recent(&state.layout.home, &reference.project_id)
+            .map_err(|error| Box::new(project_error(&error.code, &error.message))),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectNamingBody {
+    project_ref: ProjectReferenceBody,
+    #[serde(default)]
+    template: Option<String>,
+}
+
+async fn projects_settings_naming(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ProjectNamingBody>,
+) -> Response {
+    let directory = match reference_directory(&state, &body.project_ref) {
+        Ok(directory) => directory,
+        Err(response) => return *response,
+    };
+    if let Err(error) =
+        cineo_store::project::read_project(&directory, Some(&body.project_ref.project_id))
+    {
+        return Json(json!({"ok": false, "error": {"code": error.code, "message": error.message}}))
+            .into_response();
+    }
+    match cineo_store::naming::write_template(&directory, body.template.as_deref()) {
+        Ok(_) => {}
+        Err(error) => {
+            return Json(json!({
+                "ok": false,
+                "reason_code": error.reason_code,
+                "message": error.message
+            }))
+            .into_response()
+        }
+    }
+    match cineo_store::project::project_state_extras(&directory, &body.project_ref.project_id) {
+        Ok(extras) => Json(json!({
+            "ok": true,
+            "reason_code": null,
+            "message": null,
+            "name_template": extras["name_template"],
+            "name_template_default": extras["name_template_default"],
+            "name_example": extras["name_example"],
+            "name_tokens": extras["name_tokens"]
+        }))
+        .into_response(),
+        Err(error) => Json(json!({
+            "ok": false,
+            "error": {"code": error.code, "message": error.message}
+        }))
+        .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectRenameBody {
+    project_ref: ProjectReferenceBody,
+    name: String,
+}
+
+async fn projects_rename(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ProjectRenameBody>,
+) -> Response {
+    let name = body.name.trim();
+    if name.is_empty() || name.chars().count() > 120 || name.chars().any(char::is_control) {
+        return Json(json!({
+            "ok": false,
+            "reason_code": "name_invalid",
+            "message": "The name is empty or has a control character."
+        }))
+        .into_response();
+    }
+    let directory = match reference_directory(&state, &body.project_ref) {
+        Ok(directory) => directory,
+        Err(response) => return *response,
+    };
+    match cineo_store::project::rename_project(&directory, &body.project_ref.project_id, name) {
+        Ok(value) => {
+            if let Ok(project) =
+                cineo_store::project::read_project(&directory, Some(&body.project_ref.project_id))
+            {
+                let _ =
+                    cineo_store::project::record_recent(&state.layout.home, &project, &directory);
+            }
+            Json(json!({
+                "ok": true,
+                "reason_code": null,
+                "message": null,
+                "project_id": value["project_id"],
+                "name": value["name"],
+                "folder_renamed": false
+            }))
+            .into_response()
+        }
+        Err(error) => Json(json!({
+            "ok": false,
+            "error": {"code": error.code, "message": error.message}
+        }))
+        .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectMetadataBody {
+    project_ref: ProjectReferenceBody,
+    expected_revision: u64,
+    name: String,
+    approved_roots: Vec<String>,
+}
+
+async fn projects_metadata(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ProjectMetadataBody>,
+) -> Response {
+    let directory = match reference_directory(&state, &body.project_ref) {
+        Ok(directory) => directory,
+        Err(response) => return *response,
+    };
+    match cineo_store::project::write_metadata(
+        &directory,
+        &body.project_ref.project_id,
+        body.expected_revision,
+        &body.name,
+        &body.approved_roots,
+    ) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => Json(json!({
+            "error": {"code": error.code, "message": error.message}
+        }))
+        .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelineRevisionsBody {
+    project_ref: ProjectReferenceBody,
+    #[serde(default)]
+    revision: Option<u64>,
+}
+
+async fn projects_timeline_revisions(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<TimelineRevisionsBody>,
+) -> Response {
+    if !valid_project_id(&body.project_ref.project_id) {
+        return timeline_error("invalid_timeline", "The project identity is invalid");
+    }
+    let result = match body.revision {
+        Some(revision) => cineo_store::project::read_timeline_revision(
+            &state.layout.home,
+            &body.project_ref.project_id,
+            body.project_ref.directory.as_deref(),
+            revision,
+        ),
+        None => cineo_store::project::timeline_revisions(
+            &state.layout.home,
+            &body.project_ref.project_id,
+            body.project_ref.directory.as_deref(),
+        ),
+    };
+    match result {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => timeline_error(&error.code, &error.message),
+    }
+}
+
+async fn generation_catalog() -> Json<Value> {
+    Json(cineo_contracts::generation_catalog())
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReferencesReadBody {
@@ -4765,14 +4973,278 @@ async fn projects_state(
         },
     };
     match cineo_store::project::read_project(&directory, Some(&reference.project_id)) {
-        Ok(project) => Json(json!({
-            "project_id": project.project_id,
-            "revision": project.state_revision,
-            "updated_at": project.updated_at,
-            "state": project.state
-        }))
-        .into_response(),
+        Ok(project) => {
+            let mut answer = json!({
+                "project_id": project.project_id,
+                "revision": project.state_revision,
+                "updated_at": project.updated_at,
+                "state": project.state
+            });
+            if let Ok(extras) =
+                cineo_store::project::project_state_extras(&directory, &reference.project_id)
+            {
+                if let (Some(answer), Some(extras)) = (answer.as_object_mut(), extras.as_object()) {
+                    for (key, value) in extras {
+                        answer.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+            Json(answer).into_response()
+        }
         Err(error) => project_error(&error.code, &error.message),
+    }
+}
+
+fn valid_voice_line_id(value: &str) -> bool {
+    value.len() == 17
+        && value.starts_with("line_")
+        && value[5..]
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn voice_request_error(message: &str) -> Response {
+    json_error(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "invalid_voice_request",
+        message,
+    )
+}
+
+fn voice_project_error(error: cineo_store::project::ProjectError) -> Response {
+    let status = if error.code == "project_not_found" {
+        StatusCode::NOT_FOUND
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    json_error(status, &error.code, "The project could not be read")
+}
+
+fn voice_error(error: cineo_voice::VoiceError) -> Response {
+    match error.kind() {
+        cineo_voice::VoiceErrorKind::Store if error.code() == "voice_state_conflict" => {
+            json_error(StatusCode::CONFLICT, error.code(), error.message())
+        }
+        cineo_voice::VoiceErrorKind::Store => json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            error.code(),
+            error.message(),
+        ),
+        cineo_voice::VoiceErrorKind::Files => json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            error.code(),
+            error.message(),
+        ),
+        cineo_voice::VoiceErrorKind::Fault => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "voice_internal_error",
+            "Continuo could not finish this voice request",
+        ),
+    }
+}
+
+fn voice_project_directory(
+    state: &AppState,
+    reference: &ProjectReferenceBody,
+) -> Result<String, Box<Response>> {
+    let project_id = &reference.project_id;
+    if !valid_project_id(project_id) || project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        return Err(Box::new(voice_request_error(
+            "The project reference is invalid",
+        )));
+    }
+    if let Some(directory) = &reference.directory {
+        if directory.is_empty() || directory.chars().count() > 32767 {
+            return Err(Box::new(voice_request_error(
+                "The project reference is invalid",
+            )));
+        }
+    }
+    let directory = match reference.directory.as_deref() {
+        Some(directory) if !directory.is_empty() => PathBuf::from(directory),
+        _ => cineo_store::project::find_recent(&state.layout.home, project_id)
+            .map_err(|error| Box::new(voice_project_error(error)))?,
+    };
+    cineo_store::project::read_project(&directory, Some(project_id))
+        .map_err(|error| Box::new(voice_project_error(error)))?;
+    Ok(project_id.clone())
+}
+
+fn voice_target(
+    state: &AppState,
+    reference: &ProjectReferenceBody,
+) -> Result<(PathBuf, String), Box<Response>> {
+    let project_id = voice_project_directory(state, reference)?;
+    let root =
+        cineo_voice::state_dir(&state.layout.home).map_err(|error| Box::new(voice_error(error)))?;
+    Ok((root, project_id))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VoiceProjectBody {
+    project_ref: ProjectReferenceBody,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VoiceStateWriteBody {
+    project_ref: ProjectReferenceBody,
+    expected_revision: u64,
+    state: Value,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VoiceTakeSetBody {
+    project_ref: ProjectReferenceBody,
+    studio_job_id: String,
+    #[serde(default)]
+    selected: Option<bool>,
+    #[serde(default)]
+    gain_db: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VoiceMatchBody {
+    project_ref: ProjectReferenceBody,
+    line_id: String,
+    #[serde(default)]
+    target_lufs: Option<f64>,
+    #[serde(default)]
+    reset: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VoiceHistoryAddBody {
+    project_ref: ProjectReferenceBody,
+    text: String,
+    #[serde(default = "voice_artist")]
+    by: String,
+}
+
+fn voice_artist() -> String {
+    "artist".to_string()
+}
+
+async fn voice_state_read(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<VoiceProjectBody>,
+) -> Response {
+    let (root, project_id) = match voice_target(&state, &body.project_ref) {
+        Ok(target) => target,
+        Err(response) => return *response,
+    };
+    match cineo_voice::read(&root, &project_id) {
+        Ok(value) => Json(cineo_voice::public_state(value)).into_response(),
+        Err(error) => voice_error(error),
+    }
+}
+
+async fn voice_state_write(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<VoiceStateWriteBody>,
+) -> Response {
+    let (root, project_id) = match voice_target(&state, &body.project_ref) {
+        Ok(target) => target,
+        Err(response) => return *response,
+    };
+    match cineo_voice::write(&root, &project_id, body.expected_revision, &body.state) {
+        Ok(value) => Json(cineo_voice::public_state(value)).into_response(),
+        Err(error) => voice_error(error),
+    }
+}
+
+async fn voice_take_set(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<VoiceTakeSetBody>,
+) -> Response {
+    if !valid_take_id(&body.studio_job_id) {
+        return voice_request_error("The take identity is invalid");
+    }
+    if let Some(gain_db) = body.gain_db {
+        if !gain_db.is_finite() || !(-24.0..=24.0).contains(&gain_db) {
+            return voice_request_error("gain_db must be -24 to +24 dB");
+        }
+    }
+    let (root, project_id) = match voice_target(&state, &body.project_ref) {
+        Ok(target) => target,
+        Err(response) => return *response,
+    };
+    match cineo_voice::set_take(
+        &root,
+        &project_id,
+        &body.studio_job_id,
+        body.selected,
+        body.gain_db,
+    ) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => voice_error(error),
+    }
+}
+
+async fn voice_match(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<VoiceMatchBody>,
+) -> Response {
+    if !valid_voice_line_id(&body.line_id) {
+        return voice_request_error("The line identity is invalid");
+    }
+    if let Some(target_lufs) = body.target_lufs {
+        if !target_lufs.is_finite() || !(-40.0..=-6.0).contains(&target_lufs) {
+            return voice_request_error("target_lufs must be -40 to -6");
+        }
+    }
+    let (root, project_id) = match voice_target(&state, &body.project_ref) {
+        Ok(target) => target,
+        Err(response) => return *response,
+    };
+    match cineo_voice::match_line(
+        &root,
+        &project_id,
+        &body.line_id,
+        body.target_lufs,
+        body.reset,
+    ) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => voice_error(error),
+    }
+}
+
+async fn voice_history_read(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<VoiceProjectBody>,
+) -> Response {
+    let (root, project_id) = match voice_target(&state, &body.project_ref) {
+        Ok(target) => target,
+        Err(response) => return *response,
+    };
+    match cineo_voice::history_read(&root, &project_id) {
+        Ok(entries) => Json(json!({ "entries": entries })).into_response(),
+        Err(error) => voice_error(error),
+    }
+}
+
+async fn voice_history_add(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<VoiceHistoryAddBody>,
+) -> Response {
+    let count = body.text.chars().count();
+    if count == 0 || count > 200 {
+        return voice_request_error("text must be 1 to 200 characters");
+    }
+    if body.by != "artist" && body.by != "hermes" {
+        return voice_request_error("by must be artist or hermes");
+    }
+    let (root, project_id) = match voice_target(&state, &body.project_ref) {
+        Ok(target) => target,
+        Err(response) => return *response,
+    };
+    match cineo_voice::history_add(&root, &project_id, &body.by, &body.text) {
+        Ok(entry) => Json(json!({ "entry": entry })).into_response(),
+        Err(error) => voice_error(error),
     }
 }
 

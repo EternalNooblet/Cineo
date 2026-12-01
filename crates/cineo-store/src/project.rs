@@ -126,6 +126,285 @@ pub fn read_project(
     })
 }
 
+fn read_manifest(directory: &Path) -> Result<Value, ProjectError> {
+    let manifest = read_bounded(&directory.join("project.json"), MAX_MANIFEST_BYTES)
+        .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|_| ()))
+        .map_err(|_| ProjectError::new("project_invalid", "The project manifest is unavailable"))?;
+    if manifest.get("schema").and_then(Value::as_str) != Some(MANIFEST_SCHEMA) {
+        return Err(ProjectError::new(
+            "project_invalid",
+            "The project manifest is invalid",
+        ));
+    }
+    Ok(manifest)
+}
+
+fn manifest_root_to_disk(value: &str, directory: &Path) -> String {
+    if value.is_empty() {
+        return value.to_string();
+    }
+    if Path::new(value).is_absolute() {
+        return value.to_string();
+    }
+    let normalized = value.replace('\\', "/");
+    let parts: Vec<&str> = normalized
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    if parts.is_empty() || parts.contains(&"..") {
+        return value.to_string();
+    }
+    directory
+        .join(parts.iter().collect::<PathBuf>())
+        .to_string_lossy()
+        .to_string()
+}
+
+fn manifest_roots(manifest: &Value, directory: &Path) -> Vec<String> {
+    manifest
+        .get("approved_roots")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|root| manifest_root_to_disk(root, directory))
+        .collect()
+}
+
+fn state_output(directory: &Path) -> Option<String> {
+    let text = read_bounded(&directory.join("state/shoot.json"), 4 * 1024 * 1024).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let folder = value
+        .get("state")
+        .and_then(|state| state.get("outputFolder"))
+        .and_then(Value::as_str)?;
+    if folder.trim().is_empty() {
+        None
+    } else {
+        Some(folder.to_string())
+    }
+}
+
+pub fn output_folder(
+    manifest: &Value,
+    directory: &Path,
+    state_output: Option<&str>,
+) -> (PathBuf, bool) {
+    let default_folder = directory.join("output");
+    if let Some(stored) = manifest
+        .get("output_folder")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    {
+        let candidate = PathBuf::from(stored);
+        let folder = if candidate.is_absolute() {
+            candidate
+        } else {
+            directory.join(candidate)
+        };
+        let default = folder == default_folder;
+        return (folder, default);
+    }
+    if let Some(folder) = state_output
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && Path::new(value).is_absolute())
+    {
+        return (PathBuf::from(folder), false);
+    }
+    (default_folder, true)
+}
+
+/// The extra fields `POST /projects/state` answers: folders, output, offline roots
+/// and the naming rule.
+pub fn project_state_extras(directory: &Path, project_id: &str) -> Result<Value, ProjectError> {
+    let manifest = read_manifest(directory)?;
+    if manifest.get("project_id").and_then(Value::as_str) != Some(project_id) {
+        return Err(ProjectError::new(
+            "project_invalid",
+            "The project identity does not match",
+        ));
+    }
+    let name = manifest
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("Project");
+    let roots = manifest_roots(&manifest, directory);
+    let legacy = state_output(directory);
+    let (output, output_default) = output_folder(&manifest, directory, legacy.as_deref());
+    let offline: Vec<String> = roots
+        .iter()
+        .filter(|root| !Path::new(root).is_dir())
+        .cloned()
+        .collect();
+    let mut approved = roots.clone();
+    if output.is_dir() {
+        let text = output.to_string_lossy().to_string();
+        if !approved.contains(&text) {
+            approved.push(text);
+        }
+    }
+    let media = directory.join("media");
+    if media.is_dir() {
+        let text = media.to_string_lossy().to_string();
+        if !approved.contains(&text) {
+            approved.push(text);
+        }
+    }
+    let naming = crate::naming::public(directory, Some(output.as_path()), name);
+    Ok(json!({
+        "project_folder": directory.to_string_lossy(),
+        "output_folder": output.to_string_lossy(),
+        "output_folder_default": output_default,
+        "approved_roots": approved,
+        "offline_roots": offline,
+        "name_template": naming["name_template"],
+        "name_template_default": naming["name_template_default"],
+        "name_example": naming["name_example"],
+        "name_tokens": naming["name_tokens"]
+    }))
+}
+
+pub fn write_metadata(
+    directory: &Path,
+    project_id: &str,
+    expected_revision: u64,
+    name: &str,
+    approved_roots: &[String],
+) -> Result<Value, ProjectError> {
+    use std::sync::Mutex;
+    static WRITE_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = WRITE_LOCK.lock().map_err(|_| {
+        ProjectError::new(
+            "project_unavailable",
+            "The project write lock is unavailable",
+        )
+    })?;
+    let directory = fs::canonicalize(directory).map_err(|_| {
+        ProjectError::new("project_unavailable", "The project folder is unavailable")
+    })?;
+    let mut manifest = read_manifest(&directory)?;
+    if manifest.get("project_id").and_then(Value::as_str) != Some(project_id) {
+        return Err(ProjectError::new(
+            "project_invalid",
+            "The project identity does not match",
+        ));
+    }
+    if manifest.get("revision").and_then(Value::as_u64) != Some(expected_revision) {
+        return Err(ProjectError::new(
+            "project_conflict",
+            "The project changed meanwhile",
+        ));
+    }
+    if name != name.trim() || name.is_empty() || name.chars().count() > 120 {
+        return Err(ProjectError::new(
+            "invalid_project",
+            "project name is invalid",
+        ));
+    }
+    if name.chars().any(|ch| ch.is_control()) {
+        return Err(ProjectError::new(
+            "invalid_project",
+            "project name is invalid",
+        ));
+    }
+    if approved_roots.len() > 64 {
+        return Err(ProjectError::new(
+            "invalid_project",
+            "approved roots are invalid",
+        ));
+    }
+    let mut normalized: Vec<String> = Vec::new();
+    let mut identities: Vec<PathBuf> = Vec::new();
+    for root in approved_roots {
+        if root.is_empty() || root.chars().count() > 32767 {
+            return Err(ProjectError::new(
+                "invalid_project",
+                "approved roots are invalid",
+            ));
+        }
+        let canonical = fs::canonicalize(root)
+            .map_err(|_| ProjectError::new("invalid_project", "approved roots are invalid"))?;
+        if !canonical.is_dir() {
+            return Err(ProjectError::new(
+                "invalid_project",
+                "approved roots are invalid",
+            ));
+        }
+        if identities.contains(&canonical) {
+            return Err(ProjectError::new(
+                "invalid_project",
+                "approved roots are not unique",
+            ));
+        }
+        identities.push(canonical.clone());
+        normalized.push(root_to_disk(&canonical, &directory));
+    }
+    let previous_updated = manifest
+        .get("updated_at")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let updated_at = next_timestamp(previous_updated);
+    manifest["name"] = Value::String(name.to_string());
+    manifest["approved_roots"] = Value::Array(
+        normalized
+            .iter()
+            .map(|root| Value::String(root.clone()))
+            .collect(),
+    );
+    manifest["revision"] = Value::from(expected_revision + 1);
+    manifest["updated_at"] = Value::String(updated_at.clone());
+    let payload = serde_json::to_vec(&manifest)
+        .map_err(|_| ProjectError::new("project_invalid", "The project manifest is invalid"))?;
+    crate::atomic_write(&directory.join("project.json"), &payload, 0o600).map_err(|_| {
+        ProjectError::new(
+            "project_io_failed",
+            "The project manifest could not be written",
+        )
+    })?;
+    Ok(json!({
+        "project_id": project_id,
+        "name": name,
+        "revision": expected_revision + 1,
+        "created_at": manifest.get("created_at").cloned().unwrap_or(Value::Null),
+        "updated_at": updated_at
+    }))
+}
+
+pub fn rename_project(
+    directory: &Path,
+    project_id: &str,
+    name: &str,
+) -> Result<Value, ProjectError> {
+    let directory = fs::canonicalize(directory).map_err(|_| {
+        ProjectError::new("project_unavailable", "The project folder is unavailable")
+    })?;
+    let manifest = read_manifest(&directory)?;
+    if manifest.get("project_id").and_then(Value::as_str) != Some(project_id) {
+        return Err(ProjectError::new(
+            "project_invalid",
+            "The project identity does not match",
+        ));
+    }
+    let current_name = manifest
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("Project");
+    let revision = manifest
+        .get("revision")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if current_name != name {
+        let roots = manifest_roots(&manifest, &directory);
+        write_metadata(&directory, project_id, revision, name, &roots)?;
+    }
+    Ok(json!({
+        "project_id": project_id,
+        "name": name,
+        "revision": if current_name == name { revision } else { revision + 1 },
+        "folder_renamed": false
+    }))
+}
+
 pub fn recent_registry(home: &Path) -> Option<PathBuf> {
     for base in [home.join("plugin-data"), home.join("hermes")] {
         for id in ["film-suite", "flux3-console"] {

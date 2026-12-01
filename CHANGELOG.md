@@ -4,6 +4,28 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.32.0] - 2026-12-01
+
+### Added
+
+- Rust voice document routes: `voice/state/read`, `voice/state/write`,
+  `voice/take/set`, `voice/match`, `voice/history/read` and
+  `voice/history/add`, with revision conflicts, one selected take per line,
+  gain bounds, median match gains and the 500-entry history cap.
+- Rust suite bridge: `/api/suite/bridge/state|actions|ack` over validated,
+  sorted compact JSON with pending-action TTL and atomic replacement.
+- Rust project settings: naming template write/read, rename, metadata and the
+  `projects/state` extras (output folder, approved/offline roots, naming
+  example).
+- Rust `timeline/revisions` list/read and `/api/generation/catalog`.
+- New `cineo-bridge` and `cineo-voice` crates; media probe/frame and naming
+  foundations from the previous commit are now used by routes.
+
+### Notes
+
+- Media probe/frame HTTP routes, image producer remainder, MCP transport,
+  audio/music and the rest of projects still proxy.
+
 ## [0.31.0] - 2026-12-01
 
 ### Added

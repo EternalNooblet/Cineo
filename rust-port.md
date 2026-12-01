@@ -1,7 +1,7 @@
 # Rust port plan
 
 Status: Phase 0, Phase 1 and the project lifecycle slice are implemented in
-Cineo 0.29.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
+Cineo 0.32.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
 runtime, approved folders, project create/open/state, recent projects, timeline
 reads/writes/apply, script reads/writes/revisions and scene operations, sample
 project copy, picture import, the image/take media feed, media marks, media
@@ -10,15 +10,17 @@ camera/figure/review, previz guide clips, the image/video/audio job list,
 ComfyUI submit/poll/cancel and ready-output publication for local H3
 workflows, and a generic ComfyUI manifest compiler. Unported routes proxy to
 the Python reference through `CINEO_PYTHON_URL`. Missing-output reconciliation,
-image-producer submit/status, picture collection and image edits read/write are
-ported; image edit jobs, compose, mask, upscale, preview, other generation
-providers, Deliver/refusal jobs, the dismiss route, MCP and audio/music/voice
-still proxy.
+image-producer submit/status, picture collection, image edits read/write,
+project references, job dismissal, GPU/Wan reads, voice document routes, the
+suite bridge, project naming/rename/metadata, timeline revisions and the
+generation catalog are ported; media uploads/probes, image edit jobs, compose,
+mask, upscale, preview, other generation providers, Deliver/refusal jobs, MCP
+transport and audio/music still proxy.
 
 ## Resume checkpoint — 2026-12-01
 
-Last shipped state: `65603c0`, tag `v0.29.0`. The working tree is clean.
-`main` is 27 commits ahead of `origin/main`; nothing has been pushed.
+Last shipped state: `v0.32.0`. The working tree is clean after the release
+commit. `main` is ahead of `origin/main`; nothing has been pushed.
 
 Resume verification:
 
@@ -29,38 +31,41 @@ cargo test --workspace
 .venv/bin/python -m pytest tests -q
 ```
 
-Current baseline: 36 Rust tests and 44 Python tests pass. The Rust routes are
-registered before the Python proxy fallback; unported paths still proxy through
-`CINEO_PYTHON_URL`.
+Current baseline: 72 Rust tests (1 ignored ffmpeg integration) and 44 Python
+tests pass. The Rust routes are registered before the Python proxy fallback;
+unported paths still proxy through `CINEO_PYTHON_URL`.
 
 Implemented slices:
 
 - Shell/auth/CSRF/SSE/health/capabilities/runtime/folders; project lifecycle,
   state, recent projects and sample open.
 - Script Fountain/FDX/PDF, scenes, revisions, import/export and review.
-- Timeline read/write/apply subset.
-- Media picture import, feed, marks, image/take streaming and thumbnails.
+- Timeline read/write/apply subset, timeline revision list/read.
+- Media picture import, feed, marks, image/take streaming and thumbnails;
+  ffprobe/frame helpers ready for the probe/frame routes.
 - Shot plan, elements, previz read/block/write/camera/figure/review/clip.
-- Image/video/audio job list, ComfyUI submit/poll/cancel, output publication and
-  missing-output reconciliation.
+- Image/video/audio job list, ComfyUI submit/poll/cancel, output publication,
+  missing-output reconciliation and `/jobs/dismiss`.
 - Image-producer submit/status, image ledger rows, owner mapping and PNG
-  collection; Python `ImageProducerJobStore` reads the Rust-written job.
-- Image edits read/write for project and scratch scopes, with per-picture
-  revisions, conflicts, bounds and atomic `studio.image-edits/1` files.
+  collection; image edits read/write; job-dismissed and owner files.
+- Project references, naming/rename/metadata and `projects/state` extras.
+- Voice document routes: state read/write, take/set, match, history.
+- Suite bridge state/actions/ack; GPU and Wan catalog; generation catalog.
+- Tool contracts carry method/path/core/composite dispatch data; the static
+  generation catalog is generated from Python and checked in.
 
 Ordered next work:
 
-1. Remaining image-producer routes: edit job/status/result, compose, mask,
+1. Media probe/frame/list/trim routes (probe helpers and route shapes are
+   mapped; the approved-root resolver is the prerequisite).
+2. Remaining image-producer routes: edit job/status/result, compose, mask,
    upscale, preview, bridge, recipe, sources catalog, steps and image export.
-2. Generation lifecycle: `/api/jobs/dismiss`, Deliver/export and refusal jobs,
-   automatic collection of ready image jobs from the jobs list, and the
-   non-ComfyUI providers (flux3-managed, GMI, Wan/managed).
-3. Media: uploads, probe/list/frame/trim/prepare, peaks, waveforms, thumbnails
-   for every media kind, and complete Range/HEAD behavior.
-4. MCP server and its 208 tools/composites.
-5. Audio (6 routes), music (24), voice (16) and their external runtimes.
-6. Remaining project routes (about 70 paths), full timeline algebra, styles,
-   scene, recipe, settings, suite and host routes.
+3. MCP transport over the generated 208-tool contracts.
+4. Generation read routes: take freeze-check/lineage, video-steps/support,
+   upscale settings and sound check, then finish/upscale submission.
+5. Audio (6 routes), music (24) and the remaining voice runtime routes.
+6. Remaining project routes, full timeline algebra, styles, scene, recipe,
+   settings and host routes.
 7. Parity/browser conformance, then remove the proxy and the Python dependency.
 
 Known gaps in shipped slices:
@@ -71,8 +76,15 @@ Known gaps in shipped slices:
   rules are not fully ported.
 - Image jobs already `ready` are collected when status is requested, not
   automatically from the jobs list.
-- Timeline operations, media probes/uploads and provider reconciliation are
-  still partial.
+- Job dismissal does not read refused-job causes yet and has no process/file
+  lock; the SSE `jobs.changed` event is not emitted.
+- Suite bridge validation covers the suite snapshot/action/ack tables; the
+  image and music bridges are not ported.
+- Media probe/frame helpers exist but their HTTP routes and approved-root
+  resolution still proxy; ffmpeg probes run without the Python timeouts and
+  child-environment allowlist.
+- Timeline refs with `resolve:true`, full timeline algebra and media
+  probes/uploads remain partial.
 
 Goal: replace the Python backend with one Rust binary while keeping the web app,
 the HTTP API, the MCP surface and the on-disk project format unchanged.
