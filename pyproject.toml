@@ -1,6 +1,6 @@
 [project]
 name = "cineo-local"
-version = "0.3.1"
+version = "0.3.2"
 description = "Cineo standalone local service (Phase 0)"
 requires-python = ">=3.11"
 dependencies = [
@@ -23,6 +23,9 @@ dependencies = [
 
 [project.scripts]
 cineo = "local.cineo.cli:main"
+
+[project.optional-dependencies]
+browser = ["playwright>=1.65,<2"]
 
 [build-system]
 requires = ["setuptools>=68"]

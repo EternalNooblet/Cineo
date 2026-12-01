@@ -16,7 +16,12 @@ type Settings = {
 };
 type Folder = { id: string; name: string; available: boolean };
 type Capabilities = {
-  mcp: { enabled: boolean; profile: string; tools: number; route_tools: number; endpoint: string };
+  mcp: {
+    enabled: boolean;
+    profile: string;
+    tools: { total: number; route_tools: number };
+    endpoint: string;
+  };
 };
 
 function valueOf(settings: Settings, key: string): string {
@@ -91,7 +96,7 @@ async function loadCapabilities(): Promise<void> {
   const mcp = data.mcp;
   setText("mcp-endpoint", mcp.endpoint || "/mcp");
   setText("mcp-profile", mcp.profile || "—");
-  setText("mcp-tools", `${mcp.tools} (${mcp.route_tools} route)`);
+  setText("mcp-tools", `${mcp.tools.total} (${mcp.tools.route_tools} route)`);
 }
 
 async function saveSettings(event: SubmitEvent): Promise<void> {

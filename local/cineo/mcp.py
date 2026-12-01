@@ -164,6 +164,7 @@ class MCPRuntime:
             "version": VERSION,
             "upstream": {"version": UPSTREAM_VERSION, "commit": UPSTREAM_COMMIT},
             "profile": self.profile,
+            "enabled": bool(self._started and self.mount.running),
             "naming": {
                 "wire": "unprefixed (for example projects_list)",
                 "opencode": "cineo_<wire> (for example cineo_projects_list)",

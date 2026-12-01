@@ -11,7 +11,12 @@ type Health = {
 };
 
 type Capabilities = {
-  mcp: { enabled: boolean; profile: string; tools: number; route_tools: number; endpoint: string };
+  mcp: {
+    enabled: boolean;
+    profile: string;
+    tools: { total: number; route_tools: number };
+    endpoint: string;
+  };
 };
 
 type Recent = {
@@ -38,7 +43,7 @@ async function loadStatus(): Promise<void> {
 
     const capsule = await api<Capabilities>("/api/capabilities");
     const mcp = capsule.mcp;
-    const mcpText = mcp.enabled ? `MCP ${mcp.tools} tools` : "MCP off";
+    const mcpText = mcp.enabled ? `MCP ${mcp.tools.total} tools` : "MCP off";
     for (const id of ["mcp-status", "bar-mcp", "footer-mcp"]) {
       const node = document.getElementById(id);
       if (node) node.textContent = mcpText;

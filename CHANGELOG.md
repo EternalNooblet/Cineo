@@ -4,6 +4,19 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-11-30
+
+### Added
+
+- Project-local Playwright + Chrome for Testing installer
+  (`scripts/install-playwright.sh`); the browser reports H.264/AAC/VP9 support.
+- Favicon for the control room.
+
+### Fixed
+
+- The header and Settings page now read the nested MCP tool counts correctly,
+  showing `MCP 208 tools` instead of `[object Object]`.
+
 ## [0.3.1] - 2026-11-30
 
 ### Fixed
@@ -89,6 +102,7 @@ All notable changes to Cineo are recorded here. The format follows
 - State, config, token, and runtime files are written atomically with private
   modes.
 
+[0.3.2]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.3.2
 [0.3.1]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.3.1
 [0.3.0]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.3.0
 [0.2.0]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.2.0
