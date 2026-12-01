@@ -501,9 +501,10 @@ async fn box_prompt_compiles_the_native_flux3_prompt() {
     assert_eq!(value["crop"], json!([0, 0, 512, 512]));
     assert_eq!(value["mask"]["bbox"], json!([100, 100, 200, 300]));
     assert_eq!(value["mask"]["feather_px"], 6.14);
-    assert!(value["instruction"].as_str().unwrap().starts_with(
-        "Replace the object in the center of the picture completely with a lighthouse"
-    ));
+    assert_eq!(
+        value["instruction"],
+        "a lighthouse. Keep everything else in the picture exactly the same."
+    );
 
     let (status, value) = post(
         &app,
