@@ -70,6 +70,7 @@ mod music_evidence;
 mod music_gen;
 mod music_resolver;
 mod output_folder;
+mod project_export;
 mod recipe;
 mod review;
 mod scene;
@@ -359,6 +360,18 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/review/read", post(review::read))
         .route("/projects/review/note", post(review::note))
         .route("/projects/review/decide", post(review::decide))
+        .route(
+            "/projects/{project_id}/export",
+            post(project_export::export),
+        )
+        .route(
+            "/projects/{project_id}/exports",
+            get(project_export::exports),
+        )
+        .route(
+            "/projects/{project_id}/exports/{job_id}/file/{name}",
+            get(project_export::export_file),
+        )
         .route(
             "/projects/{project_id}/upload",
             post(delivery::upload)
