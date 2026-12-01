@@ -1,7 +1,7 @@
 # Rust port plan
 
 Status: Phase 0, Phase 1 and the project lifecycle slice are implemented in
-Cineo 0.69.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
+Cineo 0.70.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
 runtime, approved folders, project create/open/state, recent projects, timeline
 reads/writes/apply, script reads/writes/revisions and scene operations, sample
 project copy, picture import, the image/take media feed, media marks, media
@@ -74,7 +74,8 @@ Implemented slices:
   exports and Wan; native MCP export/artifact_path composites; generation
   health, H3 controls and take finish/upscale submission; Rust-vs-Python
   conformance runner with a starter 15-request manifest; image upscale
-  SeedVR2 engine submission and publication.
+  SeedVR2 engine submission and publication; image compose passthrough
+  submission and publication.
 - Music song IN-OUT marks (`music/range` read/write), music analysis/song
   map/evidence/bridge/generation and audio stems; engine settings, style
   browser, model catalog and scene analyse/camera/maps; recipe stamp/backfill;
@@ -87,7 +88,8 @@ Implemented slices:
 Ordered next work:
 
 1. Extend the conformance runner to project/engine fixtures and close the
-   engine-up and live-engine gaps it exposes, starting with image compose.
+   remaining engine-up gaps: image-ledger transitions, edit box/LaMa, preview
+   hub, timeline loudnorm/stems/subtitles and control extractors.
 2. Remove the Python proxy and the Python dependency once conformance passes.
 
 Route surface: 246 of 252 contract entries are registered natively. The
@@ -121,6 +123,9 @@ Known gaps in shipped slices:
 - Image upscale owner tokens are not Python-verifiable, memory errors are not
   mapped to `out_of_memory`, prompt rejection is a finite 502, and publication
   uses the generic first-image publisher.
+- Image compose lacks the quarantined submit-reconciliation row and
+  `running`/`job_lost` transitions because the image-ledger transition API is
+  not ported.
 - The conformance starter manifest is engine-independent; engine-down image
   compose needs a shared published-image fixture.
 - Generation finish/upscale submission is tested against a mock engine, not a

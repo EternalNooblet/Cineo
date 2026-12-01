@@ -4,6 +4,32 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.70.0] - 2026-12-01
+
+### Added
+
+- Image compose engine-up path: alpha detection, saved-revision/source basis
+  claims, the pinned `studio.image-compose` snapshot, temp upload, plain and
+  alpha passthrough graphs, ledger recording, publication and the compose
+  operation answer.
+- Decoded RGBA pixel identity after publication; re-encoded PNGs pass and
+  flattened/changed pixels answer `502 compose_mismatch`.
+- Replay without re-upload/re-prompt and `409 idempotency_conflict` for a
+  different snapshot.
+- Eight mock-engine tests plus three compose unit tests covering accept,
+  expand, alpha, mismatch, missing engine, upload failure, prompt rejection,
+  execution error and kept revisions.
+
+### Notes
+
+- Prompt rejection is a finite `502 compose_submit_failed` with no ledger row;
+  Python records a quarantined row. Image-ledger quarantine/transition writers
+  are not ported.
+- A 20 s timeout returns the ledger's current `queued` state rather than
+  transitioning to `running`/`job_lost`.
+- The mock engine is not a live ComfyUI; the alpha graph was checked against
+  the Python graph and hashes.
+
 ## [0.69.0] - 2026-12-01
 
 ### Added
