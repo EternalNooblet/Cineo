@@ -363,6 +363,89 @@ fn parse_video_payload(path: &Path, bytes: u64, payload: &Value) -> Result<Value
     }))
 }
 
+/// Probe one video for the shot-chain guide: frames, a rational rate, size and
+/// audio, exactly like `timeline/resolver.ffprobe_facts` (count_packets).
+pub fn probe_video_facts(path: &Path) -> Result<Value, ProbeError> {
+    let metadata = fs::metadata(path)
+        .map_err(|_| ProbeError::new("media_unreadable", "The file could not be read."))?;
+    let output = Command::new(locate("ffprobe"))
+        .args([
+            "-v",
+            "error",
+            "-count_packets",
+            "-show_entries",
+            "stream=codec_type,width,height,avg_frame_rate,r_frame_rate,nb_frames,nb_read_packets",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                ProbeError::new("media_unavailable", UNAVAILABLE)
+            } else {
+                ProbeError::new("media_command_failed", COMMAND_FAILED)
+            }
+        })?;
+    if !output.status.success() {
+        return Err(ProbeError::new("media_command_failed", COMMAND_FAILED));
+    }
+    let payload: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|_| ProbeError::new("media_probe_unreadable", UNREADABLE_PROBE))?;
+    let streams = payload
+        .get("streams")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(video) = streams
+        .iter()
+        .find(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("video"))
+    else {
+        return Err(ProbeError::new("media_no_video_stream", NO_VIDEO_STREAM));
+    };
+    let frames = ["nb_frames", "nb_read_packets"]
+        .into_iter()
+        .filter_map(|key| python_integer(video.get(key).unwrap_or(&Value::Null)))
+        .find(|frames| *frames > 0)
+        .ok_or_else(|| ProbeError::new("media_no_frame_count", NO_FRAME_COUNT))?;
+    let rate = rational_rate(video.get("avg_frame_rate"))
+        .or_else(|| rational_rate(video.get("r_frame_rate")))
+        .filter(|(num, den)| *num > 0 && *den > 0)
+        .ok_or_else(|| ProbeError::new("media_no_frame_rate", NO_FRAME_RATE))?;
+    Ok(json!({
+        "path": path.to_string_lossy(),
+        "bytes": metadata.len(),
+        "frames": frames,
+        "rate": {"num": rate.0, "den": rate.1},
+        "width": video.get("width").and_then(python_integer).unwrap_or(0),
+        "height": video.get("height").and_then(python_integer).unwrap_or(0),
+        "has_audio": streams.iter().any(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("audio")),
+    }))
+}
+
+fn rational_rate(value: Option<&Value>) -> Option<(i64, i64)> {
+    let Value::String(text) = value? else {
+        return None;
+    };
+    let (numerator, denominator) = text.trim().split_once('/')?;
+    let numerator = numerator.trim().parse::<i64>().ok()?;
+    let denominator = denominator.trim().parse::<i64>().ok()?;
+    if numerator <= 0 || denominator <= 0 {
+        return None;
+    }
+    let divisor = gcd(numerator, denominator);
+    Some((numerator / divisor, denominator / divisor))
+}
+
+fn gcd(mut left: i64, mut right: i64) -> i64 {
+    while right != 0 {
+        let remainder = left % right;
+        left = right;
+        right = remainder;
+    }
+    left.abs().max(1)
+}
+
 /// Probe one sound file: the first sound stream's header plus `file:<sha256>`.
 pub fn probe_sound(path: &Path) -> Result<Value, ProbeError> {
     let metadata = fs::metadata(path)

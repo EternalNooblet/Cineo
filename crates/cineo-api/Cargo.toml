@@ -9,7 +9,9 @@ axum.workspace = true
 base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
+ab_glyph = "0.2"
 cineo-bridge = { path = "../cineo-bridge" }
+cineo-chain = { path = "../cineo-chain" }
 cineo-comfy = { path = "../cineo-comfy" }
 cineo-contracts = { path = "../cineo-contracts" }
 cineo-domain = { path = "../cineo-domain" }
@@ -18,12 +20,17 @@ cineo-media = { path = "../cineo-media" }
 cineo-plan = { path = "../cineo-plan" }
 cineo-review = { path = "../cineo-review" }
 cineo-store = { path = "../cineo-store" }
+cineo-subtitles = { path = "../cineo-subtitles" }
+cineo-timeline = { path = "../cineo-timeline" }
 cineo-voice = { path = "../cineo-voice" }
 fs2.workspace = true
 futures-util.workspace = true
 hex.workspace = true
+hmac.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
 http-body-util.workspace = true
 mime_guess.workspace = true
+rand.workspace = true
 percent-encoding = "2"
 regex.workspace = true
 reqwest.workspace = true
@@ -40,6 +47,8 @@ uuid.workspace = true
 
 [dev-dependencies]
 hex.workspace = true
+hmac.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
 http-body-util.workspace = true
 rusqlite.workspace = true
 sha2.workspace = true

@@ -1138,6 +1138,40 @@ pub fn read_job(home: &Path, job_id: &str) -> Option<JobRow> {
         .ok()
 }
 
+/// The one row a shoot's `client_request_id` names, if it already landed.
+pub fn find_job_by_client_request_id(home: &Path, client_request_id: &str) -> Option<JobRow> {
+    let path = generation_db(home, false).ok()?;
+    let connection = open(&path)?;
+    let mut statement = connection
+        .prepare(
+            "SELECT studio_job_id, provider_job_id, provider_id, target_id, requested_basename, \
+             state, reason_code, queued_at, running_at, completed_at, request_json, \
+             frozen_destination, project_id, published_path FROM studio_jobs WHERE client_request_id = ?1",
+        )
+        .ok()?;
+    statement
+        .query_row([client_request_id], |row| {
+            Ok(JobRow {
+                studio_job_id: row.get(0)?,
+                provider_job_id: row.get(1)?,
+                provider_id: row.get(2)?,
+                target_id: row.get(3)?,
+                requested_basename: row.get(4)?,
+                state: row.get(5)?,
+                reason_code: row.get(6)?,
+                queued_at: row.get(7)?,
+                running_at: row.get(8)?,
+                completed_at: row.get(9)?,
+                request_json: serde_json::from_str(&row.get::<_, String>(10)?)
+                    .unwrap_or_else(|_| json!({})),
+                frozen_destination: row.get(11)?,
+                project_id: row.get(12)?,
+                published_path: row.get(13)?,
+            })
+        })
+        .ok()
+}
+
 pub fn publish_job(
     home: &Path,
     job_id: &str,

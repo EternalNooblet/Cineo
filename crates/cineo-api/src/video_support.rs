@@ -40,13 +40,14 @@ fn suffix(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn confined(source: &str, roots: &[String]) -> Result<PathBuf, String> {
+fn confined(source: &str, roots: &[String], prepared: Option<&Path>) -> Result<PathBuf, String> {
     let path = std::fs::canonicalize(source).map_err(|_| "missing".to_string())?;
+    let prepared = prepared.and_then(|path| std::fs::canonicalize(path).ok());
     let allowed = roots.iter().any(|root| {
         cineo_store::roots::canonical(root)
             .map(|root| path.starts_with(root))
             .unwrap_or(false)
-    });
+    }) || prepared.as_ref().is_some_and(|root| path.starts_with(root));
     if !allowed {
         return Err("outside".to_string());
     }
@@ -61,6 +62,7 @@ fn file_reasons(
     value: Option<&Value>,
     suffixes: &[&str],
     roots: &[String],
+    prepared: Option<&Path>,
 ) -> Vec<String> {
     let Some(value) = value
         .and_then(Value::as_str)
@@ -83,7 +85,7 @@ fn file_reasons(
             "{what}: no approved folders were given, so {name} cannot be read."
         )];
     }
-    match confined(value, roots) {
+    match confined(value, roots, prepared) {
         Ok(_) => Vec::new(),
         Err(kind) if kind == "missing" => vec![format!("{what}: {name} is missing.")],
         Err(_) => vec![format!("{what}: {name} is outside the approved folders.")],
@@ -143,9 +145,18 @@ fn integer(value: Option<&Value>) -> Option<i64> {
 }
 
 pub async fn support(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Json(request): Json<Value>,
 ) -> Json<Value> {
+    let prepared = cineo_store::roots::state_root(&state.layout.home, "prepared")
+        .ok()
+        .map(|root| root.join("prepared"));
+    Json(support_body(&request, prepared.as_deref()))
+}
+
+/// The same answer for a caller that already holds the request body (the
+/// shot-chain plan and shoot routes).
+pub(crate) fn support_body(request: &Value, prepared: Option<&Path>) -> Value {
     let mut reasons: Vec<String> = Vec::new();
     let mut effective = Map::new();
     effective.insert("effective_frames".to_string(), Value::Null);
@@ -165,11 +176,11 @@ pub async fn support(
             .iter()
             .find(|step| step.get("id").and_then(Value::as_str) == Some(target_id))
     }) else {
-        return Json(json!({
+        return json!({
             "supported": false,
             "reasons": [format!("The video step {target_id:?} is unknown or cannot run a shot chain.")],
             "effective": effective
-        }));
+        });
     };
     let grid = step.get("frame_grid").cloned().unwrap_or_else(|| json!({}));
     let fps = grid.get("fps").and_then(Value::as_i64).unwrap_or(24);
@@ -352,6 +363,7 @@ pub async fn support(
             entry.get("source"),
             IMAGE_SUFFIXES,
             &roots,
+            prepared,
         ));
         effective_keyframes.push(json!({
             "requested": requested,
@@ -386,11 +398,17 @@ pub async fn support(
                     "The guide's offset_frame must be a whole number from 0.".to_string(),
                 ),
             }
-            let problems = file_reasons("The guide", guide.get("source"), VIDEO_SUFFIXES, &roots);
+            let problems = file_reasons(
+                "The guide",
+                guide.get("source"),
+                VIDEO_SUFFIXES,
+                &roots,
+                prepared,
+            );
             reasons.extend(problems.clone());
             if problems.is_empty() {
                 let source = guide.get("source").and_then(Value::as_str).unwrap_or("");
-                if let Ok(path) = confined(source, &roots) {
+                if let Ok(path) = confined(source, &roots, prepared) {
                     match cineo_media::probe::probe_video(&path) {
                         Ok(facts) => {
                             let frames_in = facts
@@ -442,9 +460,9 @@ pub async fn support(
             }
         }
     }
-    Json(json!({
+    json!({
         "supported": reasons.is_empty(),
         "reasons": reasons,
         "effective": effective
-    }))
+    })
 }
