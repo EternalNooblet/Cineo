@@ -31,12 +31,15 @@ use subtle::ConstantTimeEq;
 use url::Url;
 
 mod folders;
+mod image_box;
 mod image_catalog;
 mod image_loras;
 mod image_mask_caps;
 mod image_model_files;
 mod image_options;
 mod image_producer;
+mod image_recipe;
+mod image_sources;
 mod image_state;
 mod image_upscale_caps;
 mod image_workflows;
@@ -359,6 +362,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/export", post(projects_script_export))
         .route("/image/export/options", get(image_options::export_options))
         .route("/image/steps", get(image_producer::steps))
+        .route("/image/box/prompt", post(image_box::prompt))
+        .route("/image/box/find", post(image_box::find))
+        .route("/image/sources/catalog", post(image_sources::catalog))
+        .route("/image/recipe/read", post(image_recipe::read))
         .route(
             "/projects/image-producer/workflow-health",
             post(image_producer::workflow_health),
