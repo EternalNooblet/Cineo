@@ -17,8 +17,8 @@ still proxy.
 
 ## Resume checkpoint — 2026-12-01
 
-Last shipped state: `72d62d2`, tag `v0.28.0`. The working tree is clean.
-`main` is 25 commits ahead of `origin/main`; nothing has been pushed.
+Last shipped state: `65603c0`, tag `v0.29.0`. The working tree is clean.
+`main` is 27 commits ahead of `origin/main`; nothing has been pushed.
 
 Resume verification:
 
@@ -29,7 +29,7 @@ cargo test --workspace
 .venv/bin/python -m pytest tests -q
 ```
 
-Current baseline: 35 Rust tests and 44 Python tests pass. The Rust routes are
+Current baseline: 36 Rust tests and 44 Python tests pass. The Rust routes are
 registered before the Python proxy fallback; unported paths still proxy through
 `CINEO_PYTHON_URL`.
 
@@ -45,12 +45,13 @@ Implemented slices:
   missing-output reconciliation.
 - Image-producer submit/status, image ledger rows, owner mapping and PNG
   collection; Python `ImageProducerJobStore` reads the Rust-written job.
+- Image edits read/write for project and scratch scopes, with per-picture
+  revisions, conflicts, bounds and atomic `studio.image-edits/1` files.
 
 Ordered next work:
 
-1. Remaining image-producer routes: edit/compose/mask/upscale/preview, edit
-   status/result/read/write, bridge, recipe, sources catalog, steps and image
-   export.
+1. Remaining image-producer routes: edit job/status/result, compose, mask,
+   upscale, preview, bridge, recipe, sources catalog, steps and image export.
 2. Generation lifecycle: `/api/jobs/dismiss`, Deliver/export and refusal jobs,
    automatic collection of ready image jobs from the jobs list, and the
    non-ComfyUI providers (flux3-managed, GMI, Wan/managed).
