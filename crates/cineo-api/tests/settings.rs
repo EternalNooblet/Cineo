@@ -307,7 +307,18 @@ async fn timeline_revisions_route_lists_and_reads() {
             "updated_at": "2026-01-01T00:00:00Z",
             "label": label,
             "by": "artist",
-            "state": {"active": "tl_1", "timelines": []}
+            "state": {
+                "active": "tl_1",
+                "timelines": [{
+                    "id": "tl_1",
+                    "tracks": [{"id": "V1", "items": [{
+                        "type": "clip",
+                        "source": {"kind": "image", "ref": "imgjob_0123456789abcdef0123456789abcdef"}
+                    }]}],
+                    "markers": [],
+                    "transitions": []
+                }]
+            }
         })
     };
     std::fs::write(
@@ -344,6 +355,7 @@ async fn timeline_revisions_route_lists_and_reads() {
     assert_eq!(value["revisions"][0]["label"], "first");
 
     let response = app
+        .clone()
         .oneshot(
             request("POST", "/api/projects/timeline/revisions")
                 .header(header::COOKIE, &cookie)
@@ -364,6 +376,29 @@ async fn timeline_revisions_route_lists_and_reads() {
     assert_eq!(value["exists"], true);
     assert_eq!(value["revision"], 1);
     assert_eq!(value["state"]["active"], "tl_1");
+
+    let response = app
+        .oneshot(
+            request("POST", "/api/projects/timeline/refs")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"project_ref": {"project_id": project_id}}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["revision"], 2);
+    assert_eq!(
+        value["refs"][0]["ref"],
+        "imgjob_0123456789abcdef0123456789abcdef"
+    );
+    assert_eq!(value["refs"][0]["kind"], "image");
+    assert_eq!(value["refs"][0]["clips"], 1);
+    assert_eq!(value["refs"][0]["timelines"][0], "tl_1");
 }
 
 #[tokio::test]

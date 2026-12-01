@@ -4,6 +4,20 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.40.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/projects/timeline/refs`: the source refs of a cut with kinds,
+  clip counts and timeline ids; `resolve:true` forwards to the Python sidecar.
+- Rust `/api/image/export/options` (static format/size/profile catalog) and
+  `/api/projects/image-producer/session`.
+- Tests cover the refs walk, export options and the session answer.
+
+### Notes
+
+- Image edit/mask/upscale/preview and the export writer still proxy.
+
 ## [0.39.0] - 2026-12-01
 
 ### Added

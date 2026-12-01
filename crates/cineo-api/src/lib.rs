@@ -31,6 +31,7 @@ use subtle::ConstantTimeEq;
 use url::Url;
 
 mod folders;
+mod image_options;
 mod mcp;
 mod media_list;
 mod media_peaks;
@@ -40,6 +41,7 @@ mod media_trim;
 mod music;
 mod review;
 mod suite_bridge;
+mod timeline_refs;
 
 pub const COOKIE_NAME: &str = "cineo_session";
 pub const CSRF_HEADER: &str = "x-cineo-csrf";
@@ -302,6 +304,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             "/projects/timeline/revisions",
             post(projects_timeline_revisions),
         )
+        .route("/projects/timeline/refs", post(timeline_refs::refs))
         .route("/projects/loose/folders", put(folders::loose))
         .route("/projects/folder-grants", put(folders::grants))
         .route("/projects/review/start", post(review::start))
@@ -331,6 +334,11 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/review", post(projects_script_review))
         .route("/projects/script/import", post(projects_script_import))
         .route("/projects/script/export", post(projects_script_export))
+        .route("/image/export/options", get(image_options::export_options))
+        .route(
+            "/projects/image-producer/session",
+            post(image_producer_session),
+        )
         .route("/image/edits/read", post(image_edits_read))
         .route("/image/edits/write", post(image_edits_write))
         .route("/music/range", post(music::write))
@@ -4096,6 +4104,10 @@ fn image_edits_error(error: cineo_media::MediaError) -> Response {
     (status, Json(body)).into_response()
 }
 
+async fn image_producer_session() -> Json<Value> {
+    Json(json!({"ok": true}))
+}
+
 async fn image_edits_read(
     State(state): State<Arc<AppState>>,
     Json(body): Json<ImageEditsReadBody>,
@@ -5404,6 +5416,26 @@ fn valid_project_id(value: &str) -> bool {
     value.len() == 36
         && value.starts_with("prj_")
         && value[4..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+pub(crate) async fn proxy_json_request(
+    state: &AppState,
+    path: &str,
+    body: &Value,
+) -> Option<Response> {
+    let proxy = state.proxy.as_ref()?;
+    let token = state.auth.token(&state.layout).ok()?;
+    let response = proxy
+        .client
+        .post(format!("{}/api{path}", proxy.base))
+        .bearer_auth(token)
+        .json(body)
+        .send()
+        .await
+        .ok()?;
+    let status = StatusCode::from_u16(response.status().as_u16()).ok()?;
+    let bytes = response.bytes().await.ok()?;
+    Some((status, [(CONTENT_TYPE, "application/json")], bytes).into_response())
 }
 
 async fn proxy_handler(

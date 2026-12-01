@@ -163,6 +163,36 @@ async fn take_freeze_check_and_lineage_routes() {
 
     let response = app
         .clone()
+        .oneshot(post(
+            "/api/projects/image-producer/session",
+            "studio:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ))
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["ok"], true);
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/image/export/options")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["schema"], "studio.image-export-options/1");
+    assert_eq!(value["formats"].as_array().unwrap().len(), 4);
+
+    let response = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("GET")
