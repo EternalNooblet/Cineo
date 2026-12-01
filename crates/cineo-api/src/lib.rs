@@ -36,6 +36,7 @@ mod mcp;
 mod media_list;
 mod media_peaks;
 mod media_poster;
+mod media_prepare;
 mod media_probe;
 mod media_trim;
 mod misc;
@@ -362,6 +363,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/media/list", post(media_list::list))
         .route("/media/peaks", post(media_peaks::peaks))
         .route("/media/trim", post(media_trim::trim))
+        .route("/media/prepare", post(media_prepare::prepare))
         .route("/media/feed/poster", post(media_poster::poster))
         .route("/media/probe", post(media_probe::probe))
         .route("/media/frame", post(media_probe::frame))

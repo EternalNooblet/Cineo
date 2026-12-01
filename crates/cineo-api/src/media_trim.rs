@@ -33,6 +33,132 @@ fn failure(message: &str) -> Response {
     Json(json!({"error": format!("Media trim failed: {message}")})).into_response()
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_derived(
+    source: &Path,
+    destination: &Path,
+    start: f64,
+    end: f64,
+    accurate: bool,
+    operation: &str,
+    params: Value,
+) -> Result<Value, String> {
+    let Some(parent) = destination.parent() else {
+        return Err("The trim destination folder does not exist.".to_string());
+    };
+    let envelope = cineo_media::derivation::envelope(source, operation, params)
+        .map_err(|error| error.message)?;
+    let comment = cineo_media::derivation::comment_json(&envelope);
+    let snapshot = parent.join(format!(".source-{}.mp4", uuid::Uuid::new_v4().simple()));
+    std::fs::copy(source, &snapshot)
+        .map_err(|_| "The source file could not be read.".to_string())?;
+    let snapshot_text = snapshot.to_string_lossy().to_string();
+    let temp = parent.join(format!(
+        ".{}.trim-{}.mp4",
+        destination
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("trim"),
+        uuid::Uuid::new_v4().simple()
+    ));
+    let temp_text = temp.to_string_lossy().to_string();
+    let mut command = Command::new("ffmpeg");
+    command.args(["-hide_banner", "-loglevel", "error", "-y"]);
+    if accurate {
+        command.args([
+            "-i",
+            &snapshot_text,
+            "-ss",
+            &python_float(start),
+            "-to",
+            &python_float(end),
+        ]);
+    } else {
+        command.args([
+            "-ss",
+            &python_float(start),
+            "-to",
+            &python_float(end),
+            "-i",
+            &snapshot_text,
+        ]);
+    }
+    if accurate {
+        command.args([
+            "-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p", "-c:a",
+            "aac",
+        ]);
+    } else {
+        command.args(["-c", "copy"]);
+    }
+    command.args([
+        "-map_metadata",
+        "-1",
+        "-metadata",
+        &format!("comment={comment}"),
+        "-movflags",
+        if accurate {
+            "+faststart+use_metadata_tags"
+        } else {
+            "use_metadata_tags"
+        },
+        &temp_text,
+    ]);
+    let status = command.output();
+    let _ = std::fs::remove_file(&snapshot);
+    let status = status.map_err(|_| "ffmpeg is not available.".to_string())?;
+    if !status.status.success() {
+        let _ = std::fs::remove_file(&temp);
+        return Err("The trim could not be written.".to_string());
+    }
+    let media = cineo_media::probe::probe_video(&temp)
+        .map_err(|error| format!("ffmpeg produced an unreadable trim: {}", error.message))?;
+    let stream_count = media
+        .get("stream_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let duration = media.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
+    if stream_count == 0 || duration <= 0.0 {
+        let _ = std::fs::remove_file(&temp);
+        return Err("ffmpeg produced an unreadable trim.".to_string());
+    }
+    if cineo_media::derivation::read_embedded_recipe(&temp) != Some(envelope.clone()) {
+        let _ = std::fs::remove_file(&temp);
+        return Err("ffmpeg did not write fresh derivation metadata.".to_string());
+    }
+    let response =
+        cineo_media::derivation::response(&envelope, &temp).map_err(|error| error.message)?;
+    std::fs::hard_link(&temp, destination)
+        .or_else(|_| {
+            if std::fs::symlink_metadata(destination).is_ok() {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "exists",
+                ))
+            } else {
+                std::fs::rename(&temp, destination)
+            }
+        })
+        .map_err(|_| "The trim could not be published.".to_string())?;
+    let _ = std::fs::remove_file(&temp);
+    let bytes = std::fs::metadata(destination)
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    let mut answer = json!({
+        "duration": media.get("duration"),
+        "stream_count": media.get("stream_count"),
+        "fps": media.get("fps"),
+        "frame_count": media.get("frame_count"),
+        "bytes": bytes
+    });
+    if let (Some(answer), Some(extra)) = (answer.as_object_mut(), response.as_object()) {
+        for (key, value) in extra {
+            answer.insert(key.clone(), value.clone());
+        }
+    }
+    Ok(answer)
+}
+
 fn python_float(value: f64) -> String {
     if value.fract() == 0.0 {
         format!("{value:.1}")
@@ -131,127 +257,24 @@ pub async fn trim(State(state): State<Arc<AppState>>, Json(body): Json<MediaTrim
     let source_text = source.to_string_lossy().to_string();
     let destination_text = destination.to_string_lossy().to_string();
     let result = tokio::task::spawn_blocking(move || {
-        let envelope = cineo_media::derivation::envelope(
+        let mut fields = write_derived(
             Path::new(&source_text),
+            Path::new(&destination_text),
+            start,
+            end,
+            accurate,
             "trim",
             json!({"start": start, "end": end, "frame_accurate": accurate}),
-        )
-        .map_err(|error| error.message)?;
-        let comment = cineo_media::derivation::comment_json(&envelope);
-        let snapshot = parent.join(format!(".source-{}.mp4", uuid::Uuid::new_v4().simple()));
-        std::fs::copy(&source_text, &snapshot)
-            .map_err(|_| "The source file could not be read.".to_string())?;
-        let snapshot_text = snapshot.to_string_lossy().to_string();
-        let temp = parent.join(format!(
-            ".{}.trim-{}.mp4",
-            destination
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("trim"),
-            uuid::Uuid::new_v4().simple()
-        ));
-        let temp_text = temp.to_string_lossy().to_string();
-        let mut command = Command::new("ffmpeg");
-        command.args(["-hide_banner", "-loglevel", "error", "-y"]);
-        if accurate {
-            command.args([
-                "-i",
-                &snapshot_text,
-                "-ss",
-                &python_float(start),
-                "-to",
-                &python_float(end),
-            ]);
-        } else {
-            command.args([
-                "-ss",
-                &python_float(start),
-                "-to",
-                &python_float(end),
-                "-i",
-                &snapshot_text,
-            ]);
+        )?;
+        if let Some(fields) = fields.as_object_mut() {
+            fields.insert("trimmed".to_string(), Value::Bool(true));
+            fields.insert("src".to_string(), Value::String(source_text));
+            fields.insert("dest".to_string(), Value::String(destination_text));
+            fields.insert("start".to_string(), json!(start));
+            fields.insert("end".to_string(), json!(end));
+            fields.insert("frame_accurate".to_string(), Value::Bool(accurate));
         }
-        if accurate {
-            command.args([
-                "-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p", "-c:a",
-                "aac",
-            ]);
-        } else {
-            command.args(["-c", "copy"]);
-        }
-        command.args([
-            "-map_metadata",
-            "-1",
-            "-metadata",
-            &format!("comment={comment}"),
-            "-movflags",
-            if accurate {
-                "+faststart+use_metadata_tags"
-            } else {
-                "use_metadata_tags"
-            },
-            &temp_text,
-        ]);
-        let status = command.output();
-        let _ = std::fs::remove_file(&snapshot);
-        let status = status.map_err(|_| "ffmpeg is not available.".to_string())?;
-        if !status.status.success() {
-            let _ = std::fs::remove_file(&temp);
-            return Err("The trim could not be written.".to_string());
-        }
-        let media = cineo_media::probe::probe_video(&temp)
-            .map_err(|error| format!("ffmpeg produced an unreadable trim: {}", error.message))?;
-        let stream_count = media
-            .get("stream_count")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let duration = media.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
-        if stream_count == 0 || duration <= 0.0 {
-            let _ = std::fs::remove_file(&temp);
-            return Err("ffmpeg produced an unreadable trim.".to_string());
-        }
-        if cineo_media::derivation::read_embedded_recipe(&temp) != Some(envelope.clone()) {
-            let _ = std::fs::remove_file(&temp);
-            return Err("ffmpeg did not write fresh derivation metadata.".to_string());
-        }
-        let response =
-            cineo_media::derivation::response(&envelope, &temp).map_err(|error| error.message)?;
-        std::fs::hard_link(&temp, &destination_text)
-            .or_else(|_| {
-                if std::fs::symlink_metadata(&destination_text).is_ok() {
-                    Err(std::io::Error::new(
-                        std::io::ErrorKind::AlreadyExists,
-                        "exists",
-                    ))
-                } else {
-                    std::fs::rename(&temp, &destination_text)
-                }
-            })
-            .map_err(|_| "The trim could not be published.".to_string())?;
-        let _ = std::fs::remove_file(&temp);
-        let bytes = std::fs::metadata(&destination_text)
-            .map(|metadata| metadata.len())
-            .unwrap_or(0);
-        let mut answer = json!({
-            "trimmed": true,
-            "src": source_text,
-            "dest": destination_text,
-            "start": start,
-            "end": end,
-            "frame_accurate": accurate,
-            "duration": media.get("duration"),
-            "stream_count": media.get("stream_count"),
-            "fps": media.get("fps"),
-            "frame_count": media.get("frame_count"),
-            "bytes": bytes
-        });
-        if let (Some(answer), Some(extra)) = (answer.as_object_mut(), response.as_object()) {
-            for (key, value) in extra {
-                answer.insert(key.clone(), value.clone());
-            }
-        }
-        Ok::<Value, String>(answer)
+        Ok::<Value, String>(fields)
     })
     .await;
     match result {

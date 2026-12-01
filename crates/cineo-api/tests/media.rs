@@ -298,6 +298,53 @@ async fn media_probe_and_frame_routes_over_generated_media() {
     let response = app
         .clone()
         .oneshot(post(
+            "/api/media/prepare",
+            json!({
+                "src": video.to_string_lossy(),
+                "start": 0.1,
+                "end": 0.4,
+                "in_frame": 1,
+                "out_frame": 3,
+                "project_ref": {"project_id": project_id}
+            }),
+        ))
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["prepared"], true);
+    assert_eq!(value["cached"], false);
+    assert_eq!(value["in_frame"], 1);
+    assert_eq!(value["out_frame"], 3);
+    assert_eq!(value["frame_accurate"], true);
+    let prepared_path = value["prepared_path"].as_str().unwrap().to_string();
+    assert!(std::path::Path::new(&prepared_path).is_file());
+    assert_eq!(value["source_sha256"].as_str().unwrap().len(), 64);
+
+    let response = app
+        .clone()
+        .oneshot(post(
+            "/api/media/prepare",
+            json!({
+                "src": video.to_string_lossy(),
+                "start": 0.1,
+                "end": 0.4,
+                "in_frame": 1,
+                "out_frame": 3,
+                "project_ref": {"project_id": project_id}
+            }),
+        ))
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["prepared"], true);
+    assert_eq!(value["cached"], true);
+    assert_eq!(value["prepared_path"], prepared_path);
+
+    let response = app
+        .clone()
+        .oneshot(post(
             "/api/recipe/read",
             json!({
                 "path": video.to_string_lossy(),

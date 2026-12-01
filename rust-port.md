@@ -1,7 +1,7 @@
 # Rust port plan
 
 Status: Phase 0, Phase 1 and the project lifecycle slice are implemented in
-Cineo 0.42.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
+Cineo 0.43.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
 runtime, approved folders, project create/open/state, recent projects, timeline
 reads/writes/apply, script reads/writes/revisions and scene operations, sample
 project copy, picture import, the image/take media feed, media marks, media
@@ -60,7 +60,8 @@ Implemented slices:
 - Project references, naming/rename/metadata, Loose-work folders and grants;
   timeline revision/refs reads; take review.
 - Voice document reads/writes, music song ranges, recipe reads.
-- Media list/probe/frame/peaks/poster/trim; image export options/session.
+- Media list/probe/frame/peaks/poster/trim/prepare; image export
+  options/session and recipe reads.
 - Music song IN-OUT marks (`music/range` read/write).
 - Timeline refs, image export options/session, core health, dependencies,
   the events ping and recipe reads.
@@ -69,7 +70,7 @@ Implemented slices:
 
 Ordered next work:
 
-1. Media prepare, thumbnail and control-layer routes; the remaining image
+1. Media thumbnail and control-layer routes; the remaining image
    producer routes (edit job/status/result, compose, mask, upscale, preview,
    bridge, sources catalog, steps, export).
 2. Generation read routes: video-step support, upscale settings, sound check

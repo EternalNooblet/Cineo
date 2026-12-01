@@ -19,6 +19,7 @@ cineo-plan = { path = "../cineo-plan" }
 cineo-review = { path = "../cineo-review" }
 cineo-store = { path = "../cineo-store" }
 cineo-voice = { path = "../cineo-voice" }
+fs2.workspace = true
 futures-util.workspace = true
 hex.workspace = true
 http-body-util.workspace = true

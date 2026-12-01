@@ -4,6 +4,20 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.43.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/media/prepare`: frame bounds, the prepared cache key, per-key
+  file lock, seven-day/two-gigabyte eviction, cached derivation validation and
+  frame-accurate trimming.
+- The trim writer is shared as `write_derived`; tests cover a miss then a cache
+  hit for the same frame range.
+
+### Notes
+
+- The media thumbnail, control-layer and remaining image routes still proxy.
+
 ## [0.42.0] - 2026-12-01
 
 ### Added
