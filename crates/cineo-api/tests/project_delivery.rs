@@ -269,6 +269,7 @@ async fn export_queue_lists_packages_and_streams_a_named_file() {
     std::fs::create_dir_all(&package).unwrap();
     std::fs::write(package.join("film.mp4"), b"fake film bytes").unwrap();
     std::fs::write(package.join("cut.edl"), b"TITLE: Cut\n").unwrap();
+    std::fs::write(package.join("making of.mp4"), b"bonus").unwrap();
     let job_id = format!("tlexp_{}", "a".repeat(32));
     std::fs::create_dir_all(folder.join("state")).unwrap();
     std::fs::write(
@@ -286,7 +287,11 @@ async fn export_queue_lists_packages_and_streams_a_named_file() {
                 "stage": "",
                 "result": {
                     "folder": "exports/timeline/Delivery-film-film-1",
-                    "files": {"film": "film.mp4", "edl": "cut.edl"}
+                    "files": {
+                        "film": "film.mp4",
+                        "edl": "cut.edl",
+                        "notes": "making of.mp4"
+                    }
                 },
                 "error": null,
                 "owner": "1:test",
@@ -313,7 +318,7 @@ async fn export_queue_lists_packages_and_streams_a_named_file() {
     assert_eq!(jobs[0]["number"], 1);
     assert!(jobs[0]["elapsed_ms"].as_i64().unwrap() >= 4000);
     let files = jobs[0]["files"].as_array().unwrap();
-    assert_eq!(files.len(), 2);
+    assert_eq!(files.len(), 3);
     let film = files.iter().find(|file| file["key"] == "film").unwrap();
     assert_eq!(film["name"], "film.mp4");
     assert_eq!(
@@ -337,11 +342,25 @@ async fn export_queue_lists_packages_and_streams_a_named_file() {
     let bytes = downloaded.into_body().collect().await.unwrap().to_bytes();
     assert_eq!(bytes.as_ref(), b"fake film bytes");
 
-    let missing = app
+    let spaced = app
         .clone()
         .oneshot(get(
             &cookie,
             &format!("/api/projects/{project_id}/exports/{job_id}/file/notes"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(spaced.status(), StatusCode::OK);
+    assert_eq!(
+        spaced.headers().get(header::CONTENT_DISPOSITION).unwrap(),
+        "attachment; filename*=utf-8''making%20of.mp4"
+    );
+
+    let missing = app
+        .clone()
+        .oneshot(get(
+            &cookie,
+            &format!("/api/projects/{project_id}/exports/{job_id}/file/missing"),
         ))
         .await
         .unwrap();

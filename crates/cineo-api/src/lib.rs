@@ -2374,6 +2374,21 @@ fn video_poster(path: &Path) -> Option<Vec<u8>> {
     }
 }
 
+fn starlette_quote(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for character in value.chars() {
+        if character.is_ascii_alphanumeric() || matches!(character, '_' | '.' | '-' | '~' | '/') {
+            out.push(character);
+            continue;
+        }
+        let mut buffer = [0_u8; 4];
+        for byte in character.encode_utf8(&mut buffer).as_bytes() {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 async fn serve_file(path: PathBuf, request: Request) -> Response {
     serve_file_named(path, request, None).await
 }
@@ -2438,11 +2453,13 @@ pub(crate) async fn serve_file_named(
         HeaderValue::from_static("private, max-age=60"),
     );
     if let Some(name) = download_name {
-        let safe: String = name
-            .chars()
-            .filter(|character| !matches!(character, '"' | '\\' | '\r' | '\n'))
-            .collect();
-        if let Ok(value) = HeaderValue::from_str(&format!("attachment; filename=\"{safe}\"")) {
+        let encoded = starlette_quote(name);
+        let disposition = if encoded != name {
+            format!("attachment; filename*=utf-8''{encoded}")
+        } else {
+            format!("attachment; filename=\"{name}\"")
+        };
+        if let Ok(value) = HeaderValue::from_str(&disposition) {
             headers.insert(axum::http::header::CONTENT_DISPOSITION, value);
         }
     }
