@@ -30,7 +30,9 @@ use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
 use url::Url;
 
+mod chain;
 mod comfy;
+mod film_image;
 mod folders;
 mod image_catalog;
 mod image_loras;
@@ -60,6 +62,7 @@ mod scene;
 mod settings;
 mod sound_check;
 mod styles;
+mod subtitles;
 mod suite_bridge;
 mod timeline_refs;
 mod video_support;
@@ -338,6 +341,33 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/review/read", post(review::read))
         .route("/projects/review/note", post(review::note))
         .route("/projects/review/decide", post(review::decide))
+        .route("/projects/subtitles/read", post(subtitles::read))
+        .route("/projects/subtitles/apply", post(subtitles::apply))
+        .route("/projects/subtitles/export", post(subtitles::export))
+        .route("/projects/subtitles/frame", post(subtitles::frame))
+        .route(
+            "/projects/subtitles/transcribe",
+            post(subtitles::transcribe),
+        )
+        .route(
+            "/projects/subtitles/transcribe/status",
+            post(subtitles::transcribe_status),
+        )
+        .route("/projects/chain/list", post(chain::list))
+        .route("/projects/chain/read", post(chain::read))
+        .route("/projects/chain/apply", post(chain::apply))
+        .route("/projects/chain/plan", post(chain::plan))
+        .route("/projects/chain/shoot", post(chain::shoot))
+        .route("/projects/chain/measure", post(chain::measure))
+        .route("/projects/film-image/inspect", post(film_image::inspect))
+        .route("/projects/film-image/preview", post(film_image::preview))
+        .route(
+            "/projects/film-image/preview/cancel",
+            post(film_image::cancel),
+        )
+        .route("/projects/film-image/prepare", post(film_image::prepare))
+        .route("/projects/film-image/execute", post(film_image::execute))
+        .route("/projects/film-image/status", post(film_image::status))
         .route("/projects/script/read", post(projects_script_read))
         .route("/projects/script/write", post(projects_script_write))
         .route("/projects/script/scene/add", post(script_scene_add))
@@ -3501,7 +3531,7 @@ async fn jobs_dismiss(
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct GenerationSubmitBody {
+pub(crate) struct GenerationSubmitBody {
     #[serde(rename = "schema")]
     schema: Option<String>,
     #[serde(default)]
@@ -3562,6 +3592,10 @@ async fn generation_submit(
     State(state): State<Arc<AppState>>,
     Json(body): Json<GenerationSubmitBody>,
 ) -> Response {
+    submit_generation(&state, body).await
+}
+
+pub(crate) async fn submit_generation(state: &AppState, body: GenerationSubmitBody) -> Response {
     if body.schema.as_deref().is_some_and(|schema| {
         !matches!(
             schema,
@@ -3610,7 +3644,7 @@ async fn generation_submit(
         Err(error) => return generation_error(&error.code, &error.message),
     };
     let directory = if let Some(reference) = &body.project_ref {
-        match planning_directory(&state, reference) {
+        match planning_directory(state, reference) {
             Ok(directory) => Some(directory),
             Err(error) => return generation_error(&error.code, &error.message),
         }

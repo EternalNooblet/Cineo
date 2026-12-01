@@ -151,7 +151,10 @@ fn manifest_root_to_disk(value: &str, directory: &Path) -> String {
         .split('/')
         .filter(|part| !part.is_empty() && *part != ".")
         .collect();
-    if parts.is_empty() || parts.contains(&"..") {
+    if parts.is_empty() {
+        return directory.to_string_lossy().to_string();
+    }
+    if parts.contains(&"..") {
         return value.to_string();
     }
     directory
@@ -970,7 +973,10 @@ fn state_path_from_disk(value: &str, directory: &Path) -> String {
         .split('/')
         .filter(|part| !part.is_empty() && *part != ".")
         .collect();
-    if parts.is_empty() || parts.contains(&"..") {
+    if parts.is_empty() {
+        return directory.to_string_lossy().to_string();
+    }
+    if parts.contains(&"..") {
         return value.to_string();
     }
     directory

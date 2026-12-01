@@ -4,6 +4,32 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.59.0] - 2026-12-01
+
+### Added
+
+- Rust subtitles: read, apply, PNG/frame, export and local transcription jobs
+  with the content-hash word cache and status reads.
+- Rust shot chain: list, read, measure, plan, apply and shoot, plus guide stills
+  confined to the manifest's approved roots.
+- Rust film image: inspect, prepare, preview, preview cancel, status and
+  execute, including the preview→prepare→execute→inspect flow.
+- New `cineo-chain` and `cineo-subtitles` crates; 21 new domain and route tests.
+
+### Notes
+
+- Chain `measure` always reports `measure_unavailable` because the OpenCV
+  camera-flow engine is not ported.
+- Subtitles transcription uses cached word files; without one, the job fails
+  `asr_unavailable` rather than running an embedded recognizer.
+- Chain `bind_picture` accepts an owned published/imported image instead of
+  requiring the unported kept-picture ledger row.
+- Film image hardening (receipt enrollment, full binding-graph validation,
+  v1→v2 upgrade, caller-claim verification) is partial; v1 binding files are
+  refused, and the session authority does not survive restarts.
+- The subtitle store rejects BOM/symlink/size/shape problems but serde's
+  last-wins rule replaces Python's duplicate-key/NaN checks.
+
 ## [0.58.0] - 2026-12-01
 
 ### Added

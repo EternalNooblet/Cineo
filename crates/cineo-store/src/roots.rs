@@ -565,7 +565,7 @@ fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
-fn remote_path_reason(value: &str) -> Option<&'static str> {
+pub fn remote_path_reason(value: &str) -> Option<&'static str> {
     let text = value.trim();
     if text.contains('\0') {
         return Some("path contains forbidden characters");
