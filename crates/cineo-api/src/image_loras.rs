@@ -154,7 +154,7 @@ fn lora_rows(models: Option<&Path>, names: Vec<String>) -> Vec<Value> {
     rows
 }
 
-async fn live_names(state: &AppState) -> Option<Vec<String>> {
+pub(crate) async fn live_names(state: &AppState) -> Option<Vec<String>> {
     let origin = state
         .config
         .comfy_url()

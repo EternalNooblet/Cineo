@@ -1,5 +1,6 @@
-//! `/api/generation/take/upscale/settings`: the RelayVSR choices, the
-//! project's remembered settings and (for a take) the concrete plan.
+//! `/api/generation/take/upscale` and `/api/generation/take/upscale/settings`:
+//! the RelayVSR choices, the project's remembered settings, the concrete plan,
+//! and one finished take's upscale into a new linked take.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -10,8 +11,11 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 
-use crate::AppState;
+use crate::generation_health::{public_reason, workflow_static_health};
+use crate::pinned_workflow;
+use crate::{valid_project_id, AppState, ProjectReferenceBody};
 
 const TARGET_ID: &str = "relayvsr-video-upscale-v1";
 const SCHEMA: &str = "studio.video-upscale-settings/1";
@@ -46,14 +50,6 @@ pub struct UpscaleSettingsBody {
     project_id: Option<String>,
     #[serde(default)]
     project_ref: Option<ProjectReferenceBody>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ProjectReferenceBody {
-    project_id: String,
-    #[serde(default)]
-    directory: Option<String>,
 }
 
 fn py_round(value: f64) -> f64 {
@@ -564,4 +560,720 @@ pub async fn settings(
         );
     }
     Json(Value::Object(answer)).into_response()
+}
+
+// --- submit ------------------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpscaleBody {
+    client_request_id: String,
+    studio_job_id: String,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    detail: Option<f64>,
+    #[serde(default)]
+    size: Option<String>,
+    #[serde(default)]
+    width: Option<i64>,
+    #[serde(default)]
+    height: Option<i64>,
+    #[serde(default)]
+    filter: Option<String>,
+    #[serde(default)]
+    seed: Option<i64>,
+    #[serde(default)]
+    in_frame: Option<i64>,
+    #[serde(default)]
+    out_frame: Option<i64>,
+    #[serde(default)]
+    save_to: Option<String>,
+    #[serde(default)]
+    requested_basename: Option<String>,
+    #[serde(default)]
+    approved_roots: Vec<String>,
+    #[serde(default)]
+    project_id: Option<String>,
+    #[serde(default)]
+    project_ref: Option<ProjectReferenceBody>,
+}
+
+const VSR_MANIFEST_SHA: &str = "98069892c6b04d79d7e91497cb589a1b4ee23743fbe732c11bb307f536b897dd";
+const VSR_API_SHA: &str = "47444ecc2521288789c285a9badb9eb5cbce5d6e273994e9037ded9830c082c2";
+const RAM_FLOOR: i64 = 4 * 1024 * 1024 * 1024;
+const UPLOAD_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+#[derive(Debug, Clone)]
+struct UpscaleFailure {
+    code: String,
+    message: String,
+}
+
+impl UpscaleFailure {
+    fn new(code: &str, message: &str) -> Self {
+        Self {
+            code: code.to_string(),
+            message: message.to_string(),
+        }
+    }
+}
+
+fn submit_refusal(error: &UpscaleFailure) -> Response {
+    Json(json!({
+        "error": format!("Generation submission failed: {}", error.message),
+        "reason_code": error.code
+    }))
+    .into_response()
+}
+
+fn folder_refusal(code: &str) -> Response {
+    Json(json!({
+        "ok": false,
+        "error": "Folder not approved.",
+        "message": "Folder not approved.",
+        "reason_code": code
+    }))
+    .into_response()
+}
+
+fn failed_receipt(home: &Path, job_id: &str, reason: &str, text: &str) -> Response {
+    let Some(row) = cineo_generation::transition_job(home, job_id, "failed", Some(reason)) else {
+        return Json(json!({"error": text, "reason_code": reason})).into_response();
+    };
+    let mut receipt = crate::h3_finish::receipt_with_facts(home, &row);
+    receipt["reason_text"] = Value::String(text.to_string());
+    Json(receipt).into_response()
+}
+
+fn settings_from_body(body: &UpscaleBody) -> Map<String, Value> {
+    let mut settings = Map::new();
+    if let Some(model) = &body.model {
+        settings.insert("model".to_string(), Value::String(model.clone()));
+    }
+    if let Some(detail) = body.detail {
+        settings.insert("detail".to_string(), json!(detail));
+    }
+    if let Some(size) = &body.size {
+        settings.insert("size".to_string(), Value::String(size.clone()));
+    }
+    if let Some(width) = body.width {
+        settings.insert("width".to_string(), Value::from(width));
+    }
+    if let Some(height) = body.height {
+        settings.insert("height".to_string(), Value::from(height));
+    }
+    if let Some(filter) = &body.filter {
+        settings.insert("filter".to_string(), Value::String(filter.clone()));
+    }
+    if let Some(seed) = body.seed {
+        settings.insert("seed".to_string(), Value::from(seed));
+    }
+    if let Some(in_frame) = body.in_frame {
+        settings.insert("in_frame".to_string(), Value::from(in_frame));
+    }
+    if let Some(out_frame) = body.out_frame {
+        settings.insert("out_frame".to_string(), Value::from(out_frame));
+    }
+    settings
+}
+
+fn project_reference(body: &UpscaleBody) -> Option<ProjectReferenceBody> {
+    let project_id = body.project_id.clone().or_else(|| {
+        body.project_ref
+            .as_ref()
+            .map(|reference| reference.project_id.clone())
+    })?;
+    Some(match &body.project_ref {
+        Some(reference) if reference.project_id == project_id => reference.clone(),
+        _ => ProjectReferenceBody {
+            project_id,
+            directory: None,
+        },
+    })
+}
+
+fn resolve_project_directory(
+    state: &AppState,
+    reference: &ProjectReferenceBody,
+) -> Option<PathBuf> {
+    let directory = match reference
+        .directory
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    {
+        Some(directory) => PathBuf::from(directory),
+        None => {
+            cineo_store::project::find_recent(&state.layout.home, &reference.project_id).ok()?
+        }
+    };
+    cineo_store::project::read_project(&directory, Some(&reference.project_id)).ok()?;
+    std::fs::canonicalize(directory).ok()
+}
+
+struct UpscaleSource {
+    path: PathBuf,
+    facts: SourceFacts,
+    sha256: String,
+    row: cineo_generation::JobRow,
+}
+
+fn resolve_source(
+    state: &AppState,
+    take: &str,
+    project_id: Option<&str>,
+) -> Result<UpscaleSource, UpscaleFailure> {
+    let row = cineo_generation::read_job(&state.layout.home, take).ok_or_else(|| {
+        UpscaleFailure::new(
+            "invalid_request",
+            "That take is not a finished take of this project on this machine",
+        )
+    })?;
+    if row.row_contract != Some(4)
+        || row.state != "ready"
+        || row.project_id.as_deref() != project_id
+    {
+        return Err(UpscaleFailure::new(
+            "invalid_request",
+            "That take is not a finished take of this project on this machine",
+        ));
+    }
+    let path = row
+        .published_path
+        .as_deref()
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+        .ok_or_else(|| UpscaleFailure::new("invalid_request", "The take's file cannot be read"))?;
+    if path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+        != Some("mp4")
+    {
+        return Err(UpscaleFailure::new(
+            "invalid_request",
+            "That take is not a video file",
+        ));
+    }
+    let facts = probe(&path).map_err(|message| UpscaleFailure::new("invalid_request", &message))?;
+    let mut file = std::fs::File::open(&path)
+        .map_err(|_| UpscaleFailure::new("invalid_request", "The take's file cannot be read"))?;
+    let mut digest = Sha256::new();
+    std::io::copy(&mut file, &mut digest)
+        .map_err(|_| UpscaleFailure::new("invalid_request", "The take's file cannot be read"))?;
+    Ok(UpscaleSource {
+        path,
+        facts,
+        sha256: hex::encode(digest.finalize()),
+        row,
+    })
+}
+
+async fn ram_free(state: &AppState) -> Option<i64> {
+    let origin = state
+        .config
+        .comfy_url()
+        .unwrap_or_else(|| "http://127.0.0.1:8188".to_string());
+    let client = cineo_generation::ComfyClient::new(&origin).ok()?;
+    let stats = client.system_stats().await.ok()?;
+    stats
+        .get("system")
+        .and_then(|system| system.get("ram_free"))
+        .and_then(Value::as_f64)
+        .map(|value| value as i64)
+}
+
+fn check_memory(plan: &Map<String, Value>, free: Option<i64>) -> Result<(), UpscaleFailure> {
+    let Some(free) = free else {
+        return Ok(());
+    };
+    let need = plan
+        .get("memory_bytes")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let room = free - RAM_FLOOR;
+    if need > room {
+        let model = plan.get("model").and_then(Value::as_str).unwrap_or("x2");
+        let fits = if model == "x4" {
+            "x2 or a shorter IN–OUT fits"
+        } else {
+            "a shorter IN–OUT fits"
+        };
+        let native = plan.get("native").cloned().unwrap_or_else(|| json!({}));
+        let frames = plan.get("frames").and_then(Value::as_i64).unwrap_or(0);
+        let width = native.get("width").and_then(Value::as_i64).unwrap_or(0);
+        let height = native.get("height").and_then(Value::as_i64).unwrap_or(0);
+        return Err(UpscaleFailure::new(
+            "vsr_memory",
+            &format!(
+                "This upscale needs {} of memory for {frames} frames at {width}x{height}; {} is free above the {} reserve ({fits})",
+                gb(need as f64),
+                gb(room.max(0) as f64),
+                gb(RAM_FLOOR as f64)
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn gb(value: f64) -> String {
+    format!("{:.1} GB", value / 1024_f64.powi(3))
+}
+
+fn upload_name(sha256: &str) -> String {
+    format!(
+        "filmsuite-vsr-{}.mp4 [temp]",
+        &sha256[..32.min(sha256.len())]
+    )
+}
+
+fn compile(
+    workflow: &pinned_workflow::PinnedWorkflow,
+    plan: &Map<String, Value>,
+    upload: &str,
+) -> Result<Value, UpscaleFailure> {
+    if !upload.starts_with("filmsuite-vsr-")
+        || !upload.ends_with(".mp4 [temp]")
+        || upload.contains("..")
+    {
+        return Err(UpscaleFailure::new(
+            "invalid_request",
+            "the uploaded take does not match the request",
+        ));
+    }
+    let mut graph = workflow.graph.clone();
+    let drift = |message: String| UpscaleFailure::new("workflow_drift", &message);
+    pinned_workflow::node_inputs(&mut graph, "1")
+        .map_err(drift)?
+        .insert("file".to_string(), Value::String(upload.to_string()));
+    {
+        let inputs = pinned_workflow::node_inputs(&mut graph, "3").map_err(drift)?;
+        inputs.insert(
+            "batch_index".to_string(),
+            plan.get("in_frame").cloned().unwrap_or(json!(0)),
+        );
+        inputs.insert(
+            "length".to_string(),
+            plan.get("frames").cloned().unwrap_or(json!(0)),
+        );
+    }
+    for (node, field, key) in [
+        ("5", "unet_name", "unet"),
+        ("8", "vae_name", "vae"),
+        ("7", "seed", "seed"),
+        ("9", "detail", "detail"),
+    ] {
+        let value = plan.get(key).cloned().unwrap_or(Value::Null);
+        pinned_workflow::node_inputs(&mut graph, node)
+            .map_err(drift)?
+            .insert(field.to_string(), value);
+    }
+    let scaled = plan.get("scaled").and_then(Value::as_bool).unwrap_or(false);
+    if scaled {
+        let inputs = pinned_workflow::node_inputs(&mut graph, "10").map_err(drift)?;
+        inputs.insert(
+            "upscale_method".to_string(),
+            plan.get("filter").cloned().unwrap_or(json!("lanczos")),
+        );
+        let canvas = plan.get("canvas").cloned().unwrap_or_else(|| json!({}));
+        inputs.insert(
+            "width".to_string(),
+            canvas.get("width").cloned().unwrap_or(json!(0)),
+        );
+        inputs.insert(
+            "height".to_string(),
+            canvas.get("height").cloned().unwrap_or(json!(0)),
+        );
+    } else {
+        pinned_workflow::remove_nodes(&mut graph, &["10"]);
+        pinned_workflow::set_link(&mut graph, "11", "images", "9", 0).map_err(drift)?;
+    }
+    let audio = plan.get("audio").and_then(Value::as_bool).unwrap_or(false);
+    if audio {
+        let fps = plan.get("fps").and_then(Value::as_f64).unwrap_or(24.0);
+        let first = plan.get("in_frame").and_then(Value::as_f64).unwrap_or(0.0);
+        let frames = plan.get("frames").and_then(Value::as_f64).unwrap_or(0.0);
+        let inputs = pinned_workflow::node_inputs(&mut graph, "4").map_err(drift)?;
+        inputs.insert("start_index".to_string(), json!(round6(first / fps)));
+        inputs.insert("duration".to_string(), json!(round6(frames / fps)));
+    } else {
+        pinned_workflow::remove_nodes(&mut graph, &["4"]);
+        if let Ok(inputs) = pinned_workflow::node_inputs(&mut graph, "11") {
+            inputs.remove("audio");
+        }
+    }
+    pinned_workflow::check_edited(&graph, &workflow.manifest)
+        .map_err(|message| UpscaleFailure::new("workflow_drift", &message))?;
+    Ok(graph)
+}
+
+fn round6(value: f64) -> f64 {
+    py_round(value * 1_000_000.0) / 1_000_000.0
+}
+
+fn take_facts(plan: &Map<String, Value>, source_job: &str, source_sha256: &str) -> Value {
+    let get = |key: &str| plan.get(key).cloned().unwrap_or(Value::Null);
+    json!({
+        "relation": "upscales",
+        "source_job": source_job,
+        "source": source_sha256,
+        "model": get("model"),
+        "detail": get("detail"),
+        "size": get("size"),
+        "filter": if plan.get("scaled").and_then(Value::as_bool) == Some(true) { get("filter") } else { Value::Null },
+        "seed": get("seed"),
+        "canvas": get("canvas"),
+        "frames": get("frames"),
+        "fps": get("fps"),
+        "in_frame": get("in_frame"),
+        "out_frame": get("out_frame"),
+        "source_canvas": get("source_canvas"),
+        "source_frames": get("source_frames")
+    })
+}
+
+async fn upload_temp(
+    client: &cineo_generation::ComfyClient,
+    source: &UpscaleSource,
+) -> Result<String, UpscaleFailure> {
+    let name = upload_name(&source.sha256);
+    let filename = name.trim_end_matches(" [temp]").to_string();
+    let data = std::fs::read(&source.path)
+        .map_err(|_| UpscaleFailure::new("invalid_request", "The take's file cannot be read"))?;
+    if data.len() as u64 > UPLOAD_MAX_BYTES {
+        return Err(UpscaleFailure::new(
+            "invalid_request",
+            "the take is too large to upload",
+        ));
+    }
+    if hex::encode(Sha256::digest(&data)) != source.sha256 {
+        return Err(UpscaleFailure::new(
+            "invalid_request",
+            "the take changed after it was checked",
+        ));
+    }
+    let answer = client
+        .upload_file(&data, &filename, "temp", "", "video/mp4")
+        .await
+        .map_err(|_| UpscaleFailure::new("unreachable", "ComfyUI is unreachable"))?;
+    if answer.get("name").and_then(Value::as_str) != Some(filename.as_str())
+        || !answer
+            .get("subfolder")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .is_empty()
+        || answer.get("type").and_then(Value::as_str) != Some("temp")
+    {
+        return Err(UpscaleFailure::new(
+            "unreachable",
+            "ComfyUI did not keep the take under its name",
+        ));
+    }
+    Ok(name)
+}
+
+pub async fn upscale(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<UpscaleBody>,
+) -> Response {
+    if body.client_request_id.is_empty() || body.client_request_id.len() > 200 {
+        return Json(json!({
+            "error": "Generation submission failed: Generation request is invalid",
+            "reason_code": "invalid_request"
+        }))
+        .into_response();
+    }
+    if body
+        .project_id
+        .as_deref()
+        .is_some_and(|project| !valid_project_id(project))
+        || body
+            .project_ref
+            .as_ref()
+            .is_some_and(|reference| !valid_project_id(&reference.project_id))
+    {
+        return Json(json!({
+            "error": "Generation submission failed: Generation request is invalid",
+            "reason_code": "invalid_request"
+        }))
+        .into_response();
+    }
+    if let (Some(project_id), Some(reference)) = (&body.project_id, &body.project_ref) {
+        if project_id != &reference.project_id {
+            return Json(json!({
+                "error": "Generation submission failed: Generation request is invalid",
+                "reason_code": "invalid_request"
+            }))
+            .into_response();
+        }
+    }
+    let reference = project_reference(&body);
+    let project_id = reference
+        .as_ref()
+        .map(|reference| reference.project_id.clone());
+    let reference_row = reference.as_ref().map(|reference| {
+        (
+            reference.project_id.as_str(),
+            reference.directory.as_deref(),
+        )
+    });
+    let roots = match cineo_store::roots::resolve_roots(
+        &state.layout.home,
+        reference_row,
+        &body.approved_roots,
+        &[],
+        false,
+        cineo_store::roots::Caller::Artist,
+    ) {
+        Ok(roots) => roots,
+        Err(error) => return folder_refusal(error.code()),
+    };
+    let directory = reference
+        .as_ref()
+        .and_then(|reference| resolve_project_directory(&state, reference));
+    let remembered = read_remembered(directory.as_deref());
+    let settings = match normalize(&settings_from_body(&body), Some(&remembered)) {
+        Ok(settings) => settings,
+        Err(message) => return submit_refusal(&UpscaleFailure::new("invalid_request", &message)),
+    };
+    let source = match resolve_source(&state, &body.studio_job_id, project_id.as_deref()) {
+        Ok(source) => source,
+        Err(error) => return submit_refusal(&error),
+    };
+    let plan = match plan(&settings, &source.facts) {
+        Ok(plan) => plan,
+        Err(message) => return submit_refusal(&UpscaleFailure::new("invalid_request", &message)),
+    };
+    if let Err(error) = check_memory(&plan, ram_free(&state).await) {
+        return submit_refusal(&error);
+    }
+    let workflow = match pinned_workflow::load(&state, TARGET_ID, VSR_MANIFEST_SHA, VSR_API_SHA) {
+        Ok(workflow) => workflow,
+        Err(message) => return submit_refusal(&UpscaleFailure::new("workflow_drift", &message)),
+    };
+    let destination = body
+        .save_to
+        .as_deref()
+        .filter(|value| Path::new(value).is_absolute())
+        .map(PathBuf::from)
+        .or_else(|| directory.as_ref().map(|directory| directory.join("output")))
+        .unwrap_or_else(|| state.layout.scratch());
+    let basename = body
+        .requested_basename
+        .as_deref()
+        .map(|value| {
+            value
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or(value)
+                .trim()
+                .to_string()
+        })
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "take.mp4".to_string());
+    let mut identity_args = Map::new();
+    identity_args.insert(
+        "take".to_string(),
+        Value::String(body.studio_job_id.clone()),
+    );
+    identity_args.insert("sha256".to_string(), Value::String(source.sha256.clone()));
+    for (key, value) in &settings {
+        identity_args.insert(key.clone(), value.clone());
+    }
+    let request = json!({
+        "schema": "studio.generation-request/1",
+        "client_request_id": body.client_request_id,
+        "provider_id": "comfyui-local",
+        "target_id": TARGET_ID,
+        "args": identity_args,
+        "save_to": destination.to_string_lossy(),
+        "approved_roots": roots,
+        "project_id": project_id
+    });
+    let expected_hash = cineo_generation::request_hash(&request);
+    let insert = cineo_generation::PendingComfyJobInsert {
+        project_id: project_id.clone(),
+        target_id: TARGET_ID.to_string(),
+        client_request_id: body.client_request_id.clone(),
+        requested_basename: basename,
+        destination,
+        request,
+    };
+    let row = match cineo_generation::insert_pending_comfy_job(&state.layout.home, &insert) {
+        Ok(row) => row,
+        Err(error) => {
+            return Json(json!({"error": error.message, "reason_code": error.code})).into_response()
+        }
+    };
+    if row.target_id != TARGET_ID || row.request_hash.as_deref() != Some(expected_hash.as_str()) {
+        return Json(json!({
+            "error": "Generation submission failed: This id was already used for another take",
+            "reason_code": "request_id_conflict"
+        }))
+        .into_response();
+    }
+    if row.provider_job_id.is_some() || row.state != "submitting" {
+        return Json(crate::h3_finish::receipt_with_facts(
+            &state.layout.home,
+            &row,
+        ))
+        .into_response();
+    }
+    if let Some(directory) = directory.as_deref() {
+        let _ = write_remembered(directory, &settings);
+    }
+    let health =
+        workflow_static_health(&state, TARGET_ID, &workflow.manifest, &workflow.graph).await;
+    if health.state != "ready_static" {
+        let reason = health
+            .reason_code
+            .clone()
+            .unwrap_or_else(|| "unverified_runtime".to_string());
+        let text = public_reason(&reason).to_string();
+        return failed_receipt(&state.layout.home, &row.studio_job_id, &reason, &text);
+    }
+    let origin = state
+        .config
+        .comfy_url()
+        .unwrap_or_else(|| "http://127.0.0.1:8188".to_string());
+    let Ok(client) = cineo_generation::ComfyClient::new(&origin) else {
+        return failed_receipt(
+            &state.layout.home,
+            &row.studio_job_id,
+            "unreachable",
+            public_reason("unreachable"),
+        );
+    };
+    let upload = match upload_temp(&client, &source).await {
+        Ok(upload) => upload,
+        Err(error) => {
+            let code = if error.code == "unreachable" {
+                "unreachable"
+            } else {
+                "invalid_request"
+            };
+            return failed_receipt(&state.layout.home, &row.studio_job_id, code, &error.message);
+        }
+    };
+    let compiled = match compile(&workflow, &plan, &upload) {
+        Ok(graph) => graph,
+        Err(error) => {
+            return failed_receipt(
+                &state.layout.home,
+                &row.studio_job_id,
+                &error.code,
+                &error.message,
+            )
+        }
+    };
+    let provider_job_id = match client.submit(&compiled, &body.client_request_id).await {
+        Ok(provider_job_id) => provider_job_id,
+        Err(error) => {
+            let reason = if error.code == "rejected" {
+                "provider_refused"
+            } else {
+                "unreachable"
+            };
+            return failed_receipt(
+                &state.layout.home,
+                &row.studio_job_id,
+                reason,
+                &error.message,
+            );
+        }
+    };
+    let Some(row) =
+        cineo_generation::bind_comfy_job(&state.layout.home, &row.studio_job_id, &provider_job_id)
+    else {
+        return Json(json!({
+            "error": "The job could not be updated",
+            "reason_code": "ledger_unavailable"
+        }))
+        .into_response();
+    };
+    let facts = json!({
+        "effective_frames": plan.get("frames").cloned().unwrap_or(Value::Null),
+        "canvas": plan.get("canvas").cloned().unwrap_or(Value::Null),
+        "media": [{"role": "source", "key": "source/0", "sha256": source.sha256}],
+        "prompt_sent": null,
+        "upscale": take_facts(&plan, &source.row.studio_job_id, &source.sha256)
+    });
+    let _ = cineo_generation::take_facts::merge_take_facts(
+        &state.layout.home,
+        &row.studio_job_id,
+        &facts,
+    );
+    Json(crate::h3_finish::receipt_with_facts(
+        &state.layout.home,
+        &row,
+    ))
+    .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(home: &Path) -> AppState {
+        let config = cineo_store::Config::load(Some(home.to_path_buf()));
+        let layout = cineo_store::Layout::new(home);
+        layout.create().unwrap();
+        AppState::new(config, layout)
+    }
+
+    fn job_plan(scaled: bool, audio: bool) -> Map<String, Value> {
+        let mut plan = Map::new();
+        plan.insert(
+            "unet".to_string(),
+            json!("relayvsr_x2_lightx2v_int8_convrot.safetensors"),
+        );
+        plan.insert(
+            "vae".to_string(),
+            json!("relayvsr_flash_vae_x2_fp32.safetensors"),
+        );
+        plan.insert("seed".to_string(), json!(7));
+        plan.insert("detail".to_string(), json!(0.5));
+        plan.insert("filter".to_string(), json!("lanczos"));
+        plan.insert("in_frame".to_string(), json!(2));
+        plan.insert("out_frame".to_string(), json!(11));
+        plan.insert("frames".to_string(), json!(10));
+        plan.insert("fps".to_string(), json!(24.0));
+        plan.insert("scaled".to_string(), json!(scaled));
+        plan.insert("audio".to_string(), json!(audio));
+        plan.insert("model".to_string(), json!("x2"));
+        plan.insert("size".to_string(), json!("native"));
+        plan.insert("canvas".to_string(), json!({"width": 192, "height": 128}));
+        plan
+    }
+
+    #[test]
+    fn the_pinned_upscale_graph_compiles_every_choice() {
+        let home = tempfile::tempdir().unwrap();
+        let state = state(home.path());
+        let workflow =
+            pinned_workflow::load(&state, TARGET_ID, VSR_MANIFEST_SHA, VSR_API_SHA).unwrap();
+        let name = upload_name(&"a".repeat(64));
+
+        let graph = compile(&workflow, &job_plan(true, true), &name).unwrap();
+        assert_eq!(graph["1"]["inputs"]["file"], name);
+        assert_eq!(graph["3"]["inputs"]["batch_index"], 2);
+        assert_eq!(graph["3"]["inputs"]["length"], 10);
+        assert_eq!(graph["10"]["inputs"]["width"], 192);
+        assert_eq!(graph["4"]["inputs"]["start_index"], 0.083333);
+        assert_eq!(graph["4"]["inputs"]["duration"], 0.416667);
+
+        let graph = compile(&workflow, &job_plan(false, false), &name).unwrap();
+        assert!(graph.get("10").is_none());
+        assert!(graph.get("4").is_none());
+        assert_eq!(graph["11"]["inputs"]["images"], json!(["9", 0]));
+        assert!(graph["11"]["inputs"].get("audio").is_none());
+
+        let error = compile(&workflow, &job_plan(true, true), "take.mp4").unwrap_err();
+        assert_eq!(
+            error.message,
+            "the uploaded take does not match the request"
+        );
+    }
 }

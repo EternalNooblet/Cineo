@@ -36,6 +36,9 @@ mod comfy;
 mod delivery;
 mod film_image;
 mod folders;
+mod generation_health;
+mod h3_controls;
+mod h3_finish;
 mod image_box;
 mod image_bridge;
 mod image_catalog;
@@ -81,6 +84,7 @@ mod music_evidence;
 mod music_gen;
 mod music_resolver;
 mod output_folder;
+mod pinned_workflow;
 mod project_export;
 mod recipe;
 mod review;
@@ -577,6 +581,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/music/gen/takes", post(music::music_gen_takes))
         .route("/music/gen/generate", post(music::music_gen_generate))
         .route("/generation/catalog", get(generation_catalog))
+        .route("/generation/health", post(generation_health::health))
+        .route("/generation/h3/controls", post(h3_controls::controls))
         .route("/generation/video-steps", get(generation_video_steps))
         .route(
             "/generation/video-step/support",
@@ -584,7 +590,9 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         )
         .route("/generation/sound/check", post(sound_check::check))
         .route("/generation/take/freeze-check", post(take_freeze_check))
+        .route("/generation/take/finish", post(h3_finish::finish))
         .route("/generation/take/lineage", post(take_lineage))
+        .route("/generation/take/upscale", post(video_upscale::upscale))
         .route(
             "/generation/take/upscale/settings",
             post(video_upscale::settings),
@@ -2728,7 +2736,7 @@ async fn media_thumb(
 
 static PLANNING_LOCK: Mutex<()> = Mutex::new(());
 
-fn planning_directory(
+pub(crate) fn planning_directory(
     state: &AppState,
     reference: &ProjectReferenceBody,
 ) -> Result<PathBuf, cineo_store::project::ProjectError> {
@@ -3862,7 +3870,7 @@ fn generation_error(code: &str, message: &str) -> Response {
     Json(json!({"error": message, "reason_code": code})).into_response()
 }
 
-fn workflow_directory(root: &Path, target_id: &str) -> Option<PathBuf> {
+pub(crate) fn workflow_directory(root: &Path, target_id: &str) -> Option<PathBuf> {
     let entries = std::fs::read_dir(root).ok()?;
     for entry in entries.flatten() {
         let path = entry.path();
@@ -4069,10 +4077,10 @@ async fn generation_poll(
         return generation_error("invalid_request", "Generation job not found.");
     }
     let Some(prompt_id) = row.provider_job_id.as_deref() else {
-        return Json(cineo_generation::receipt(&row)).into_response();
+        return Json(h3_finish::receipt_with_facts(&state.layout.home, &row)).into_response();
     };
     if row.provider_id != "comfyui-local" {
-        return Json(cineo_generation::receipt(&row)).into_response();
+        return Json(h3_finish::receipt_with_facts(&state.layout.home, &row)).into_response();
     }
     let origin = state
         .config
@@ -4118,8 +4126,11 @@ async fn generation_poll(
                                 &destination,
                             ) {
                                 Ok(updated) => {
-                                    return Json(cineo_generation::receipt(&updated))
-                                        .into_response()
+                                    return Json(h3_finish::receipt_with_facts(
+                                        &state.layout.home,
+                                        &updated,
+                                    ))
+                                    .into_response()
                                 }
                                 Err(error) => {
                                     state_now = "failed".to_string();
@@ -4153,10 +4164,11 @@ async fn generation_poll(
         if let Some(updated) =
             cineo_generation::transition_job(&state.layout.home, id, &state_now, reason.as_deref())
         {
-            return Json(cineo_generation::receipt(&updated)).into_response();
+            return Json(h3_finish::receipt_with_facts(&state.layout.home, &updated))
+                .into_response();
         }
     }
-    Json(cineo_generation::receipt(&row)).into_response()
+    Json(h3_finish::receipt_with_facts(&state.layout.home, &row)).into_response()
 }
 
 async fn generation_cancel(
@@ -4178,7 +4190,7 @@ async fn generation_cancel(
         row.state.as_str(),
         "ready" | "failed" | "moderated" | "cancelled"
     ) {
-        return Json(cineo_generation::receipt(&row)).into_response();
+        return Json(h3_finish::receipt_with_facts(&state.layout.home, &row)).into_response();
     }
     if let Some(prompt_id) = row.provider_job_id.as_deref() {
         let origin = state
@@ -4190,7 +4202,9 @@ async fn generation_cancel(
         }
     }
     match cineo_generation::transition_job(&state.layout.home, id, "cancelled", Some("cancelled")) {
-        Some(updated) => Json(cineo_generation::receipt(&updated)).into_response(),
+        Some(updated) => {
+            Json(h3_finish::receipt_with_facts(&state.layout.home, &updated)).into_response()
+        }
         None => generation_error("ledger_unavailable", "The job could not be updated."),
     }
 }

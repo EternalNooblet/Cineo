@@ -1,7 +1,7 @@
 # Rust port plan
 
 Status: Phase 0, Phase 1 and the project lifecycle slice are implemented in
-Cineo 0.66.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
+Cineo 0.67.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
 runtime, approved folders, project create/open/state, recent projects, timeline
 reads/writes/apply, script reads/writes/revisions and scene operations, sample
 project copy, picture import, the image/take media feed, media marks, media
@@ -71,7 +71,8 @@ Implemented slices:
   workbench bridge; image edit submit/capabilities/status/result; image
   upscale/compose/geometry submit and picture export; timeline peaks/QC,
   footage/audio placement, use-in-cut and export; project delivery uploads,
-  exports and Wan; native MCP export/artifact_path composites.
+  exports and Wan; native MCP export/artifact_path composites; generation
+  health, H3 controls and take finish/upscale submission.
 - Music song IN-OUT marks (`music/range` read/write), music analysis/song
   map/evidence/bridge/generation and audio stems; engine settings, style
   browser, model catalog and scene analyse/camera/maps; recipe stamp/backfill;
@@ -83,9 +84,13 @@ Implemented slices:
 
 Ordered next work:
 
-1. Generation: h3 controls, finish/upscale submission and health; video-step
-   support, upscale settings and sound check are ported.
-2. Parity/browser conformance, then remove the proxy and the Python dependency.
+1. Parity/browser conformance across the ported routes: close the engine-up and
+   live-engine gaps, run the reference comparison, and fix behavior differences.
+2. Remove the Python proxy and the Python dependency once conformance passes.
+
+Route surface: 246 of 252 contract entries are registered natively. The
+remaining four (`/`, `/login`, `/login/`, `/media/stream`) are served by the
+static and media routers rather than the `/api` route table.
 
 Known gaps in shipped slices:
 
@@ -111,6 +116,8 @@ Known gaps in shipped slices:
   settlement, no ASR child timeout, and no moved-footage relink.
 - Project delivery: Wan is untested against a live engine/weights and there
   is no live end-to-end encode test.
+- Generation finish/upscale submission is tested against a mock engine, not a
+  live ComfyUI; live inference and weights are unverified.
 - Timeline export lacks two-pass loudnorm, stems/music_dry, subtitle burn-in,
   nested-cut flattening, speed curves and framing rendering; verification is
   structural and the queue is in-process.

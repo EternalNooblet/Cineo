@@ -4,6 +4,29 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.67.0] - 2026-12-01
+
+### Added
+
+- Rust generation health: static target/provider dependency health with
+  workflow/class/file facts, finite engine-down answers and paid-target
+  refusal; it never queues work and reports `inference_tested: false`.
+- Rust H3 inspector controls with sampling, LoRA, performance and scheduler
+  noise-curve facts, plus the checked-in controls fixture.
+- Rust H3 take finish: latent upscale (lbh, 1.5 MP, multiple of 32) and RIFE
+  48 fps, with published-take resolution and `.mctx` pairing verification.
+- Rust H3 take upscale submission (RelayVSR) and the pinned-workflow helper.
+- Five generation route tests covering closed-engine, foreign-take and mock
+  engine submission paths.
+
+### Notes
+
+- Generation finish/upscale submission is exercised against a mock engine, not
+  a live ComfyUI; live weights and inference remain unverified.
+- The API route surface is now complete: 246 of 252 contract entries are
+  native, and the remaining four (`/`, `/login`, `/login/`, `/media/stream`)
+  are served by the static and media routers.
+
 ## [0.66.0] - 2026-12-01
 
 ### Added

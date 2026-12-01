@@ -1,0 +1,358 @@
+{
+ "schema": "studio.h3-controls/1",
+ "targets": [
+  "minimax-h3-frames-v1",
+  "minimax-h3-references-v1"
+ ],
+ "controls": [
+  {
+   "id": "turbo",
+   "section": "sampling",
+   "kind": "boolean",
+   "label": "Turbo",
+   "default": true,
+   "state": "unchecked",
+   "evidence": {
+    "state": "rendered",
+    "prompt_id": "698ca948-07e9-4809-a814-07f3e61ed2a9",
+    "date": "2026-10-22",
+    "seconds": 32.6,
+    "output": "960x544 107 frames 24/1 fps, aac 32000 Hz",
+    "note": "turbo off: node 6 removed; mean frame difference to the default take 15.8 (0-255)"
+   },
+   "proof": "rendered"
+  },
+  {
+   "id": "turbo_strength",
+   "section": "sampling",
+   "kind": "number",
+   "label": "Turbo LoRA strength",
+   "default": 0.8,
+   "min": 0.0,
+   "max": 2.0,
+   "step": 0.05,
+   "state": "unchecked",
+   "evidence": {
+    "state": "untested"
+   },
+   "proof": "untested"
+  },
+  {
+   "id": "recipe",
+   "section": "sampling",
+   "kind": "select",
+   "label": "Recipe",
+   "default": "native",
+   "options": [
+    {
+     "value": "native",
+     "state": "unchecked",
+     "evidence": {
+      "state": "untested"
+     }
+    },
+    {
+     "value": "sandwich",
+     "state": "unchecked",
+     "evidence": {
+      "state": "rendered",
+      "prompt_id": "9c43db86-7078-40cc-9e3e-209c2bc92039",
+      "date": "2026-10-22",
+      "seconds": 32.6,
+      "output": "960x544 107 frames 24/1 fps, aac 32000 Hz",
+      "note": "3 SamplerCustomAdvanced (A 3 | B 2 | C 3 of 8 steps); mean frame difference to the default 44.3"
+     }
+    },
+    {
+     "value": "fast_0903",
+     "state": "unchecked",
+     "evidence": {
+      "state": "untested"
+     }
+    },
+    {
+     "value": "custom",
+     "state": "unchecked",
+     "evidence": {
+      "state": "untested"
+     }
+    }
+   ],
+   "proof": "rendered"
+  },
+  {
+   "id": "sigmas",
+   "section": "sampling",
+   "kind": "sigma_curve",
+   "label": "Noise schedule",
+   "default": null,
+   "min": 0.0,
+   "max": 1.0,
+   "decimals": 6,
+   "schedulers": [
+    "simple",
+    "beta"
+   ],
+   "state": "unchecked",
+   "evidence": {
+    "state": "untested"
+   },
+   "proof": "untested"
+  },
+  {
+   "id": "passes",
+   "section": "sampling",
+   "kind": "pass_list",
+   "label": "Passes",
+   "default": [],
+   "max": 4,
+   "noise": {
+    "min": 0.0,
+    "max": 64.0,
+    "default": 1.0
+   },
+   "noise_samplers": [
+    "er_sde",
+    "lcm",
+    "dpmpp_3m_sde",
+    "dpmpp_3m_sde_gpu",
+    "dpmpp_2m_sde",
+    "dpmpp_2m_sde_gpu",
+    "dpmpp_sde",
+    "dpmpp_sde_gpu",
+    "euler_ancestral",
+    "dpmpp_2s_ancestral"
+   ],
+   "noise_end_samplers": [
+    "lcm"
+   ],
+   "state": "unchecked",
+   "evidence": {
+    "state": "untested"
+   },
+   "proof": "untested"
+  },
+  {
+   "id": "sigma_shift_video",
+   "section": "sampling",
+   "kind": "number",
+   "label": "Sigma shift video",
+   "default": 12.0,
+   "min": 0.01,
+   "max": 100.0,
+   "step": 0.5,
+   "state": "unchecked",
+   "evidence": {
+    "state": "untested"
+   },
+   "proof": "untested"
+  },
+  {
+   "id": "sigma_shift_audio",
+   "section": "sampling",
+   "kind": "number",
+   "label": "Sigma shift audio",
+   "default": 3.0,
+   "min": 0.01,
+   "max": 100.0,
+   "step": 0.5,
+   "state": "unchecked",
+   "evidence": {
+    "state": "untested"
+   },
+   "proof": "untested"
+  },
+  {
+   "id": "engine",
+   "section": "sampling",
+   "kind": "select",
+   "label": "Engine",
+   "default": "native",
+   "options": [
+    {
+     "value": "native",
+     "state": "unchecked",
+     "evidence": {
+      "state": "untested"
+     }
+    },
+    {
+     "value": "shark",
+     "state": "unchecked",
+     "evidence": {
+      "state": "untested"
+     }
+    }
+   ],
+   "proof": "untested"
+  },
+  {
+   "id": "loras",
+   "section": "loras",
+   "kind": "lora_list",
+   "label": "LoRAs",
+   "default": [],
+   "max": 8,
+   "strength": {
+    "min": 0.0,
+    "max": 2.0
+   },
+   "state": "unchecked",
+   "evidence": {
+    "state": "rendered",
+    "prompt_id": "95a142d6-d573-4b29-9ee0-6c1e48a7fb41",
+    "date": "2026-10-22",
+    "seconds": 32.5,
+    "output": "960x544 107 frames 24/1 fps, aac 32000 Hz",
+    "note": "H3_Motion_BoosterV2 at 0.8 + H3AdaLNLoRAFix port; mean frame difference to the default 8.9"
+   },
+   "proof": "rendered"
+  },
+  {
+   "id": "attention",
+   "section": "performance",
+   "kind": "select",
+   "label": "Attention",
+   "default": null,
+   "options": [
+    {
+     "value": "comfy_kitchen",
+     "state": "unchecked",
+     "evidence": {
+      "state": "rendered",
+      "prompt_id": "d3c73614-f902-4023-b1a2-715301c8c87f",
+      "date": "2026-10-22",
+      "seconds": 24.5,
+      "output": "960x544 107 frames 24/1 fps, aac 32000 Hz",
+      "note": "ModelAttentionBackend comfy kitchen attention; mean frame difference to sage 8.2"
+     }
+    },
+    {
+     "value": "sage",
+     "state": "unchecked",
+     "evidence": {
+      "state": "rendered",
+      "prompt_id": "60784c87-d95a-432e-822c-ffd071d974d1",
+      "date": "2026-10-22",
+      "seconds": 24.6,
+      "output": "960x544 107 frames 24/1 fps, aac 32000 Hz",
+      "note": "PathchSageAttentionKJ auto + MiniMaxH3MemoryEfficientSageAttentionPatch; 21.0 s engine time vs 21.1 s comfy_kitchen"
+     }
+    },
+    {
+     "value": "pytorch",
+     "state": "unchecked",
+     "evidence": {
+      "state": "untested"
+     }
+    }
+   ],
+   "proof": "rendered"
+  },
+  {
+   "id": "sparse",
+   "section": "performance",
+   "kind": "select",
+   "label": "Sparse",
+   "default": "off",
+   "options": [
+    {
+     "value": "off",
+     "state": "unchecked",
+     "evidence": {
+      "state": "untested"
+     }
+    },
+    {
+     "value": "sla",
+     "state": "unchecked",
+     "evidence": {
+      "state": "untested"
+     }
+    },
+    {
+     "value": "native",
+     "state": "unchecked",
+     "evidence": {
+      "state": "untested"
+     }
+    }
+   ],
+   "proof": "untested"
+  },
+  {
+   "id": "sparsity",
+   "section": "performance",
+   "kind": "number",
+   "label": "Sparsity",
+   "default": null,
+   "sla": {
+    "min": 0.6,
+    "max": 0.95,
+    "default": 0.85
+   },
+   "native": {
+    "min": 0.0,
+    "max": 4.0,
+    "default": 1.3,
+    "meaning": "sol-attn tau"
+   },
+   "state": "unchecked",
+   "evidence": {
+    "state": "untested"
+   },
+   "proof": "untested"
+  },
+  {
+   "id": "cache",
+   "section": "performance",
+   "kind": "select",
+   "label": "Cache",
+   "default": "none",
+   "options": [
+    {
+     "value": "none",
+     "state": "unchecked",
+     "evidence": {
+      "state": "untested"
+     }
+    },
+    {
+     "value": "t8",
+     "state": "unchecked",
+     "evidence": {
+      "state": "rendered",
+      "prompt_id": "740b7d78-62b7-4236-a601-c8242deac6da",
+      "date": "2026-10-22",
+      "seconds": 32.6,
+      "output": "960x544 107 frames 24/1 fps, aac 32000 Hz",
+      "note": "ran, but the cache took 0 of 8 forwards (also 0 of 12 at 12 steps): the take is identical to the default; no speed-up measured at this size"
+     }
+    },
+    {
+     "value": "spectrum",
+     "state": "unchecked",
+     "evidence": {
+      "state": "untested"
+     }
+    }
+   ],
+   "proof": "rendered"
+  }
+ ],
+ "count": {
+  "min": 1,
+  "max": 8,
+  "seed": "seed + index",
+  "proof": "rendered",
+  "evidence": {
+   "state": "rendered",
+   "prompt_id": "f2d206d8-14ae-4fe3-9637-237f6d126f98",
+   "date": "2026-10-22",
+   "seconds": 32.6,
+   "output": "960x544 107 frames 24/1 fps, aac 32000 Hz",
+   "note": "count 2: two takes, seeds 4242 and 4243, one batch id; take 2 submitted when take 1 ended"
+  }
+ },
+ "engine": "unchecked"
+}
