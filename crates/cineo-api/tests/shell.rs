@@ -3387,3 +3387,154 @@ async fn image_submit_status_publishes_a_picture() {
         .unwrap()
         .starts_with("iVBORw0KGgo"));
 }
+
+#[tokio::test]
+async fn image_edits_round_trip_scratch() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let bootstrap = state.auth.new_bootstrap();
+    let app = build_app(state.clone());
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/auth/bootstrap?token={bootstrap}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let sha = "a".repeat(64);
+    let history = serde_json::json!({
+        "schema": "studio.image-history/1",
+        "sha": sha,
+        "rows": [{}],
+        "at": 0,
+        "devs": [],
+        "masks": []
+    });
+    let owner_scope = "film_owner:scratch";
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/image/edits/write")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.image-edits/1",
+                        "owner_scope": owner_scope,
+                        "sha256": sha,
+                        "expected_revision": 0,
+                        "develop": {"exposure": 0.5},
+                        "history": history
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let written: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(written["revision"], 1);
+    assert_eq!(written["schema"], "studio.image-edits/1");
+    assert_eq!(written["scope_pictures"], 1);
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/image/edits/read")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.image-edits/1",
+                        "owner_scope": owner_scope
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let index: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(index["count"], 1);
+    assert_eq!(index["index"], serde_json::json!([sha]));
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/image/edits/read")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.image-edits/1",
+                        "owner_scope": owner_scope,
+                        "sha256s": [sha]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let read: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(read["pictures"][&sha]["revision"], 1);
+    assert_eq!(read["pictures"][&sha]["develop"]["exposure"], 0.5);
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/image/edits/write")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.image-edits/1",
+                        "owner_scope": owner_scope,
+                        "sha256": sha,
+                        "expected_revision": 0,
+                        "develop": {"exposure": 0.9},
+                        "history": null
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let conflict: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(conflict["error"]["code"], "image_edits_conflict");
+    assert_eq!(conflict["revision"], 1);
+
+    let path = home
+        .path()
+        .join("plugin-data/film-suite/image-edit-catalog/no-project")
+        .join(format!("{sha}.json"));
+    assert!(path.is_file());
+    let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(stored["schema"], "studio.image-edits/1");
+    assert_eq!(stored["revision"], 1);
+    assert_eq!(stored["scope"], owner_scope);
+}

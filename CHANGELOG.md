@@ -4,6 +4,21 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.29.0] - 2026-12-01
+
+### Added
+
+- Rust image edits read/write: project and scratch scopes, per-picture
+  revisions, develop values and packed History, revision conflicts, bounded
+  picture/scope sizes and atomic JSON files.
+- API test covers write, index read, picture read, conflict revision and the
+  stored document.
+
+### Notes
+
+- Image edit jobs, compose, mask, upscale, preview, other generation providers,
+  Deliver/refusal jobs, dismiss, MCP and audio/music/voice still proxy.
+
 ## [0.28.0] - 2026-12-01
 
 ### Added

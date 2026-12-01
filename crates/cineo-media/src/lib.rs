@@ -1,6 +1,7 @@
 //! Imported pictures: decode once, store the PNG by content, keep a small index
 //! for the Media feed and the picture/picture-stream routes.
 
+pub mod edits;
 mod ledger;
 pub mod marks;
 

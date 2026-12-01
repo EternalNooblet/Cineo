@@ -303,6 +303,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/review", post(projects_script_review))
         .route("/projects/script/import", post(projects_script_import))
         .route("/projects/script/export", post(projects_script_export))
+        .route("/image/edits/read", post(image_edits_read))
+        .route("/image/edits/write", post(image_edits_write))
         .route("/jobs/list", post(jobs_list))
         .route("/submit", post(generation_submit))
         .route("/poll", post(generation_poll))
@@ -3782,6 +3784,152 @@ async fn projects_image_status(
         answer["failure_reason"] = reason.clone();
     }
     Json(answer).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageEditsReadBody {
+    #[serde(rename = "schema")]
+    schema: Option<String>,
+    owner_scope: String,
+    #[serde(default)]
+    sha256s: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageEditsWriteBody {
+    #[serde(rename = "schema")]
+    schema: Option<String>,
+    owner_scope: String,
+    sha256: String,
+    expected_revision: u64,
+    #[serde(default)]
+    develop: Option<Value>,
+    #[serde(default)]
+    history: Option<Value>,
+}
+
+fn scope_directory(
+    state: &AppState,
+    owner_scope: &str,
+) -> Result<Option<PathBuf>, cineo_store::project::ProjectError> {
+    let Some(project_id) = owner_scope.strip_prefix("film_owner:") else {
+        return Err(cineo_store::project::ProjectError {
+            code: "project_not_found".to_string(),
+            message: "Project not found".to_string(),
+        });
+    };
+    if project_id == "scratch" {
+        return Ok(None);
+    }
+    if !valid_project_id(project_id) {
+        return Err(cineo_store::project::ProjectError {
+            code: "project_not_found".to_string(),
+            message: "Project not found".to_string(),
+        });
+    }
+    let directory = cineo_store::project::find_recent(&state.layout.home, project_id)?;
+    cineo_store::project::read_project(&directory, Some(project_id))?;
+    Ok(Some(directory))
+}
+
+fn image_edits_error(error: cineo_media::MediaError) -> Response {
+    let status = match error.code.as_str() {
+        "image_edits_conflict" => StatusCode::CONFLICT,
+        "image_edits_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
+        "invalid_image_edits" | "image_edits_full" => StatusCode::UNPROCESSABLE_ENTITY,
+        "image_edits_damaged" => StatusCode::CONFLICT,
+        "project_not_found" => StatusCode::NOT_FOUND,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    };
+    let mut body = json!({"error": {"code": error.code, "message": error.message}});
+    if let Some(revision) = error.message.split("revision=").nth(1) {
+        if let Ok(revision) = revision.trim().parse::<u64>() {
+            body["revision"] = Value::from(revision);
+        }
+    }
+    (status, Json(body)).into_response()
+}
+
+async fn image_edits_read(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ImageEditsReadBody>,
+) -> Response {
+    if body
+        .schema
+        .as_deref()
+        .is_some_and(|schema| schema != "studio.image-edits/1")
+        || !valid_owner_scope(&body.owner_scope)
+    {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_image_edits",
+            "The edits request is invalid",
+        );
+    }
+    let directory = match scope_directory(&state, &body.owner_scope) {
+        Ok(directory) => directory,
+        Err(error) => {
+            return image_edits_error(cineo_media::MediaError::new(&error.code, &error.message))
+        }
+    };
+    match cineo_media::edits::read(
+        &state.layout.home,
+        &body.owner_scope,
+        directory.as_deref(),
+        body.sha256s.as_deref(),
+    ) {
+        Ok(mut value) => {
+            value["schema"] = Value::String("studio.image-edits/1".to_string());
+            value["owner_scope"] = Value::String(body.owner_scope);
+            Json(value).into_response()
+        }
+        Err(error) => image_edits_error(error),
+    }
+}
+
+async fn image_edits_write(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ImageEditsWriteBody>,
+) -> Response {
+    if body
+        .schema
+        .as_deref()
+        .is_some_and(|schema| schema != "studio.image-edits/1")
+        || !valid_owner_scope(&body.owner_scope)
+    {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_image_edits",
+            "The edits request is invalid",
+        );
+    }
+    let directory = match scope_directory(&state, &body.owner_scope) {
+        Ok(directory) => directory,
+        Err(error) => {
+            return image_edits_error(cineo_media::MediaError::new(&error.code, &error.message))
+        }
+    };
+    let develop = body.develop.unwrap_or(Value::Null);
+    let history = body.history.unwrap_or(Value::Null);
+    match cineo_media::edits::write(
+        &state.layout.home,
+        &body.owner_scope,
+        directory.as_deref(),
+        &body.sha256,
+        body.expected_revision,
+        &develop,
+        &history,
+    ) {
+        Ok(mut value) => {
+            value["schema"] = Value::String("studio.image-edits/1".to_string());
+            value["owner_scope"] = Value::String(body.owner_scope);
+            value["sha256"] = Value::String(body.sha256);
+            Json(value).into_response()
+        }
+        Err(error) => image_edits_error(error),
+    }
 }
 
 #[derive(Debug, Deserialize)]
