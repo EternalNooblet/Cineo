@@ -4,6 +4,22 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.31.0] - 2026-12-01
+
+### Added
+
+- Generated MCP tool contracts now carry `method`, unprefixed `path`,
+  `composite` and `core`, joined from `core/agent_tools.py::ROUTE_TOOLS`.
+  208 tools: 201 route tools (POST 180, GET 17, PUT 4) and 7 composites.
+- `ToolContract` exposes the dispatch fields and `route_target`; contract tests
+  assert every route tool is static path-dispatchable and composites carry no
+  method or path.
+- Core profile count corrected to the reference's 43 tools.
+
+### Notes
+
+- No MCP transport is served by Rust yet; `/mcp` still proxies.
+
 ## [0.30.0] - 2026-12-01
 
 ### Added

@@ -6,6 +6,10 @@
     "description": "The stored stems of a sound file for a split (result null when not separated yet) and whether each split can run on this machine (splits {vocals_rest, four}: ready + reasons).",
     "full_description": "The stored stems of a sound file for a split (result null when not separated yet) and whether each split can run on this machine (splits {vocals_rest, four}: ready + reasons). Reads only.",
     "group": "audio",
+    "method": "POST",
+    "path": "/audio/stems/read",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -89,6 +93,10 @@
     "description": "The audible stems summed (audible: stem ids, the Audio page's Solo / Mute) as FLAC base64 for listening; never a path.",
     "full_description": "The audible stems summed (audible: stem ids, the Audio page's Solo / Mute) as FLAC base64 for listening; never a path.",
     "group": "audio",
+    "method": "POST",
+    "path": "/audio/stems/sound",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -181,6 +189,10 @@
     "description": "Separate one sound file of the approved folders into stems on the local ComfyUI, as the Audio page's Separate stems does: path, approved_roots, split vocals_rest (Mel-Band...",
     "full_description": "Separate one sound file of the approved folders into stems on the local ComfyUI, as the Audio page's Separate stems does: path, approved_roots, split vocals_rest (Mel-Band RoFormer: vocals + rest) or four (HDEMUCS: vocals, drums, bass, other). Only with the artist's ask; it uses the GPU behind whatever is queued. Stored stems of the same file and split answer status done at once (job_id null). Poll continuo_audio_stems_status; continuo_audio_stems_stop stops waiting (never cancels the engine).",
     "group": "audio",
+    "method": "POST",
+    "path": "/audio/stems/start",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -264,6 +276,10 @@
     "description": "Read one stems job: status running|done|stopped|error, progress 0-1, stage, and on done the result {split, sample_rate, seconds, stems [{id, label, seconds, peaks}], measured...",
     "full_description": "Read one stems job: status running|done|stopped|error, progress 0-1, stage, and on done the result {split, sample_rate, seconds, stems [{id, label, seconds, peaks}], measured {lengths_equal, residual_db (mix minus the sum of the stems, dB below the mix)}}.",
     "group": "audio",
+    "method": "POST",
+    "path": "/audio/stems/status",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "properties": {
         "job_id": {
@@ -290,6 +306,10 @@
     "description": "Stop waiting for a stems job (the Audio page's Stop); the engine finishes on its own, nothing is kept.",
     "full_description": "Stop waiting for a stems job (the Audio page's Stop); the engine finishes on its own, nothing is kept.",
     "group": "audio",
+    "method": "POST",
+    "path": "/audio/stems/stop",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "properties": {
         "job_id": {
@@ -316,6 +336,10 @@
     "description": "Add stems to Media (the Audio page's Add stems to Media): copies the stored stems (all, or stems: ids) into the project's first approved folder under Stems/<song>/, where Media...",
     "full_description": "Add stems to Media (the Audio page's Add stems to Media): copies the stored stems (all, or stems: ids) into the project's first approved folder under Stems/<song>/, where Media lists them as sound files with their file:<sha256> ids.",
     "group": "audio",
+    "method": "POST",
+    "path": "/audio/stems/to-media",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -407,6 +431,10 @@
     "description": "Start the song analysis (beats, meter, bar 1, sections, key) on request, as the Audio page's Analyse button does; it costs compute, so run it only when beats are needed (e.g.",
     "full_description": "Start the song analysis (beats, meter, bar 1, sections, key) on request, as the Audio page's Analyse button does; it costs compute, so run it only when beats are needed (e.g. before cutting on the beat). engine beat_this (default when installed) or librosa. A song on a Cut music lane is named by track_sha256 + project_ref instead of path (the Cut starts this itself, once per file). Returns job_id at once; a stored result for this file content is reused without analysing again. Poll continuo_music_analyse_status; continuo_music_analyse_stop stops it.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/analyse/start",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -509,6 +537,10 @@
     "description": "Read one song analysis job: status running|done|stopped|error, progress 0-1, stage, and on done the analysis (the same result the Audio page shows).",
     "full_description": "Read one song analysis job: status running|done|stopped|error, progress 0-1, stage, and on done the analysis (the same result the Audio page shows).",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/analyse/status",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "properties": {
         "job_id": {
@@ -535,6 +567,10 @@
     "description": "Stop a running song analysis (the Audio page's Stop); nothing is stored. Answers the job's status.",
     "full_description": "Stop a running song analysis (the Audio page's Stop); nothing is stored. Answers the job's status.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/analyse/stop",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "properties": {
         "job_id": {
@@ -561,6 +597,10 @@
     "description": "Read or compute music analysis for an approved audio file through the UI service.",
     "full_description": "Read or compute music analysis for an approved audio file through the UI service.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/analyze",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -633,6 +673,10 @@
     "description": "Import already-cached music evidence; does not generate audio.",
     "full_description": "Import already-cached music evidence; does not generate audio.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/evidence/import-v6",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -674,6 +718,10 @@
     "description": "Read cached immutable music analysis by track/evidence hashes.",
     "full_description": "Read cached immutable music analysis by track/evidence hashes.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/evidence/read",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -710,6 +758,10 @@
     "description": "Load the skill film-suite:music-prompts before writing values. Make music on a local target with explicit artist intent (project_ref, target_id, values, count 1-4, seeds).",
     "full_description": "Load the skill film-suite:music-prompts before writing values. Make music on a local target with explicit artist intent (project_ref, target_id, values, count 1-4, seeds). SA3: prompt (one sentence; the server adds TrackType, VocalType, key and BPM), length in whole seconds (a fraction is refused length_whole_seconds), bpm, key (a hint), track_type Music|Instrument (Instrument = solo stem). YuE2: prompt (style), lyrics (empty = instrumental), stages both|notes|song, notes (ABC) or notes_from a take whose notes to sing, length in whole seconds (trims the song; 0 = the model's length). Foundation-1: instrument, timbre, fx, wet, key, bpm, bars 4|8 (exact length), or keybed true with notes (they sound as written; the model is asked one octave higher; six rising semitones like C4 C#4 D4 D#4 E4 F4 are the trained chunk, other selections carry a warning); BPM 100-150 is the trained range, and fx words are not sent on Dry. Every file is stored with -6 dB headroom. Answers the take ids at once; each take waits until the engine queue is empty. Read them with continuo_music_gen_takes. Pass request_id (8-64 of A-Za-z0-9_-, new per batch): a retry with the same id and request answers the same takes (replayed true), another request under it is refused request_id_reused.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/gen/generate",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -822,6 +874,10 @@
     "description": "Read the project's music takes (project_ref, take_ids optional): state waiting|running|ready|failed with code and error, stage, progress, notes (YuE2 ABC, readable and editable...",
     "full_description": "Read the project's music takes (project_ref, take_ids optional): state waiting|running|ready|failed with code and error, stage, progress, notes (YuE2 ABC, readable and editable: send them back as values.notes with stages song), code take_interrupted = the Hermes process that ran the take stopped before it finished (a later take is no longer refused provider_busy for it; generate again for a new take); measured seconds, expected_seconds, length_exact, peak (< 1.0), clipped_samples, loudness, sample_rate, file in the project output folder (Media lists it) and the stored recipe.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/gen/takes",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -894,6 +950,10 @@
     "description": "List the local music targets (sa3-small-music-v1, yue2-song-v1, foundation1-loop-v1): engine, stages (YuE2: notes then song;",
     "full_description": "List the local music targets (sa3-small-music-v1, yue2-song-v1, foundation1-loop-v1): engine, stages (YuE2: notes then song; Foundation-1: loop or keybed), the controls each really takes (id, kind, default, min/max or options) and readiness with reasons. check=false skips the engine.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/gen/targets",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -918,6 +978,10 @@
     "description": "Read authored music timing/interpretation in the requested project scope.",
     "full_description": "Read authored music timing/interpretation in the requested project scope.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/interpretation/read",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "MusicProjectReference": {
@@ -975,6 +1039,10 @@
     "description": "Write authored timing using expected_revision; preserve analysis evidence.",
     "full_description": "Write authored timing using expected_revision; preserve analysis evidence.",
     "group": "audio",
+    "method": "PUT",
+    "path": "/music/interpretation",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "MusicProjectReference": {
@@ -1056,6 +1124,10 @@
     "description": "Read the resolved music map from evidence and project interpretation.",
     "full_description": "Read the resolved music map from evidence and project interpretation.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/map/resolve",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "MusicProjectReference": {
@@ -1120,6 +1192,10 @@
     "description": "Preview a timing interpretation without overwriting it.",
     "full_description": "Preview a timing interpretation without overwriting it.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/map/preview",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -1161,6 +1237,10 @@
     "description": "Open a song of the artist's approved folders the way the Audio page does, without analysing it: length, waveform peaks, the playback proxy, track_sha256, analysed (true when an...",
     "full_description": "Open a song of the artist's approved folders the way the Audio page does, without analysing it: length, waveform peaks, the playback proxy, track_sha256, analysed (true when an earlier analysis of this file content is stored, then its result in analysis), the beat engines (Beat This! the default when installed, librosa the basic fallback) and default_engine; with an analysis also evidence_id and map_id (the song map continuo_music_map / continuo_use_in_cut use; null when unreadable). Never computes beats or sections.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/open",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -1245,6 +1325,10 @@
     "description": "Read waveform peaks for an approved music file.",
     "full_description": "Read waveform peaks for an approved music file.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/peaks",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -1317,6 +1401,10 @@
     "description": "Read the stored IN-OUT of one song (track_sha256) in the project: range {start, end} in seconds, null when the whole song is in use, and by (artist or hermes), who set it.",
     "full_description": "Read the stored IN-OUT of one song (track_sha256) in the project: range {start, end} in seconds, null when the whole song is in use, and by (artist or hermes), who set it. To set IN-OUT use continuo_music_action set_selection; the Audio page stores it.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/range/read",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "MusicProjectReference": {
@@ -1367,6 +1455,10 @@
     "description": "Read cached waveform evidence.",
     "full_description": "Read cached waveform evidence.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/waveform",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -1403,6 +1495,10 @@
     "description": "Read the song map of a sound file (song = path, approved_roots): schema studio.song-map/1 with one clock (seconds;",
     "full_description": "Read the song map of a sound file (song = path, approved_roots): schema studio.song-map/1 with one clock (seconds; bar = 1-based bar + fraction on the beat grid), tracks (id, name, status ready|not_installed|failed|no_lyrics with reason, engine id + version, measured confidence, data) and the running job if any. The Music page rows show exactly these tracks and values.",
     "group": "audio",
+    "method": "GET",
+    "path": "/music/song-map",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1442,6 +1538,10 @@
     "description": "Start the song map of a sound file of the approved folders (song = path, approved_roots), as the Music page's Analyse does: beat grid, vocal/instrumental stems on the local...",
     "full_description": "Start the song map of a sound file of the approved folders (song = path, approved_roots), as the Music page's Analyse does: beat grid, vocal/instrumental stems on the local ComfyUI queue, then one run of the song engine (sections SongFormer, drums ADTOF kick/snare/hat/crash, melody RMVPE on the vocal stem, words Qwen3-ForcedAligner with the project lyrics, novelty, level, silence/risers). project_ref gives the lyrics. Returns job_id at once; a map stored for this file and engine is reused. Poll continuo_song_map_read.",
     "group": "audio",
+    "method": "POST",
+    "path": "/music/song-map/start",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "MusicProjectReference": {
@@ -1504,6 +1604,10 @@
     "description": "Read one song map job (job_id from continuo_song_map_start): status running|done|error, progress 0-1, stage, and on done the map (studio.song-map/1).",
     "full_description": "Read one song map job (job_id from continuo_song_map_start): status running|done|error, progress 0-1, stage, and on done the map (studio.song-map/1).",
     "group": "audio",
+    "method": "GET",
+    "path": "/music/song-map/status",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1531,6 +1635,8 @@
     "description": "SENSITIVE: resolve a finished export or local media to its path on this machine.",
     "full_description": "SENSITIVE: resolve a finished export or local media to its path on this machine.",
     "group": "composite",
+    "composite": true,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1555,8 +1661,7 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
-    },
-    "composite": true
+    }
   },
   {
     "wire": "brief",
@@ -1565,6 +1670,8 @@
     "description": "Read project state, script summary, open jobs and recent media in one call.",
     "full_description": "Read project state, script summary, open jobs and recent media in one call.",
     "group": "composite",
+    "composite": true,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1601,8 +1708,7 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
-    },
-    "composite": true
+    }
   },
   {
     "wire": "export",
@@ -1611,6 +1717,8 @@
     "description": "Check and export the cut; optionally wait up to 60 s for the package.",
     "full_description": "Check and export the cut; optionally wait up to 60 s for the package.",
     "group": "composite",
+    "composite": true,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1695,8 +1803,7 @@
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": false
-    },
-    "composite": true
+    }
   },
   {
     "wire": "help",
@@ -1705,6 +1812,8 @@
     "description": "Read the full documentation for a tool, composite or resource.",
     "full_description": "Read the full documentation for a tool, composite or resource.",
     "group": "composite",
+    "composite": true,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1722,8 +1831,7 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
-    },
-    "composite": true
+    }
   },
   {
     "wire": "media_import",
@@ -1732,6 +1840,8 @@
     "description": "Import a picture, clip or sound from an approved root into the project.",
     "full_description": "Import a picture, clip or sound from an approved root into the project.",
     "group": "composite",
+    "composite": true,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1775,8 +1885,7 @@
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": false
-    },
-    "composite": true
+    }
   },
   {
     "wire": "script_apply",
@@ -1785,6 +1894,8 @@
     "description": "Write several scene edits in one call; stops on the first conflict.",
     "full_description": "Write several scene edits in one call; stops on the first conflict.",
     "group": "composite",
+    "composite": true,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1846,8 +1957,7 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": false
-    },
-    "composite": true
+    }
   },
   {
     "wire": "wait",
@@ -1856,6 +1966,8 @@
     "description": "Bounded wait (max 60 s) for image/video jobs; returns final states or a timeout.",
     "full_description": "Bounded wait (max 60 s) for image/video jobs; returns final states or a timeout.",
     "group": "composite",
+    "composite": true,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1916,8 +2028,7 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
-    },
-    "composite": true
+    }
   },
   {
     "wire": "film_image_execute",
@@ -1926,6 +2037,10 @@
     "description": "Execute a prepared picture import into Film; requires verified host caller and exact prepared operation, not invented IDs.",
     "full_description": "Execute a prepared picture import into Film; requires verified host caller and exact prepared operation, not invented IDs.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/film-image/execute",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "FilmImageAssignedTargetScope": {
@@ -2115,6 +2230,10 @@
     "description": "Inspect a saved Film image binding in an opened project.",
     "full_description": "Inspect a saved Film image binding in an opened project.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/film-image/inspect",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -2175,6 +2294,10 @@
     "description": "Prepare a previewed picture import into Film using the original authority and revision.",
     "full_description": "Prepare a previewed picture import into Film using the original authority and revision.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/film-image/prepare",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "FilmImageAssignedTargetScope": {
@@ -2355,6 +2478,10 @@
     "description": "Preview import of a kept picture into Film. Requires the existing verified host caller; never forge authentication or preview tokens.",
     "full_description": "Preview import of a kept picture into Film. Requires the existing verified host caller; never forge authentication or preview tokens.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/film-image/preview",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "FilmImagePreviewTargetScope": {
@@ -2460,6 +2587,10 @@
     "description": "Withdraw a Film import preview using its exact original authority.",
     "full_description": "Withdraw a Film import preview using its exact original authority.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/film-image/preview/cancel",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "FilmImageAssignedTargetScope": {
@@ -2616,6 +2747,10 @@
     "description": "Read the prepared/accepted Film image import operation.",
     "full_description": "Read the prepared/accepted Film image import operation.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/film-image/status",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -2672,6 +2807,10 @@
     "description": "Find boxes on an owned picture (source image_producer_job_id or revision_id) for a text query (\"lighthouse\"), like Image Box Find...: the local SAM3 detector answers boxes {id...",
     "full_description": "Find boxes on an owned picture (source image_producer_job_id or revision_id) for a text query (\"lighthouse\"), like Image Box Find...: the local SAM3 detector answers boxes {id, label, score, bbox [x, y, w, h] in picture pixels}, highest score first, ids numbered left to right (lighthouse_1 ...). threshold 0.05-0.95 (default 0.4), max_boxes 1-16; wait_ms long-polls up to 20000. Same picture + query is one job. Use the boxes in continuo_image_edit with operation box and an intent per box; finding never edits.",
     "group": "image",
+    "method": "POST",
+    "path": "/image/box/find",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ImageEditSource": {
@@ -2772,6 +2911,10 @@
     "description": "Read what a box edit would send without running it (the Final prompt of Image Box): width/height of the picture, prompt, boxes [{id, intent add|change|move|keep|remove, desc, bbox...",
     "full_description": "Read what a box edit would send without running it (the Final prompt of Image Box): width/height of the picture, prompt, boxes [{id, intent add|change|move|keep|remove, desc, bbox [x, y, w, h], target_bbox for move}], model {family}. FLUX.3 Klein (default): final_prompt (caption + one sentence per box the prompt does not name as <id> + BFL list on the crop) and the crop; other edit models: the Fill/Replace/Remove the boxes become and the mask facts, or the reason Move is refused.",
     "group": "image",
+    "method": "POST",
+    "path": "/image/box/prompt",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "properties": {
         "schema": {
@@ -2843,6 +2986,10 @@
     "description": "Read the UI's builder options and render-spec controls; models_catalog is the model capability authority.",
     "full_description": "Read the UI's builder options and render-spec controls; models_catalog is the model capability authority.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/image-producer/catalog",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -2875,6 +3022,10 @@
     "description": "Cancel one image job.",
     "full_description": "Stop one explicitly authorized owned image job that is still waiting or running; a finished job is returned unchanged.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/image-producer/cancel",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -2921,6 +3072,10 @@
     "description": "List kept pictures and context/work/revision IDs in the owner scope.",
     "full_description": "List kept pictures and context/work/revision IDs in the owner scope.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/image-producer/contexts",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -2960,6 +3115,10 @@
     "description": "Load the skill film-suite:image-prompts before writing the prompt. Submit an explicitly authorized edit with catalog target, media roles and controls;",
     "full_description": "Load the skill film-suite:image-prompts before writing the prompt. Submit an explicitly authorized edit with catalog target, media roles and controls; options.prompt_enhancer is opt-in (off unless true). Source ownership, mask and backend readiness guards still apply.",
     "group": "image",
+    "method": "POST",
+    "path": "/image/edit",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ImageEditMask": {
@@ -3141,6 +3300,10 @@
     "description": "Read currently wired editing operations and per-family capabilities; do not promise unwired operations.",
     "full_description": "Read currently wired editing operations and per-family capabilities; do not promise unwired operations. An available operation with unrendered (no render through the Suite on record) or warning (a measured flaw) runs when asked; say the fact, do not avoid it.",
     "group": "image",
+    "method": "GET",
+    "path": "/image/edit/capabilities",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {},
@@ -3161,6 +3324,10 @@
     "description": "Poll one owned image edit.",
     "full_description": "Poll one owned image edit.",
     "group": "image",
+    "method": "GET",
+    "path": "/image/edit/status",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {
@@ -3193,6 +3360,10 @@
     "description": "Read an owned edit result after completion. With composite \"1\" the answer holds composite (the whole picture with the edit pasted back: what the artist sees, not the work crop...",
     "full_description": "Read an owned edit result after completion. With composite \"1\" the answer holds composite (the whole picture with the edit pasted back: what the artist sees, not the work crop that the published job holds), patch, crop and proof (unmasked_identical, changed_outside_mask, changed_pixels, changed_bbox); variant picks the result, 0 first.",
     "group": "image",
+    "method": "GET",
+    "path": "/image/edit/result",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {
@@ -3236,6 +3407,10 @@
     "description": "Read the Image edits kept with an owner scope (a project keeps them in its folder): with sha256s (up to 16 Originals, the sha256 Edit > Info shows) each picture's develop values...",
     "full_description": "Read the Image edits kept with an owner scope (a project keeps them in its folder): with sha256s (up to 16 Originals, the sha256 Edit > Info shows) each picture's develop values (masks, crop and layers included), its packed History (studio.image-history/1: rows and position) and its revision; without sha256s the list of pictures that have edits. The same values the Edit pane opens the picture with.",
     "group": "image",
+    "method": "POST",
+    "path": "/image/edits/read",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -3286,6 +3461,10 @@
     "description": "Keep one picture's develop values and packed History (sha256 of the Original, expected_revision 0 when it has none yet).",
     "full_description": "Keep one picture's develop values and packed History (sha256 of the Original, expected_revision 0 when it has none yet). Another revision answers 409 with the current one and changes nothing; over 512 KB per picture, 5000 pictures or 256 MB per scope it refuses and removes nothing. The pane reads it when the picture is next opened; to change the picture open in Edit use continuo_image_action.",
     "group": "image",
+    "method": "POST",
+    "path": "/image/edits/write",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -3356,6 +3535,10 @@
     "description": "Export an owned picture or kept version (source image_producer_job_id or revision_id) as a file into the project's exports/images folder: format png (bit_depth 8|16), jpeg...",
     "full_description": "Export an owned picture or kept version (source image_producer_job_id or revision_id) as a file into the project's exports/images folder: format png (bit_depth 8|16), jpeg (quality 1-100), webp (quality, or lossless), tiff (bit_depth 8|16); size {mode original | long_edge value | percent value}; sRGB profile embedded (display_p3 is refused with the reason); metadata=true embeds the Suite recipe studio.image-recipe/1 (model, prompt, seed, settings, parent sha256), false writes none. No project is refused. Never replaces a file; answers the relative file, size, bit depth and recipe.",
     "group": "image",
+    "method": "POST",
+    "path": "/image/export",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ImageEditSource": {
@@ -3549,6 +3732,10 @@
     "description": "Read the export formats, bit depths, quality, size modes, colour profiles (with the reason one is unavailable) and where the recipe goes in each format.",
     "full_description": "Read the export formats, bit depths, quality, size modes, colour profiles (with the reason one is unavailable) and where the recipe goes in each format.",
     "group": "image",
+    "method": "GET",
+    "path": "/image/export/options",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {},
@@ -3569,6 +3756,10 @@
     "description": "Read an owned picture's surface shape (normals) for live relighting; same job the Relight pane runs, cached per picture, never changes the picture.",
     "full_description": "Read an owned picture's surface shape (normals) for live relighting; same job the Relight pane runs, cached per picture, never changes the picture.",
     "group": "image",
+    "method": "POST",
+    "path": "/image/geometry-job",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ImageMaskJobPicture": {
@@ -3628,6 +3819,10 @@
     "description": "Import a picture from an approved root.",
     "full_description": "Make a picture the artist chose (a file under an artist-approved root, or pasted bytes) an owned published picture: PNG, JPEG, WebP or TIFF; the same bytes give the same job. A file the artist named in chat that lies outside: copy it into the project's media folder (project_folder/media, approved by default) and import it from there. With project_ref the project's own folders (its media folder and every folder the artist approved for it) count without approved_roots; a sent approved_roots only narrows them. Never pick files the artist did not name or approve folders on the artist's behalf. picked is the page's own one-file read; agent calls with it are refused. Does not generate.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/image-producer/import",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -3759,6 +3954,10 @@
     "description": "Keep a finished picture under a name.",
     "full_description": "Keep a finished owned picture under an artist-chosen name; quality judgments belong to the artist. When the artist asks you to choose (\"keep the best one\"), look at the pictures, keep one under a short descriptive name and say which one and why.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/image-producer/keep",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -3824,6 +4023,10 @@
     "description": "Read one listed LoRA's detail (trigger words, base model, description, example pictures and prompts, Civitai link).",
     "full_description": "Read one listed LoRA's detail (trigger words, base model, description, example pictures and prompts, Civitai link). fetch=true asks Civitai once by the file's SHA256 and caches the answer; only on the artist's request.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/image-producer/lora-info",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -3867,6 +4070,10 @@
     "description": "Read small preview pictures (data URLs) for up to 60 listed LoRA names.",
     "full_description": "Read small preview pictures (data URLs) for up to 60 listed LoRA names.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/image-producer/lora-thumbs",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -3908,6 +4115,10 @@
     "description": "List every LoRA the image engine can load plus the builder catalog's, with trigger words, base model and Civitai state from local metadata. refresh=true re-reads the engine.",
     "full_description": "List every LoRA the image engine can load plus the builder catalog's, with trigger words, base model and Civitai state from local metadata. refresh=true re-reads the engine.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/image-producer/loras",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -3944,6 +4155,10 @@
     "description": "Perform an explicitly authorized catalog mask operation using the same Image service.",
     "full_description": "Perform an explicitly authorized catalog mask operation using the same Image service.",
     "group": "image",
+    "method": "POST",
+    "path": "/image/mask-job",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ImageMaskJobPicture": {
@@ -4069,6 +4284,10 @@
     "description": "Read which AI mask kinds (subject, background, object, words, sky) the image engine can run now and what each lacks; never runs a job.",
     "full_description": "Read which AI mask kinds (subject, background, object, words, sky) the image engine can run now and what each lacks; never runs a job.",
     "group": "image",
+    "method": "GET",
+    "path": "/image/mask-capabilities",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {},
@@ -4089,6 +4308,10 @@
     "description": "List every model file the image engine can load per Krea 2 role (diffusion model, text encoder, VAE); catalog files are tagged. refresh=true re-reads the engine.",
     "full_description": "List every model file the image engine can load per Krea 2 role (diffusion model, text encoder, VAE); catalog files are tagged. refresh=true re-reads the engine.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/image-producer/model-files",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -4125,6 +4348,10 @@
     "description": "Read hash-verified bytes and metadata for an owned published picture; never substitute an arbitrary file.",
     "full_description": "Read hash-verified bytes and metadata for an owned published picture; never substitute an arbitrary file.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/image-producer/picture",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -4167,6 +4394,10 @@
     "description": "Poll one image job.",
     "full_description": "Poll/collect one owned image job; published is the durable result.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/image-producer/status",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -4213,6 +4444,10 @@
     "description": "Read one image job's current preview.",
     "full_description": "Read one image job's current preview.",
     "group": "image",
+    "method": "POST",
+    "path": "/image/preview",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -4259,6 +4494,10 @@
     "description": "Read live sampling progress and preview of an owned image job.",
     "full_description": "Read live sampling progress and preview of an owned image job.",
     "group": "image",
+    "method": "GET",
+    "path": "/image/preview/live",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {
@@ -4296,6 +4535,10 @@
     "description": "Read the Suite recipe (studio.image-recipe/1) a dropped picture carries: data_b64 bytes, or path inside approved_roots the artist approved.",
     "full_description": "Read the Suite recipe (studio.image-recipe/1) a dropped picture carries: data_b64 bytes, or path inside approved_roots the artist approved. found=false with reason no_recipe for a picture without one. recipe.apply holds the route and settings the page uses for Use these settings; apply them only on the artist's request.",
     "group": "image",
+    "method": "POST",
+    "path": "/image/recipe/read",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -4397,6 +4640,10 @@
     "description": "List saved Image source contexts available to the project adoption flow.",
     "full_description": "List saved Image source contexts available to the project adoption flow.",
     "group": "image",
+    "method": "POST",
+    "path": "/image/sources/catalog",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -4429,6 +4676,10 @@
     "description": "Read persisted sampling history or an owned step frame.",
     "full_description": "Read persisted sampling history or an owned step frame.",
     "group": "image",
+    "method": "GET",
+    "path": "/image/steps",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {
@@ -4466,6 +4717,10 @@
     "description": "Submit one image operation with a render_spec and stable operation_id.",
     "full_description": "Load the skill film-suite:image-prompts before writing the prompt. Submit one explicitly authorized image operation with a stable operation_id and a render_spec: continuo_models_catalog answers a valid one in the Krea 2 rows (family krea2, variants turbo and raw, submit.render_spec; seed, width and height of the request match it). A studio.krea2-render-spec/1 makes one picture (batch_size 1); several pictures take studio.krea2-render-spec/2 (batch_size 1-8, with files); a render_spec it cannot take answers invalid_render_spec naming why. Retry the same operation ID, never replace it after an uncertain result.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/image-producer/submit",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -4615,6 +4870,10 @@
     "description": "Upscale an owned picture (source image_producer_job_id or kept revision_id) with the local SeedVR2 7B: factor 2 or 4, or long_edge (even, larger than the picture's, at most 8192);",
     "full_description": "Upscale an owned picture (source image_producer_job_id or kept revision_id) with the local SeedVR2 7B: factor 2 or 4, or long_edge (even, larger than the picture's, at most 8192); tile_size, tile_overlap and color_correction from continuo_image_upscale_capabilities. The result is a NEW picture of the same work (the Original is never changed); poll it with continuo_image_poll, keep it with continuo_image_keep. Stable operation_id; a replay renders nothing twice. Only on the artist's request.",
     "group": "image",
+    "method": "POST",
+    "path": "/image/upscale",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ImageEditSource": {
@@ -4720,6 +4979,10 @@
     "description": "Read what Upscale offers (factors, long edge bounds, tile size/overlap and colour correction options with defaults) and whether the image engine has SeedVR2 and its files now;",
     "full_description": "Read what Upscale offers (factors, long edge bounds, tile size/overlap and colour correction options with defaults) and whether the image engine has SeedVR2 and its files now; never runs a job.",
     "group": "image",
+    "method": "GET",
+    "path": "/image/upscale/capabilities",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {},
@@ -4740,6 +5003,10 @@
     "description": "Check whether an image workflow target can run these controls.",
     "full_description": "Check whether a catalog Image target can run these controls and reference roles, without generating.",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/image-producer/workflow-health",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ImageWorkflowReference": {
@@ -4829,6 +5096,10 @@
     "description": "Submit one catalog image workflow with target_id and controls.",
     "full_description": "Load the skill film-suite:image-prompts before writing the prompt. Submit one explicitly authorized catalog Image operation (create or edit) with target_id, descriptor controls and owned published pictures as role-tagged references. Use a stable operation_id; retry the same ID after an uncertain result. batch 1-8 makes that many pictures (seed + index, answered in run.jobs); loras [{file, strength 0-2, role?}] only where the catalog descriptor run.loras.available is true (files of that model family, listed by continuo_image_loras), otherwise refused with run.loras.reason. The answer may carry warnings (code: fact), e.g. enhancer_system_prompt_absent when the Qwen rewriter's system prompt is not on this machine (continuo_models_missing lists it).",
     "group": "image",
+    "method": "POST",
+    "path": "/projects/image-producer/workflow-submit",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ImageWorkflowReference": {
@@ -4971,6 +5242,10 @@
     "description": "Read a media file's recorded generation settings under approved roots.",
     "full_description": "Read a media file's recorded generation settings under approved roots.",
     "group": "image",
+    "method": "POST",
+    "path": "/recipe/read",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -5043,6 +5318,10 @@
     "description": "Dismiss failed jobs.",
     "full_description": "Dismiss failed or cancelled jobs of one owner scope so they no longer list or count: job_ids [...] or all_failed true (every failed and cancelled row). A running or waiting job is refused job_running; an id the scope does not list job_not_found. The same route as the Jobs popover's Dismiss and Clear failed.",
     "group": "jobs",
+    "method": "POST",
+    "path": "/jobs/dismiss",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -5091,6 +5370,10 @@
     "description": "List image/video jobs and Deliver renders for one owner scope.",
     "full_description": "List image/video jobs in one owner scope and its project's Deliver render jobs (module export: number, state, label, progress, reason; the rows of continuo_timeline_export_queue, whichever process started them; stop with continuo_timeline_export_cancel, render again with continuo_timeline_export_queue action again); waiting local video takes have state queued, raw_state waiting and position (1 = next), and cannot be dismissed (cancel them). The limit includes the active take; waiting takes follow in order. waiting_total (also on each waiting row) is how many local takes wait in this scope even when the list is cut. A line take that could not start is listed failed with its reason, a cancelled one cancelled (raw_state removed); the route brings already-finished image results home (a bring-home that failed is answered in collect.failed [{job_id, error}] and on the row as collect_error; it is tried again), never submits new work.",
     "group": "jobs",
+    "method": "POST",
+    "path": "/jobs/list",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -5135,6 +5418,10 @@
     "description": "Make control layers of one clip or picture of the scope, as Media does on Extract: layers any of pose, depth, edges, lineart, camera;",
     "full_description": "Make control layers of one clip or picture of the scope, as Media does on Extract: layers any of pose, depth, edges, lineart, camera; the source is a take or picture by source_id (studio:... / imgjob_...) or a file of artist-approved roots (path, approved_roots); range_in/range_out in seconds (at most 60 s). Runs locally only (local ComfyUI for pose/depth/edges, CPU for line art and camera move), cached per content; answers a job (wait_ms up to 20000) whose items are the new Media layers grouped under their source. Never cancels anything in ComfyUI.",
     "group": "media",
+    "method": "POST",
+    "path": "/media/control/extract",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -5291,6 +5578,10 @@
     "description": "List the control layers of the scope (or of one source: derived_from) grouped under their source, as Media shows them: item_id, layer, kind (video, image or text), derived_from...",
     "full_description": "List the control layers of the scope (or of one source: derived_from) grouped under their source, as Media shows them: item_id, layer, kind (video, image or text), derived_from, the camera sentence for a camera layer, and the layer file.",
     "group": "media",
+    "method": "POST",
+    "path": "/media/control/list",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -5338,6 +5629,10 @@
     "description": "Read one control-layer extraction job (job_id, wait_ms long-poll): state, the layer running, the layers done as Media items, and a plain sentence for every layer that could not be...",
     "full_description": "Read one control-layer extraction job (job_id, wait_ms long-poll): state, the layer running, the layers done as Media items, and a plain sentence for every layer that could not be made (no person found, model missing, ComfyUI not running).",
     "group": "media",
+    "method": "POST",
+    "path": "/media/control/status",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -5383,6 +5678,10 @@
     "description": "Stop a control-layer extraction after the layer running now, like Stop in Media; the running ComfyUI prompt is never cancelled. Only when the artist asks.",
     "full_description": "Stop a control-layer extraction after the layer running now, like Stop in Media; the running ComfyUI prompt is never cancelled. Only when the artist asks.",
     "group": "media",
+    "method": "POST",
+    "path": "/media/control/stop",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -5428,6 +5727,10 @@
     "description": "The hand-off of one control layer, the same as Media's buttons: use motion_guide (a pose/depth/edges/line-art clip for the Motion guide of a References video model: path + the...",
     "full_description": "The hand-off of one control layer, the same as Media's buttons: use motion_guide (a pose/depth/edges/line-art clip for the Motion guide of a References video model: path + the folder to approve), camera (the camera sentence for the camera part of a video prompt) or image_control (a layer picture for Image). Read-only: it tells where the layer goes; placing it is a Video/Image state change.",
     "group": "media",
+    "method": "POST",
+    "path": "/media/control/use",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -5476,6 +5779,10 @@
     "description": "List finished takes, pictures and sounds for one owner scope.",
     "full_description": "List scope-owned finished takes, pictures and generated sounds (kind audio: a take whose file is a sound file) with provenance, Keep status and marks, filtered and sorted like the artist's Media view (kind all|image|video|audio, mark, min_rating, include_rejected, query, sort) one page at a time (limit, before = previous next_before).",
     "group": "media",
+    "method": "POST",
+    "path": "/media/feed",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -5579,6 +5886,10 @@
     "description": "Extract a frame from approved local media; preserve the original.",
     "full_description": "Extract a frame from approved local media; preserve the original.",
     "group": "media",
+    "method": "POST",
+    "path": "/media/frame",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -5663,6 +5974,10 @@
     "description": "Browse media under artist-approved roots.",
     "full_description": "Browse media in artist-approved roots (pictures, videos and sound files: wav, mp3, flac, opus, ogg, m4a, aac as kind audio with duration, samples, sample_rate, channels, codec and the mark id item_id file:<sha256>, or probe_error with a plain reason); each asset has ref folder:<32 hex>, the id continuo_suite_action media_select takes and media.selected names (stable while the file is unchanged); does not approve directories or import files. summary.sounds_unread counts sound files whose facts were not read yet (continuo_media_probe reads one).",
     "group": "media",
+    "method": "POST",
+    "path": "/media/list",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -5729,6 +6044,10 @@
     "description": "Read the artist's marks for one owner scope.",
     "full_description": "Read the artist's marks on results in one owner scope (rating 0-5, rejected, kept for clips and sounds, tags) and the revision to write against. A sound file of the folders is keyed by its item_id file:<sha256> from continuo_media_list.",
     "group": "media",
+    "method": "POST",
+    "path": "/media/marks/read",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -5763,6 +6082,10 @@
     "description": "Write ratings, rejected/kept flags and tags.",
     "full_description": "Set rating, rejected, clip kept or tags for one or many results in one call with expected_revision; each change sets only the fields it names. Keep a video take or a sound with {item_id: its studio_job_id, kept: true} (false unkeeps): the same Kept the Video page, Audio and Media show, listed by the Media filter Kept. Marks are the artist's judgement: write them only when asked. A picture is kept through continuo_image_keep.",
     "group": "media",
+    "method": "POST",
+    "path": "/media/marks/write",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "MediaMarkChange": {
@@ -5878,6 +6201,10 @@
     "description": "Read the waveform of one sound file in artist-approved roots (path, approved_roots) or of one finished generated sound of the scope (owner_scope, studio_job_id): min/max peaks per...",
     "full_description": "Read the waveform of one sound file in artist-approved roots (path, approved_roots) or of one finished generated sound of the scope (owner_scope, studio_job_id): min/max peaks per bucket over every channel (buckets 8-400), samples, sample_rate, channels and duration_seconds; read-only, never a path in the answer. The same peaks Media draws on a sound tile.",
     "group": "media",
+    "method": "POST",
+    "path": "/media/peaks",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -5991,6 +6318,10 @@
     "description": "Prepare approved local media with the same validation as the Video page.",
     "full_description": "Prepare approved local media with the same validation as the Video page.",
     "group": "media",
+    "method": "POST",
+    "path": "/media/prepare",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -6093,6 +6424,10 @@
     "description": "Probe one local file under approved roots.",
     "full_description": "Inspect a local file under artist-approved roots before using it; no generation.",
     "group": "media",
+    "method": "POST",
+    "path": "/media/probe",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -6165,6 +6500,10 @@
     "description": "Derive a trimmed media file; preserve the original and lineage.",
     "full_description": "Derive a trimmed media file; preserve the original and lineage.",
     "group": "media",
+    "method": "POST",
+    "path": "/media/trim",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -6253,6 +6592,10 @@
     "description": "Use as reference…: put a name (MARA, HARBOUR; at most 60 characters) on one Media item {id, kind, label} of the project, exactly like the item menu in Media.",
     "full_description": "Use as reference…: put a name (MARA, HARBOUR; at most 60 characters) on one Media item {id, kind, label} of the project, exactly like the item menu in Media. The same name in any letter case or spacing is the same reference (created=false), an item already under it is not added twice (added=false). Refusals: name_empty, name_too_long, name_invalid, too_many_items, too_many_references. Only when the artist asks for the name.",
     "group": "media",
+    "method": "POST",
+    "path": "/projects/references/use",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -6346,6 +6689,10 @@
     "description": "Read the project's named references (Use as reference… in Media): references [{name, key (the name casefolded, spaces collapsed), items [{id (imgjob_…, studio:…, file:<sha256> or...",
     "full_description": "Read the project's named references (Use as reference… in Media): references [{name, key (the name casefolded, spaces collapsed), items [{id (imgjob_…, studio:…, file:<sha256> or folder:<32 hex>), kind image|audio|video, label, by hermes|artist, at}]}] and revision. A name in Script, Image or Video is the same reference. Read-only.",
     "group": "media",
+    "method": "POST",
+    "path": "/projects/references/read",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -6402,6 +6749,10 @@
     "description": "Analyse a take (take_id = studio job id) or a file inside the approved folders (path;",
     "full_description": "Analyse a take (take_id = studio job id) or a file inside the approved folders (path; media_id file:<sha256> must match) on the local scene engine, as the Take tab's Measure sync does: parts cuts|speakers|sync|motion (default all). Answers a job (job_id, state running) or at once the stored map (job_id null, state done). Engine absent: map.engine.state not_installed (\"Not installed\"). GPU only when the ComfyUI queue is empty. Poll continuo_scene_read.",
     "group": "media",
+    "method": "POST",
+    "path": "/scene/analyse",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -6514,6 +6865,10 @@
     "description": "The camera move of one clip (path inside approved_roots, or take_id of a finished take): zoom (cumulative scale, push-in > 1), tx / ty (content shift in frame widths / heights, +...",
     "full_description": "The camera move of one clip (path inside approved_roots, or take_id of a finished take): zoom (cumulative scale, push-in > 1), tx / ty (content shift in frame widths / heights, + = content moves right / down), rot_deg and inliers (mean RANSAC inlier ratio; low = no coherent camera move). CPU only, read-only; without the scene engine it answers engine_missing.",
     "group": "media",
+    "method": "POST",
+    "path": "/scene/camera",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -6608,6 +6963,10 @@
     "description": "Read a scene job (job_id) or the stored map of a take/file: state running|done|failed|none and on done map (studio.scene-map/1 on one clock, frames + seconds): cuts [{kind...",
     "full_description": "Read a scene job (job_id) or the stored map of a take/file: state running|done|failed|none and on done map (studio.scene-map/1 on one clock, frames + seconds): cuts [{kind hard|dissolve|transition, at_frame, at_s, range}], speakers {count, provisional, turns}, sync {available (false with reason no_face|no_sound|no_comfyui), offset_frames, offset_ms, text like +2 f · 83 ms, offset_only + reason (music: never drift or foreign), foreign, drift {frames, slope_frames_per_s}, frozen [{start, end}]}, motion per_frame, engine {state, job: device, wall_s, nvidia_smi before/after}.",
     "group": "media",
+    "method": "POST",
+    "path": "/scene/map",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -6719,6 +7078,10 @@
     "description": "Reads the review of your own Script changes: scenes {scene id: the scene's text before your change} for every scene you changed that the artist has not accepted (hermes_revision...",
     "full_description": "Reads the review of your own Script changes: scenes {scene id: the scene's text before your change} for every scene you changed that the artist has not accepted (hermes_revision, at, label); the page shows each changed run green with the old text struck through. baselines {scene id: text|null} + expected_hermes_revision (the record's hermes_revision you read) accepts (null = the whole scene); clear: true + expected_hermes_revision accepts all. undo [{scene, text: the WHOLE scene text with your change's runs put back}] + expected_revision (the script revision you read) writes it back as your revision \"Hermes: Undo Hermes change\". Refusals: review_unknown_scene (the scene is not in the record), review_conflict (the record changed since you read it), scene_conflict (the scene changed since expected_revision). Accept or undo for the artist only when he asks.",
     "group": "other",
+    "method": "POST",
+    "path": "/projects/script/review",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -6878,6 +7241,10 @@
     "description": "Prepare an owned picture for Use in Video (the Video page). Returns a hash-verified path, not a fixed role or an applied UI selection;",
     "full_description": "Prepare an owned picture for Use in Video (the Video page). Returns a hash-verified path, not a fixed role or an applied UI selection; choose a catalog role in Video page state or submission args. Does not generate.",
     "group": "other",
+    "method": "POST",
+    "path": "/projects/image-producer/stage-opening-frame",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -6920,6 +7287,10 @@
     "description": "Read characters, places and props with versions.",
     "full_description": "Read the project's elements (studio.elements/1): [{key (name casefolded), name, kind character|place|prop, versions [{id v-xxxxxxxx, name (free, may be empty), pictures [Media item ids; first = primary]}], by, at}] and revision. The script's characters and places and the Media names (Use as reference...) appear on read (seeded). A shot picks a version per element in continuo_shot_plan_write elements [{key, version}].",
     "group": "planning",
+    "method": "POST",
+    "path": "/projects/elements/read",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -6976,6 +7347,10 @@
     "description": "Write elements with expected_revision.",
     "full_description": "Write elements exactly like the Script inspector: expected_revision and changes [{key, name?, kind? character|place|prop, versions? (the full list: keep each existing version's id, a new version has no id; name free; pictures = Media item ids in order, first = primary)}] and remove [keys]. Add a prop with kind prop. Refusals: elements_conflict (re-read, then write again), kind_unknown, key_invalid, versions_empty, version_invalid, picture_invalid. Only when the artist asks for it.",
     "group": "planning",
+    "method": "POST",
+    "path": "/projects/elements/write",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -7052,6 +7427,10 @@
     "description": "Block a scene from the script as ONE proposal (scene = s-xxxxxxxx from continuo_script_read).",
     "full_description": "Block a scene from the script as ONE proposal (scene = s-xxxxxxxx from continuo_script_read). An empty set gets the place in its heading built from the set kit: HARBOUR/PIER/DOCK/PORT = water, pier, ferry, bollards, crate; LIGHTHOUSE = water, shore, lighthouse, rocks; INT. CABIN/FERRY/BOAT = cabin, lamp, console, bench (and hull, water); anything else = a back wall (and a table indoors). Every person the scene names gets a figure (linked to their character element), facing the others; the action sets its pose (sits -> sit, coils/hauls a rope -> coil, leans -> lean, walks/climbs -> walk) and brings the prop it names (suitcase, bench, crate, chair, rope). Every shot without a camera gets one: on the person its shot line names (Size and Lens give the distance, Angle the height, a Movement an End), else on the kit piece it names (INSERT THE CABIN LAMP frames the lamp, WIDE ON THE LIGHTHOUSE the tower), else on the group. Existing figures, boxes and cameras stay. Then adjust with continuo_previz_write (set pieces by kit name), continuo_previz_figure (place, turn, pose) and continuo_previz_camera. The artist sees the Hermes line with Undo and Dismiss; continuo_previz_review undoes it as long as nothing it touched was changed since. Only when the artist asks for it.",
     "group": "planning",
+    "method": "POST",
+    "path": "/projects/previz/block",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -7113,6 +7492,10 @@
     "description": "Set one shot's previz camera exactly like the Previz inspector: expected_revision (continuo_previz_read shot_plan_revision), shot (sh-…) and camera {lens_mm 8-1200, start {pos [x...",
     "full_description": "Set one shot's previz camera exactly like the Previz inspector: expected_revision (continuo_previz_read shot_plan_revision), shot (sh-…) and camera {lens_mm 8-1200, start {pos [x, y, z], at [x, y, z]}, end? {pos, at} for a moving shot, aspect? \"16:9\", roll_deg?} in metres, y up (height = start.pos[1]); null clears it. Written to the shot record (the only camera); details.lens follows lens_mm. Hermes' change shows as a proposal the artist can undo (continuo_previz_review). Refusals: revision_required, previz_conflict (re-read), camera_invalid, camera_contradiction, lens_contradiction. Only when the artist asks for it.",
     "group": "planning",
+    "method": "POST",
+    "path": "/projects/previz/camera",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -7198,6 +7581,10 @@
     "description": "Place, turn or pose one figure exactly like the Previz top view: scene, figure {id? (none = a new figure), name?, element? el-…, version? v-… (continuo_elements_read), pos? [x, z]...",
     "full_description": "Place, turn or pose one figure exactly like the Previz top view: scene, figure {id? (none = a new figure), name?, element? el-…, version? v-… (continuo_elements_read), pos? [x, z] metres on the floor (the camera side is +z), yaw? degrees (0 faces +z, the camera side; 90 faces +x; two people talking face each other), pose? stand|sit|walk|coil|lean (sit lowers the figure onto a seat at its feet: put a suitcase, bench, crate or chair box under it, else it gets its own chair; coil = both hands at work on a coil of rope, weight on one leg; lean = a hand out on a rail; the head always turns toward the nearest other figure)}, and shot? (sh-…) to change it for that shot only (an override; the scene's figure stays). Shown to the artist as an undoable Hermes change. Refusals: figure_invalid, figure_unknown, camera_not_here. Only when the artist asks for it.",
     "group": "planning",
+    "method": "POST",
+    "path": "/projects/previz/figure",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -7276,6 +7663,10 @@
     "description": "Read a scene's previz set (studio.previz/1; scene = s-xxxxxxxx from continuo_script_read, omit for all): floor {w, d}, boxes [{id bx-, name, pos [x, y, z] centre, size [w, h, d]...",
     "full_description": "Read a scene's previz set (studio.previz/1; scene = s-xxxxxxxx from continuo_script_read, omit for all): floor {w, d}, boxes [{id bx-, name, pos [x, y, z] centre, size [w, h, d], yaw}], figures [{id fig-, name, element el-?, version v-?, pos [x, z], yaw degrees (0 faces +z), pose stand|sit}], overrides {shot: {figure: {pos?, yaw?, pose?}}} (per-shot blocking), kept {shot: {item, sig}} (Keep frame), proposals (Hermes changes with state open|undone|dismissed|accepted), and cameras {shot: {lens_mm, sensor_w_mm, aspect, roll_deg, start {pos, at}, end? {pos, at}, height_m (derived)}} from the shot record. Units metres, y up.",
     "group": "planning",
+    "method": "POST",
+    "path": "/projects/previz/read",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -7344,6 +7735,10 @@
     "description": "Undo or dismiss an open previz proposal exactly like the Hermes line's Undo / Dismiss: action undo|dismiss, proposal? pr-… (default the newest open one).",
     "full_description": "Undo or dismiss an open previz proposal exactly like the Hermes line's Undo / Dismiss: action undo|dismiss, proposal? pr-… (default the newest open one). Undo restores the set and every camera the change touched only while they are as it left them; otherwise proposal_conflict and nothing changes. Refusals: proposal_unknown, proposal_conflict.",
     "group": "planning",
+    "method": "POST",
+    "path": "/projects/previz/review",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -7420,6 +7815,10 @@
     "description": "Change a scene's set exactly like the Previz inspector's Set section: expected_revision (continuo_previz_read revision), scene, set {floor? {w, d}, boxes? (the full list: keep...",
     "full_description": "Change a scene's set exactly like the Previz inspector's Set section: expected_revision (continuo_previz_read revision), scene, set {floor? {w, d}, boxes? (the full list: keep ids; a new box has none; box {name, pos [x, y, z] centre in metres, size [w, h, d], yaw degrees}; the floor is y = 0, so a box standing on it has pos y = h / 2). Set kit (a box whose name holds one of these words is drawn as that piece, fitted to the box's pos/size/yaw, +z its front; any other name stays a plain box): pier, water, ferry (or boat), hull, lighthouse (its beam turns over the shot), rocks, shore, cabin (or room: walls you see into, warm windows outside), lamp (or lantern: a practical that lights an INT scene), console (or desk), bench, table, chair, crate, suitcase, bollard, rope. figures? (the full list), overrides? {shot: {figure: override|null}}, light? auto|day|dawn|dusk|night (auto = from the scene heading's INT/EXT and time of day; the Set section's Light), matte? 0-1 (the passepartout's opacity outside the frame; the Set section's Matte)}. Cameras are refused here (camera_not_here: use continuo_previz_camera). Refusals: previz_conflict (re-read), set_invalid, box_invalid, figure_invalid, override_invalid. Only when the artist asks for it.",
     "group": "planning",
+    "method": "POST",
+    "path": "/projects/previz/write",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -7491,6 +7890,10 @@
     "description": "Read the shot plan: size, framing, lens and camera.",
     "full_description": "Read the project's shot record (studio.shot-plan/1): shots {sh-xxxxxxxx: {details {size, type, angle, move, equipment, lens mm, dur s, notes}, camera (previz: lens_mm, height_m, sensor_mm, pos, at), pictures [{item, role storyboard|keyframe|reference|previz|null}], elements [{key, version}], by, at}}, board_order {scene id: [shot ids]}, vocabulary (codes and names: size ECU CU MCU MCS MS MWS FS WS EWS INSERT; move; equipment incl. drone; lens 18 24 35 50 85 135) and revision. Shot ids come from continuo_script_read derived.shots. Pictures marked shot:<id> in Media join once (migrated). Read-only apart from that join.",
     "group": "planning",
+    "method": "POST",
+    "path": "/projects/shot-plan/read",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -7547,6 +7950,10 @@
     "description": "Write the shot plan with expected_revision.",
     "full_description": "Write the shot record exactly like the Script page: expected_revision (from the last read) and changes [{shot, details? (only the keys given change; null removes one), pictures? (replaces the list, order = board order of pictures, first = primary), elements? [{key, version?}], camera?}] and board? {scene, order [shot ids]} for one scene's card order. Codes from vocabulary only (Drone is equipment, not a move). Refusals: plan_conflict (re-read, then write again), size_unknown, type_unknown, angle_unknown, move_unknown, equipment_unknown, lens_out_of_range, dur_out_of_range, role_unknown, shot_invalid, board_invalid. Only when the artist asks for it.",
     "group": "planning",
+    "method": "POST",
+    "path": "/projects/shot-plan/write",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -7628,6 +8035,10 @@
     "description": "Create a project in an existing local folder.",
     "full_description": "Create a project in an artist-selected directory; never choose or approve folders on their behalf.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/create",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -7674,6 +8085,10 @@
     "description": "Set the project's file-name template (Project settings › File names): tokens {project} {page} {scene} {take} {date};",
     "full_description": "Set the project's file-name template (Project settings › File names): tokens {project} {page} {scene} {take} {date}; template null = the default {project}_{page}_{scene}_{take}_{date}. A template without {take} or {date} is refused name_template_not_unique; an unknown token name_template_invalid. Answers name_template and name_example (the next real name). continuo_project_state reads them.",
     "group": "projects",
+    "method": "PUT",
+    "path": "/projects/settings/naming",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -7742,6 +8157,10 @@
     "description": "Open a project folder.",
     "full_description": "Open an artist-selected project directory.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/open",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -7770,6 +8189,10 @@
     "description": "Open a recent project by its ID.",
     "full_description": "Open a project by its exact ID from the recent list.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/open-recent",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -7799,6 +8222,10 @@
     "description": "Rename the open project: its display name only (manifest, recent list, bar); the project folder is never renamed. An empty name is refused name_invalid.",
     "full_description": "Rename the open project: its display name only (manifest, recent list, bar); the project folder is never renamed. An empty name is refused name_invalid.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/rename",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -7861,6 +8288,10 @@
     "description": "Open a new copy of Continuo's Sample film (three scenes, six pictures on V1, a music pad; no model needed): copies it into <Documents>/Continuo/Sample film (or the next free name;",
     "full_description": "Open a new copy of Continuo's Sample film (three scenes, six pictures on V1, a music pad; no model needed): copies it into <Documents>/Continuo/Sample film (or the next free name; parent overrides the folder), creates the project there and opens nothing in the page (follow with continuo_project_open_recent). Answers project {project_id, name, revision} and sample {scenes, clips, music}. Refusals: sample_unavailable, sample_folder_unavailable, sample_media_unavailable.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/sample/open",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -7894,6 +8325,10 @@
     "description": "Read the project's Video/Shoot state.",
     "full_description": "Read durable Video page state, including media, controls, queue and takes.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/state",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -7950,6 +8385,10 @@
     "description": "Save the project state with expected_revision.",
     "full_description": "Save complete Video page state with expected_revision; preserve unrelated fields. Use for non-generating media selection/import and removal of held queue entries; never grant folder access or auto-drain a queue.",
     "group": "projects",
+    "method": "PUT",
+    "path": "/projects/state",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -8016,6 +8455,10 @@
     "description": "List recent projects with availability, item count, and cover.",
     "full_description": "List recent Continuo projects.",
     "group": "projects",
+    "method": "GET",
+    "path": "/projects/recent",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "type": "object",
       "properties": {},
@@ -8036,6 +8479,10 @@
     "description": "Take scenes out of the order (aside=true; they stay in the document) or put aside scenes back (aside=false, at).",
     "full_description": "Take scenes out of the order (aside=true; they stay in the document) or put aside scenes back (aside=false, at).",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/aside",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -8171,6 +8618,10 @@
     "description": "Add an act break with a title at {index | before: id | after: id}.",
     "full_description": "Add an act break with a title at {index | before: id | after: id}.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/break/add",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -8294,6 +8745,10 @@
     "description": "Remove an act break; its scenes stay.",
     "full_description": "Remove an act break; its scenes stay.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/break/remove",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -8368,6 +8823,10 @@
     "description": "Rename an act break (break: its id).",
     "full_description": "Rename an act break (break: its id).",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/break/rename",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -8443,6 +8902,10 @@
     "description": "Place a scene's card at x, y on the board (clear=true removes the position). Has its own revision; never conflicts with text edits.",
     "full_description": "Place a scene's card at x, y on the board (clear=true removes the position). Has its own revision; never conflicts with text edits.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/card/place",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -8543,6 +9006,10 @@
     "description": "Export the script as Fountain, FDX or PDF into the project's exports/script folder (name-r<revision>.<format>). Aside scenes are not in FDX.",
     "full_description": "Export the script as Fountain, FDX or PDF into the project's exports/script folder (name-r<revision>.<format>). Aside scenes are not in FDX. PDF is Courier 12 on US Letter laid out by the same page rules as derived.pages (answers pages = derived.pages.total; a title page comes first when the script has one). Answers the relative file.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/export",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -8613,6 +9080,10 @@
     "description": "Import a Fountain or FDX screenplay (format, text) as the project's script; replaces it, so pass the current revision (0 when none).",
     "full_description": "Import a Fountain or FDX screenplay (format, text) as the project's script; replaces it, so pass the current revision (0 when none). Fountain # sections become act breaks, /* */ scenes aside, #12A# and FDX Number locked numbers, FDX SceneProperties Title/Summary the synopsis. Answers what was not kept.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/import",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -8701,6 +9172,10 @@
     "description": "Move scenes and/or act breaks (items: ids) to at {index | before: id | after: id}; several keep their order in the script. Never touches text.",
     "full_description": "Move scenes and/or act breaks (items: ids) to at {index | before: id | after: id}; several keep their order in the script. Never touches text.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/move",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -8832,6 +9307,10 @@
     "description": "Lock (locked=true) or unlock scene numbers. While locked, numbers stay and a scene put between 12 and 13 gets 12A.",
     "full_description": "Lock (locked=true) or unlock scene numbers. While locked, numbers stay and a scene put between 12 and 13 gets 12A.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/numbers",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -8905,6 +9384,10 @@
     "description": "Set the page size of the script: size letter (US Letter, default) or a4. Editor, PDF and derived.pages break on the same lines for that size; derived.pages.size names it.",
     "full_description": "Set the page size of the script: size letter (US Letter, default) or a4. Editor, PDF and derived.pages break on the same lines for that size; derived.pages.size names it.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/page-size",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -8982,6 +9465,10 @@
     "description": "Read the screenplay as structured scenes, Fountain, or both.",
     "full_description": "Read the project's screenplay and its revision. view=fountain gives the whole script as Fountain with a [[s-xxxxxxxx]] note before each scene and [[a-xxxxxxxx]] before each act break (aside scenes in a /* */ at the end); structured gives scenes {text, synopsis, card, number, omitted, revision, by} and order. derived lists scene numbers, aside ids, characters and places, acts [{title, first_scene}] (the author's centered act marks such as > AKT 1 <) and act_end {title, after_scene} | null (read-only).",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/read",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -9047,6 +9534,10 @@
     "description": "Bring a kept script revision back as a new revision (revision = N from continuo_script_revisions, expected_revision = the current revision); the page's History Undo does the same.",
     "full_description": "Bring a kept script revision back as a new revision (revision = N from continuo_script_revisions, expected_revision = the current revision); the page's History Undo does the same. Answers the new revision. Only when the artist asks.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/restore",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -9121,6 +9612,10 @@
     "description": "List or read screenplay revisions.",
     "full_description": "List kept script revisions (label, author, time), or read one with revision=N.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/revisions",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -9198,6 +9693,10 @@
     "description": "Add one Fountain scene.",
     "full_description": "Add one scene: text is Fountain (heading first line, no #number#, no [[id]]), optional synopsis, at {index | before: id | after: id} (default end), aside=true keeps it out of the order. Answers the new scene id.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/scene/add",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -9356,6 +9855,10 @@
     "description": "Delete a scene. A scene that ever had a locked number is refused (scene_numbered): omit it instead; force=true only when the artist asks.",
     "full_description": "Delete a scene. A scene that ever had a locked number is refused (scene_numbered): omit it instead; force=true only when the artist asks.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/scene/delete",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -9434,6 +9937,10 @@
     "description": "Omit a scene (omitted=false restores it): it keeps its place and number and exports as OMITTED.",
     "full_description": "Omit a scene (omitted=false restores it): it keeps its place and number and exports as OMITTED.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/scene/omit",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -9512,6 +10019,10 @@
     "description": "Replace one scene's text and/or synopsis.",
     "full_description": "Replace one scene's text and/or synopsis. A scene changed after expected_revision answers 409 scene_conflict with current and proposed; nothing is saved. Other scenes never conflict.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/scene/write",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -9632,6 +10143,10 @@
     "description": "Replace the title page: entries [{key, value}] (Title, Credit, Author, Draft date, Contact...).",
     "full_description": "Replace the title page: entries [{key, value}] (Title, Credit, Author, Draft date, Contact...).",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/title-page",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -9728,6 +10243,10 @@
     "description": "Replace the whole screenplay with expected_revision.",
     "full_description": "Write the whole script back as Fountain from continuo_script_read view=fountain. Scenes map by their [[s-...]] note; a scene without a known note is new (answered in created); a scene left out is set aside (set_aside), never deleted; # lines are act breaks. Each changed scene conflicts like scene_write; all or nothing.",
     "group": "projects",
+    "method": "POST",
+    "path": "/projects/script/write",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -9802,6 +10321,10 @@
     "description": "Store Prefer A or B for a comparison (chosen a|b, by). Only when the artist said which take they prefer; a comparison is decided once.",
     "full_description": "Store Prefer A or B for a comparison (chosen a|b, by). Only when the artist said which take they prefer; a comparison is decided once.",
     "group": "review",
+    "method": "POST",
+    "path": "/projects/review/decide",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -9879,6 +10402,10 @@
     "description": "Add a note to one frame of a comparison (comparison_id, frame, text, by hermes); it shows as a mark on the shot's track and is stored with the decision.",
     "full_description": "Add a note to one frame of a comparison (comparison_id, frame, text, by hermes); it shows as a mark on the shot's track and is stored with the decision.",
     "group": "review",
+    "method": "POST",
+    "path": "/projects/review/note",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -9960,6 +10487,10 @@
     "description": "Read the project's A/B comparisons (optionally of one shot), newest first, with their frame notes and decision, the open ones, and every decision {take_ids, sha256, blind, chosen...",
     "full_description": "Read the project's A/B comparisons (optionally of one shot), newest first, with their frame notes and decision, the open ones, and every decision {take_ids, sha256, blind, chosen, chosen_sha256, notes, by, at}.",
     "group": "review",
+    "method": "POST",
+    "path": "/projects/review/read",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -10029,6 +10560,10 @@
     "description": "Start an A/B comparison of two finished takes of one shot, the same as the Take tab's Compare: takes [{id (studio job id), label}] (or {id, path} inside the approved folders)...",
     "full_description": "Start an A/B comparison of two finished takes of one shot, the same as the Take tab's Compare: takes [{id (studio job id), label}] (or {id, path} inside the approved folders), shot (the Script shot id sh-xxxxxxxx when the takes came from a Script shot, otherwise the take's own id), blind (labels hidden and the order shuffled until a choice), by hermes. Answers the comparison (comparison_id, slot a and b with take id and sha256 of the file); the open page shows it. Never decide for the artist.",
     "group": "review",
+    "method": "POST",
+    "path": "/projects/review/start",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -10144,6 +10679,10 @@
     "description": "Read the artist's style categories with their revision: without project_id the artist's own categories (Favourites first), with project_id that project's.",
     "full_description": "Read the artist's style categories with their revision: without project_id the artist's own categories (Favourites first), with project_id that project's.",
     "group": "styles",
+    "method": "POST",
+    "path": "/styles/categories/read",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "properties": {
         "project_id": {
@@ -10177,6 +10716,10 @@
     "description": "Save the complete style category list with expected_revision (project_id optional, as in read); preserve categories you did not change. Favourites keeps its id and name.",
     "full_description": "Save the complete style category list with expected_revision (project_id optional, as in read); preserve categories you did not change. Favourites keeps its id and name. Categories are the artist's; create or rename only when asked.",
     "group": "styles",
+    "method": "POST",
+    "path": "/styles/categories/write",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "properties": {
         "project_id": {
@@ -10226,6 +10769,10 @@
     "description": "Read one style board's style-only text. Applying it changes only the style part of an Image prompt, never subject, references, model or controls.",
     "full_description": "Read one style board's style-only text. Applying it changes only the style part of an Image prompt, never subject, references, model or controls.",
     "group": "styles",
+    "method": "POST",
+    "path": "/styles/detail",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "properties": {
         "id": {
@@ -10254,6 +10801,10 @@
     "description": "Search the style boards by words; returns board IDs, titles and thumbnail availability.",
     "full_description": "Search the style boards by words; returns board IDs, titles and thumbnail availability.",
     "group": "styles",
+    "method": "POST",
+    "path": "/styles/search",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "properties": {
         "query": {
@@ -10284,6 +10835,10 @@
     "description": "Read preview thumbnails for up to 60 style board IDs (fetched once from the allowlisted board host, then served from the local cache).",
     "full_description": "Read preview thumbnails for up to 60 style board IDs (fetched once from the allowlisted board host, then served from the local cache). cached_only=true answers from the local cache only.",
     "group": "styles",
+    "method": "POST",
+    "path": "/styles/thumbs",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "properties": {
         "ids": {
@@ -10318,6 +10873,10 @@
     "description": "Check engine and dependency readiness.",
     "full_description": "Read whether Continuo's Python dependencies (numpy, librosa, soundfile) are active in this Hermes backend: ready, state ready|preparing (Hermes' package manager is still building them after a fresh install)|restart (installed, active after a Hermes restart), missing module names. Audio analysis and picture import wait for ready.",
     "group": "system",
+    "method": "GET",
+    "path": "/dependencies",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "type": "object",
       "properties": {},
@@ -10338,6 +10897,10 @@
     "description": "Read the local GPU status.",
     "full_description": "Read the GPU memory line the Jobs popover shows: per GPU name, memory_used_mb and memory_total_mb (nvidia-smi; on macOS ioreg and sysctl: the Apple GPU and the unified memory in use, unified: true; cached 2 s); available=false when there is no GPU or no reading. Read-only.",
     "group": "system",
+    "method": "GET",
+    "path": "/system/gpu",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "type": "object",
       "properties": {},
@@ -10358,6 +10921,10 @@
     "description": "List image model families, files, controls and submit specs.",
     "full_description": "List model families, files, operations, controls, presets, media roles, limits and availability. Each image row's submit names its tool: continuo_image_workflow_submit with target_id, or (Krea 2 Turbo and Raw) continuo_image_submit with a whole render_spec to send. check_classes=false skips the live class probe. To switch the model the open Image page uses (as the picker does) use continuo_image_action set_model {family, variant?, file?, surface?: create|edit}.",
     "group": "system",
+    "method": "POST",
+    "path": "/models/catalog",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -10403,6 +10970,10 @@
     "description": "Which model files a workflow needs that are absent on this machine or carry another hash: per workflow (workflow=<id>, or all without it) name, folder, state...",
     "full_description": "Which model files a workflow needs that are absent on this machine or carry another hash: per workflow (workflow=<id>, or all without it) name, folder, state absent|wrong_hash|unverified (present, its hash not checked yet: it is checked once in the background, read again later), pinned download url (Hugging Face resolve/<commit>), size in GB, sha256, licence of the weights and gated, plus its custom node packages {repo, commit}; a row with optional: true is a file the workflow runs without (e.g. the Qwen rewriter's system prompt texts), with its reason. Read-only; never downloads. A null url carries its reason.",
     "group": "system",
+    "method": "GET",
+    "path": "/models/missing",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {
@@ -10428,6 +10999,10 @@
     "description": "Read ComfyUI settings and the address in use.",
     "full_description": "Read Continuo's engine settings as Hermes Settings > Plugins > Continuo shows them: settings.comfy_url {value (the saved ComfyUI address, empty = this machine), variable_set (FILM_SUITE_COMFY_URL is set and overrides the setting), address in use (host:port), source variable|setting|local (found on this machine, port 8188 then 8000)|none (nothing answers), reachable, version (the ComfyUI version when it answers), tried, reason}; settings.comfy_root and settings.comfy_models (the ComfyUI folder and a models folder elsewhere) {value (saved, empty = the usual install), variable_set (FILM_SUITE_COMFY_ROOT / FILM_SUITE_COMFY_MODELS overrides), folder in use, source variable|setting|default, exists, looks_like, reason}; settings.comfy_models.folders [{path, kinds}] lists every folder ComfyUI reads models from (the models folder elsewhere first, then <ComfyUI>/models and each extra_model_paths.yaml folder), kinds = the model kinds read there. settings.unload_after_minutes {value, default 10, reason}: minutes after Continuo's last ComfyUI job before its models are freed (0 = never). Read-only; asks only the address in use.",
     "group": "system",
+    "method": "GET",
+    "path": "/settings",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "type": "object",
       "properties": {},
@@ -10448,6 +11023,10 @@
     "description": "Ask a ComfyUI address on this machine (comfy_url, scheme://host:port; not saved) whether ComfyUI answers, as the settings page's Test does: ok, address, version (the ComfyUI...",
     "full_description": "Ask a ComfyUI address on this machine (comfy_url, scheme://host:port; not saved) whether ComfyUI answers, as the settings page's Test does: ok, address, version (the ComfyUI version) or reason (no answer, a redirect, another server). An address on another machine is refused settings_other_host. Use it to find the port before continuo_settings_write. Never queues work.",
     "group": "system",
+    "method": "POST",
+    "path": "/settings/test",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -10476,6 +11055,10 @@
     "description": "Save the ComfyUI address (comfy_url, scheme://host:port) through Hermes' own settings writer, the same place the settings page and form write;",
     "full_description": "Save the ComfyUI address (comfy_url, scheme://host:port) through Hermes' own settings writer, the same place the settings page and form write; empty clears it (Continuo then finds ComfyUI on this machine). Only an address on this machine (127.0.0.1, localhost, ::1) or empty: an address on another machine is refused settings_other_host, because that machine would receive the artist's prompts and pictures; the artist sets it on the page. Refused settings_overridden while FILM_SUITE_COMFY_URL is set. Takes effect on the next request, no restart. Only when the artist asks. The two folders (comfy_root, comfy_models) are never yours to set: a folder is always the artist's to approve, so a write of either is refused settings_folder_artist; the artist sets them on the settings page. You may set unload_after_minutes (whole minutes 0..1440, 0 = never free ComfyUI's graphics memory; else settings_minutes) when the artist asks.",
     "group": "system",
+    "method": "PUT",
+    "path": "/settings",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -10535,6 +11118,10 @@
     "description": "Check whether a generation target is ready; no generation.",
     "full_description": "Check a catalog target's readiness without generation. Area-edit targets (Fill, Replace, Remove, Restyle, Relight, Outpaint, Box) and Krea 2 (krea2-turbo-t2i-create, profiles turbo and raw) answer from the running engine like the workflow models; unverified_runtime names the versions in runtime_facts.",
     "group": "system",
+    "method": "POST",
+    "path": "/generation/health",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "properties": {
         "provider_id": {
@@ -10564,6 +11151,10 @@
     "description": "List local generation targets and their controls.",
     "full_description": "List provider/target IDs with capability-declared controls and input media roles. Local only: paid video targets are not offered. Copy IDs and controls, never infer model-specific defaults.",
     "group": "system",
+    "method": "GET",
+    "path": "/generation/catalog",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "type": "object",
       "properties": {},
@@ -10584,6 +11175,10 @@
     "description": "Edit the cut's subtitles exactly like the Cut page: expected_revision (from continuo_subtitles_read) and ops, applied together or not at all: set_text {id, text} (word times kept...",
     "full_description": "Edit the cut's subtitles exactly like the Cut page: expected_revision (from continuo_subtitles_read) and ops, applied together or not at all: set_text {id, text} (word times kept where words match), set_times {id, start?, end?} (record frames), move {id, delta} (frames), split {id, at_frame} (words before the frame stay left), merge {ids [neighbours]}, delete {id}, add {start, end, text}, set_track {preset? classic|social (resets style and rules), enabled?, locked? (a locked ST1 refuses every other edit with locked, like a locked V track), style? {keys of style}, rules? {keys of rules}}, resplit {in_frame?, out_frame?} (re-split unedited cues by the rules). Edited cues are kept by a later transcription. Refusals: subtitles_conflict (re-read), cue_unknown, overlap, split_outside, split_one_word, not_adjacent, text_empty, text_too_long, style_invalid, rules_invalid, preset_unknown, invalid_op, locked. Only when the artist asks for it.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/subtitles/apply",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -10668,6 +11263,10 @@
     "description": "Write the cut's subtitles as a file like Deliver's subtitle files: format srt|vtt, range? {in_frame, out_frame} (rebased to the range), name?, folder? (inside the project's...",
     "full_description": "Write the cut's subtitles as a file like Deliver's subtitle files: format srt|vtt, range? {in_frame, out_frame} (rebased to the range), name?, folder? (inside the project's approved folders; default the project output folder). Times are frame-exact against the cut. Answers {file (relative to the project), format, cues, revision, text}. Refusals: no_subtitles, folder_outside_roots, export_failed. Films and packages with subtitles: continuo_timeline_export subtitles files|burn|off.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/subtitles/export",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -10799,6 +11398,10 @@
     "description": "Read the cut's subtitle track ST1 (studio.subtitles/1; timeline_id? default the active cut): revision, rate {num, den}, total_frames, cuts (V1 edit frames), track {enabled, style...",
     "full_description": "Read the cut's subtitle track ST1 (studio.subtitles/1; timeline_id? default the active cut): revision, rate {num, den}, total_frames, cuts (V1 edit frames), track {enabled, style {preset classic|social, font sans|sans_bold|serif|mono, size % of frame height, color, highlight, background, background_opacity, outline, outline_color, x, y (% of the frame, y = bottom of the block), uppercase, active_word}, rules {max_chars, lines, min_seconds, max_seconds, cps, gap_frames, max_words, pause_seconds, linger_seconds, chain_seconds}}, cues [{id st-xxxxxxxx, start, end (record frames, end exclusive), text, words [{w, start, end}], lines (as shown), qc [cps|chars|short|long], edited, by}] and states (what shows on which frames).",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/subtitles/read",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -10868,6 +11471,10 @@
     "description": "Create subtitles from audio like the Cut menu's Create subtitles from audio: transcribes the cut's sound locally (faster-whisper large-v3 with word times, never a cloud service)...",
     "full_description": "Create subtitles from audio like the Cut menu's Create subtitles from audio: transcribes the cut's sound locally (faster-whisper large-v3 with word times, never a cloud service) and writes cues split by the track rules. Args: timeline_id?, range? {in_frame, out_frame} (default the whole cut), source dialogue (dialogue tracks + picture clips with sound on, default) | all (also music and effects), preset? classic|social (the look of a new track), wait_ms? (up to 20000). Answers a job {job_id subtx_..., state running|done|failed, progress, stage, result {revision, words, cues, replaced, added, kept_edited, language}}; poll continuo_subtitles_transcribe_status. Unedited cues in the range are replaced; edited cues stay. Refusals: no_dialogue, source_offline, asr_unavailable, invalid_range, timeline_not_found.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/subtitles/transcribe",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -11006,6 +11613,10 @@
     "description": "State of a Create subtitles from audio job: job_id (subtx_...), wait_ms? (up to 20000, waits while it runs).",
     "full_description": "State of a Create subtitles from audio job: job_id (subtx_...), wait_ms? (up to 20000, waits while it runs). Answers {job_id, state running|done|failed, progress, stage, result, error}. Refusal: job_unknown.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/subtitles/transcribe/status",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -11039,6 +11650,10 @@
     "description": "Apply timeline edit verbs atomically with expected_revision.",
     "full_description": "Apply edit verbs by name, atomically, with expected_revision: append, insert, overwrite, split, trim, roll, slip, move, delete, swap_take, set_audio, set_enabled, set_label, add_marker, move_marker, remove_marker, place_music, remove_music, fit_to_beats, put_slot, add_timeline, set_active, rename_timeline, add_audio_track, remove_audio_track, set_track, place_audio, set_gain, set_fades, link_sound, unlink_sound, set_format, set_retime, fit_to_fill, freeze_frame, add_transition, set_transition, remove_transition, set_marker, duplicate_timeline, set_volume_key, remove_volume_key, clear_volume_keys, auto_duck, place_with_parent, lift_range, extract_range, slide, set_speed_curve, add_speed_key, move_speed_key, remove_speed_key, add_hold, snap_speed_key, trim_to_picture, delete_timeline, set_frame. Each op is {op: <verb>, ...its arguments} (timeline: <cut id> only for another cut than the active one); an unknown argument is refused with invalid_op, so use these names. Frames are integers; clips are named by the ids continuo_timeline_read answers (c1, a1). Basic verbs: append {clip} / insert {clip, at_frame} put a new clip {source: {kind: 'media'|'take', ref}, label, duration_frames (a picture needs it)} on V1, and later clips move right; overwrite {clip, at_frame, track?} places it on V2. move {clips: [ids], to_index} reorders V1 (to_index counts among the clips that stay; swapping two neighbours is one move); move {clips, delta} shifts V2 or sound clips by frames. trim {clip, edge: in|out, delta} moves one edge by delta frames (out with -24 makes the clip 24 frames shorter, in with +24 starts it 24 frames later; the answer says requested and applied); to give a clip a length, trim its out edge by new length minus old length. roll {left, delta, right?} moves the cut between two neighbours, slip {clip, delta} moves the source under a clip. split {at_frame, tracks?} cuts every unlocked track at that record frame. delete {clips: [ids], ripple?} removes clips and closes the hole (ripple false leaves a gap). swap_take {clip, ref, media_info, kind?, source_rate?}; set_audio {clip, audio: on|off}; set_enabled {clip, enabled}; set_label {clip, label?, note?}. Markers: add_marker {frame, name?, note?, color?}, move_marker {id, frame}, remove_marker {id}. Music: place_music {track_sha256, map_id, duration_frames, record_start_frame?, source_in_frame?, gain_db?} puts an analysed song on the music lane; fit_to_beats {clips: [V1 ids], grid: beat|downbeat|section, map, every?} ends each named clip on the nearest event of the song in the cut (map = continuo_music_map data.map of that song, whole; every 2 = every second event) and answers fitted, skipped with the reason and a note; a song without beats (the analysis says no pulse) has only sections to fit to. Sound tracks A1-A3 (kind audio, role dialogue|music|effects, gain_db, mute, solo, locked) hold sound clips at their own record frames: place_audio {clip:{source:{kind:'media', ref:'file:<sha256>'} from continuo_timeline_audio_add, or kind 'take'}, at_frame, track or role} (a missing role track is made); move (delta, to_track) / trim / roll / slip / split / delete work on them like on V2; set_gain {clip, gain_db} in 0.1 dB steps -60..+24; set_fades {clip, fade_in_frames, fade_out_frames}; set_track {track, role, gain_db, mute, solo, locked}; link_sound {clip, track or role} puts a picture clip's own sound on a sound track, linked (it follows the picture's moves, trims, splits and deletion; unlink_sound frees it). Picture (studio.timeline/1.1): set_format {width, height (even), fit fit|fill|stretch, rate {num,den} only while the cut is empty}; set_frame {clip, fit fit|fill|stretch|null (this clip only; null = the cut's fit), zoom (permille, 1000 = as fitted, up to 8000), x, y (permille of the frame from its centre, -1000..1000, x right, y down), move {zoom, x, y, ease linear|smooth (default smooth)}|null} frames one V1 picture clip (V2 clips and nested cuts refuse with not_framable); a move runs from the clip's own values on its first frame to move's on its last, over the whole clip; a split keeps the original move on both parts and adds move.part {at, of} (this part shows frames at.. of the original of-frame move; continuo_timeline_read shows it), and setting zoom, x, y or move on a part rebases it onto its own first and last frame; a slow push-in, when the artist asks for one: zoom 1000, move {zoom 1080}; set_retime {clip, percent or speed {num,den} (1..10000 %), reverse, sampling nearest|blend|flow|ai (ai: RIFE in-betweens through the local ComfyUI at export; flow = ffmpeg optical flow)} keeps the clip's source frames and changes its length (100 forward removes it; the clip's own sound stays on only at one speed of 50..200 % forward, pitch-corrected at export; reverse, freeze, ramps and holds turn it off); fit_to_fill {clip, duration_frames}; freeze_frame {clip, at_frame, duration_frames} holds the frame under at_frame on V1; add_transition {left (clip before the V1 cut), kind dissolve|dip_black|dip_white, duration_frames, alignment center|start|end} needs unused media (handles) on both sides and refuses with no_handles; set_transition {id, ...}; remove_transition {id}. set_marker {id, name, note, color} renames a marker; duplicate_timeline {name, source, activate?} copies a cut (new ids) and makes it active unless activate is false. Cuts as items (Media's Cuts group): rename_timeline {timeline, name}; delete_timeline {id} removes a cut (refuses last_cut and cut_in_use; the next cut becomes active); a cut nests into another as ONE clip: append/insert/overwrite with {timeline (the outer cut), clip:{source:{kind:'cut', ref:<inner cut id>}, label, source_in_frame?, duration_frames?}} (media_info and source_rate come from the inner cut; it plays and exports live, keeps its own length, frames past the inner cut's end are black; refuses nest_cycle, nest_rate (another frame rate), nest_empty). Volume automation: a sound clip's volume_keys [{source_frame, gain_db, auto}] sit in its own source frames (they move, trim and split with it), gain_db in 0.1 dB steps added to clip + track gain, linear in dB between keys; set_volume_key {clip, source_frame, gain_db, from_frame?} (a hand key), remove_volume_key {clip, source_frame}, clear_volume_keys {clip or track, auto_only?}. auto_duck {target_role:'music', key_role:'dialogue', depth_db:12, attack_ms:250, release_ms:600, lookahead_ms:250, hold_ms:500} lowers every target-role clip under the speech of every audible key-role sound (all its A tracks + picture clips with sound on) as auto keys, starting lookahead_ms before the first word; speech regions come from the local speech detector (leave speech out) and are cached per file; a re-run replaces only auto keys, hand keys stay; the track keeps the parameters (duck) for the next run. place_with_parent {clip (the parent take's clip on V1), take:{source:{kind:'take', ref:<continuation take id>}}, relation extends|prepends|bridges (the take's mctx.relation), seams {exit, entry} (the frame numbers of the take's mctx.seams: extends exit, prepends entry, bridges both), next (bridges: the clip whose take is seams.entry.source_id)} joins a continuation take to its parent seamlessly in one step: extends cuts the parent at exit and puts the take after it, prepends starts the parent at entry and puts the take before it, bridges cuts the first parent at exit and moves next right after the take, starting at entry; the take keeps the parent's sound setting; answers joins (record frames). Cut over IN-OUT: lift_range {in_frame, out_frame (exclusive: the artist's OUT + 1), tracks? (default every unlocked picture and sound track)} takes those record frames out and leaves a gap (V1 gets one gap, none at the cut's end; clips crossing IN/OUT are cut there; a linked sound goes with its picture); extract_range {same} also closes the hole (ripple: later items move left, free markers too when V1 is chosen); both answer removed, created and range and refuse nothing_in_range. slide {clip (a V1 clip), delta} moves the clip between its neighbours keeping its source and length (the left neighbour's out point and the right one's in point follow, the cut keeps its length), clamped to their handles like roll (requested/applied). trim_to_picture {} ends the song where the last picture clip ends (the same as the music clip menu's Trim song to picture: a song clip crossing that frame loses its tail, one starting after it goes); answers picture_end, trimmed, removed and frames, refuses no_music_lane, no_picture and nothing_to_trim. Speed ramps (a speed curve per picture clip; keys {frame (record frame inside the clip, 0 = its first), percent (0 = hold, 1..10000), ease linear|smooth|step}): set_speed_curve {clip, keys, sampling?} (one key = one speed), add_speed_key {clip, frame, percent? (default: the curve's speed there), ease?}, move_speed_key {clip, frame, to_frame?, percent?, ease?}, remove_speed_key {clip, frame}, add_hold {clip, frame, duration_frames} (the picture stops on that frame for N frames, then goes on), snap_speed_key {clip, frame, grid beat|downbeat|section, map (the placed song's map, as for fit_to_beats; the map comes from continuo_music_map data.map, whose evidence_id continuo_music_open or continuo_music_evidence_import {track_sha256} hands out), every?} puts the key on the nearest event (answers beat). Each keeps the clip's source range, its length follows the speeds (ripple on V1) and answers keys with the source_frame each lands on; a clip with a curve refuses edits that move its first frame (trim its start, split, slide, roll into it: speed_curve), its own sound stays off. Same algebra and revision history as the artist's edits; returns created/removed ids, changed items, placed_refs and the new revision. dry_run=true checks and answers without saving. Send a new request_id (8-64 of A-Z a-z 0-9 _ -) with every apply; after a timeout or lost answer retry the same call with the same request_id: if it had landed you get its answer again with replayed=true and nothing is applied twice (same id, other ops: request_id_reused). Always pass label (at most 120 characters): one short sentence in the artist's words saying what the change does, such as \"Ferryman after the lighthouse shot\"; the artist reads it next to Undo under the viewer and in History, and without it he reads the raw verb names. reason (at most 200 characters) says why; the revision list keeps it. Errors carry code, retryable and next.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/apply",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -11144,6 +11759,10 @@
     "description": "Make sound files of the project's own folders (wav, mp3, flac, opus, ogg, m4a, aac;",
     "full_description": "Make sound files of the project's own folders (wav, mp3, flac, opus, ogg, m4a, aac; approved folders or the project's media folder, where a file the artist named in chat is copied) usable on the sound tracks A1-A3: each path is hashed, probed and loudness-measured once (ffmpeg ebur128) and answered as ref file:<sha256> with name, samples, sample_rate, channels, duration_seconds, codec and loudness {integrated_lufs, true_peak_dbtp, lra_lu}. With place {expected_revision, role dialogue|music|effects (or track A1-A3), at_frame} it is Add to cut: the files land back to back on that role's sound track (made when the cut has none) in one revision (one undo step). Or place them with continuo_timeline_apply place_audio {clip:{source:{kind:'media', ref}}, at_frame, role}. Answers never carry a path; a moved or changed file reads offline with its reason.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/audio/add",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -11280,6 +11899,10 @@
     "description": "Export the cut as film, FCPXML, FCP7, OTIO or EDL.",
     "full_description": "Export one timeline into the project's output folder (a package folder per export; result.folder names it): kind film (exact reference movie, H.264/AAC), fcpxml (FCPXML 1.9 for DaVinci Resolve), fcp7 (FCP7 XML for Premiere Pro), otio (OpenTimelineIO JSON) or edl; each package has EDL, CSVs and video-only media, is verified and fails closed. Pass the document from continuo_timeline_read; its takes, pictures and pinned song resolve from the project by themselves (map sources/music to files in approved folders only to relink). range {in_frame,out_frame} exports only those record frames (the artist's IN-OUT); folder puts the package in a folder inside the approved folders (default the project's output folder). Resolve keeps: FCP7 every cut, the 48 fps take and the markers; FCPXML the cuts (markers via the -markers.edl); OTIO the cuts and markers; EDL one track per file, stills may relink wrongly. The film renders at the cut's format (width, height, fit fit|fill|stretch, rate); a V1 clip's frame (its own fit, zoom, position and move, set_frame) is rendered per frame, sub-pixel; retimed clips (speed, reverse, freeze) and V1 transitions (dissolve, dip to black/white) are rendered frame-exactly and written as FCPXML timeMap/transition, FCP7 Time Remap/transitionitem, OTIO LinearTimeWarp/FreezeFrame/Transition and EDL M2/D events, each verified. Speed ramps and holds (retime.curve) are rendered by the one mapping; FCPXML (timeMap) and FCP7 XML (Time Remap graph) carry them exactly; OTIO and EDL carry one speed per clip (one speed or a pure hold exactly, a ramp at its average speed, OTIO with the keys in metadata film_suite.speed_curve) and the package warns per format and clip. Volume keys (auto_duck) are rendered sample-exactly into the film's mix and the music stem (stems sum to the mix) and written as FCPXML adjust-volume keyframes, FCP7 Audio Levels keyframes and OTIO metadata; music_dry=true adds audio/music-dry.wav without them. quality (film): review (H.264/AAC .mp4, default), lossless, or a film master prores_proxy, prores_lt, prores_422, prores_422hq, prores_4444, prores_4444xq (Apple ProRes family, FFmpeg prores_ks), dnxhr_hqx (.mov with PCM 24-bit 48 kHz sound, read back with ffprobe: codec, profile, frame count, durations; result.master). loudness {target_lufs (e.g. -14 online, -23 broadcast; null = no target), ceiling_dbtp (true peak, default -1.0), lra_lu (loudness range EBU R128 LRA in LU, 1-20, default 11; null = Off, the mix keeps its range)} is applied on the mix (or the film's sound) and MEASURED on the written film (result.audio.loudness after: integrated_lufs, true_peak_dbtp); a film above the ceiling fails closed with loudness_over_ceiling. Run continuo_timeline_export_check first. Starts a job in the render queue (continuo_timeline_export_queue); wait_ms (at most 20000 ms) long-polls. subtitles files (default: the cut's subtitle track as <name>.srt and <name>.vtt in every package, FCPXML also as iTT captions) | burn (a film also shows them burned in, the viewer's look) | off; result.subtitles {cues, burned_in, fcpxml_captions, preset}. Never claim Resolve imported it.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/export",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -11521,6 +12144,10 @@
     "description": "Cancel one running or waiting timeline export job; nothing partial is kept.",
     "full_description": "Cancel one running or waiting timeline export job; nothing partial is kept.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/export/cancel",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -11550,6 +12177,10 @@
     "description": "Check before render, the same as Deliver's Check before render: pass the document (and range / sources / music exactly as for continuo_timeline_export); nothing renders.",
     "full_description": "Check before render, the same as Deliver's Check before render: pass the document (and range / sources / music exactly as for continuo_timeline_export); nothing renders. Answers ok, blocking, warnings and items [{code, severity block|warn, clips (ids), fix, message, hint}]: offline (block: picture clips, sound clips or the song lane whose file is gone; fix locate = relink), offline_outside (warn: offline clips outside the range; the range renders, the entire timeline does not), invalid (block: the export would refuse the cut), rate_mismatch (warn: moving sources at another rate than the cut, e.g. 48 fps takes on a 24 fps cut, with their source_rate), variable_rate (warn: phone clips conformed by frame). Render only when ok is true.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/export/check",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -11666,6 +12297,10 @@
     "description": "The render queue, the same as Deliver's queue: action list (default) answers every export job of the project in order (number, state waiting/running/done/failed/cancelled...",
     "full_description": "The render queue, the same as Deliver's queue: action list (default) answers every export job of the project in order (number, state waiting/running/done/failed/cancelled, position for waiting jobs, progress, stage, label, result or error), running and waiting; one renders at a time, the rest wait their turn in order. action remove + job_id takes a waiting job out (it never runs; a running one is cancelled with continuo_timeline_export_cancel); action clear_finished drops done, failed and cancelled jobs from the list (their packages stay on disk). The queue is stored in the project and survives a restart: each row has its settings; a job that was rendering when the app closed is failed with app_closed; action again + job_id renders a finished job's stored request as a new job.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/export/queue",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -11746,6 +12381,10 @@
     "description": "Show a finished timeline export package (job_id) in the artist's file manager: the same as the Deliver sheet's Show in folder.",
     "full_description": "Show a finished timeline export package (job_id) in the artist's file manager: the same as the Deliver sheet's Show in folder.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/export/reveal",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -11775,6 +12414,10 @@
     "description": "Read one timeline export job.",
     "full_description": "Read one timeline export job (state, progress, folder and files when done); wait_ms (at most 20000 ms) long-polls.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/export/status",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -11810,6 +12453,10 @@
     "description": "Make files of the project's own folders (the artist's footage: video or picture, under the approved folders or the project's media folder, where a file the artist named in chat is...",
     "full_description": "Make files of the project's own folders (the artist's footage: video or picture, under the approved folders or the project's media folder, where a file the artist named in chat is copied) usable in the cut: each path is hashed and probed once and answered as ref file:<sha256> with name, frames, rate {num,den}, size, has_audio, codec and vfr (variable frame rate, conformed by frame). Place it with continuo_timeline_apply like a take: clip {source:{kind:'media', ref}, label} (a picture needs duration_frames). Answers never carry a path; a moved or changed file reads offline with its reason.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/footage/add",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -11875,6 +12522,10 @@
     "description": "Read the waveform of one sound source the cut uses (a sound file ref file:<sha256>, a take's own sound studio:..., or the pinned song by its sha256): min/max peaks per bucket at...",
     "full_description": "Read the waveform of one sound source the cut uses (a sound file ref file:<sha256>, a take's own sound studio:..., or the pinned song by its sha256): min/max peaks per bucket at buckets_per_second (1..1000), decoded samples, sample_rate, channels and the registered loudness. sound=true adds the sound as lossless FLAC (base64) for the Timeline's preview mix. Read-only; answers never carry a path; an offline source or one without sound answers source_offline / no_sound.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/peaks",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -11947,6 +12598,10 @@
     "description": "File QC of a written movie, the same as Deliver's Render queue line: job_id (a finished film render) or path (a file inside the approved folders).",
     "full_description": "File QC of a written movie, the same as Deliver's Render queue line: job_id (a finished film render) or path (a file inside the approved folders). Measures the file with ffprobe/ffmpeg: offset {ms, frames} of sound vs picture start, freeze and black spans, loudness {integrated_lufs, true_peak_dbtp}, duration {video_s, audio_s}; findings [{code av_offset|freeze|black|duration_mismatch|true_peak|quiet|no_sound, at_s, frame, timecode, message}], ok true when nothing needs a look, and the thresholds used. refresh=true measures again.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/qc",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -12034,6 +12689,10 @@
     "description": "Read the cut: summary, cuts, or the full document.",
     "full_description": "Read the project's timeline and its revision. detail \"cuts\" lists every cut as Media shows it (id, name, active, frames, seconds, rate, width, height, clips, poster ref, nests, nested_in). Budget: read once with detail \"summary\" (per cut id, name, rate, length, music {track, markers}; per track its items as rows [id, kind, label, start, end, ref, flags?] in integer record frames, ref a short ref id, flags s = speed, c = speed curve), change with one continuo_timeline_apply (dry_run=true when unsure) and trust its answer instead of reading again. detail \"full\" (default) is the whole document (studio.timeline/1: clips, the music lane, markers); read it only for a clip's refs or fields; resolve=true adds each source's media facts and marks unresolvable ones offline.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/read",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -12103,6 +12762,10 @@
     "description": "List every take and picture any timeline of the project uses (they are in the cut and must stay kept). resolve=true adds media facts and offline marks.",
     "full_description": "List every take and picture any timeline of the project uses (they are in the cut and must stay kept). resolve=true adds media facts and offline marks.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/refs",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -12163,6 +12826,10 @@
     "description": "List the kept timeline revisions (revision, updated_at, label, by, reason, changes {created, removed, changed} counts;",
     "full_description": "List the kept timeline revisions (revision, updated_at, label, by, reason, changes {created, removed, changed} counts; revisions saved before reasons existed have neither), or read one with revision=N (its state, reason and changed ids). Undo = write that state back with the current expected_revision.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/revisions",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -12231,6 +12898,10 @@
     "description": "Replace the whole timeline document with expected_revision.",
     "full_description": "Save a complete timeline state with expected_revision (0 creates it); Always pass label (at most 120 characters): one short sentence in the artist's words saying what the change does; the artist reads it next to Undo under the viewer and in History. reason (at most 200 characters) says why and is kept in the revision. Prefer continuo_timeline_apply for edits; write replaces the whole document.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/write",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -12315,6 +12986,10 @@
     "description": "Use in Cut, exactly like the Audio page's button: song {track_sha256, map_id (continuo_music_map map_id), seconds, name?} with optional range {start, end} in seconds (the IN-OUT;",
     "full_description": "Use in Cut, exactly like the Audio page's button: song {track_sha256, map_id (continuo_music_map map_id), seconds, name?} with optional range {start, end} in seconds (the IN-OUT; default the whole song) places the song on the music lane at the start of the cut (place_music, one undo step); or path + range: the analysed song at that path (its stored analysis is found by content hash, its map resolved like the page) placed as song with that IN-OUT; or path alone (no map needed) adds the whole file on the music sound track at frame 0 (continuo_timeline_audio_add with place). expected_revision defaults to the cut's current revision; request_id makes a retry safe as for continuo_timeline_apply. Answers use (song|file), the new revision and the placed op or clip. Refusals: use_in_cut_invalid, song_not_analysed, timeline_conflict, overlap, source_offline, outside_roots.",
     "group": "timeline",
+    "method": "POST",
+    "path": "/projects/timeline/use-in-cut",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -12482,6 +13157,10 @@
     "description": "Change a shot chain atomically (project_ref, chain_id or null with create first, expected_revision 0 for a new chain, ops, by, request_id, reason): create {label, shot_id?}...",
     "full_description": "Change a shot chain atomically (project_ref, chain_id or null with create first, expected_revision 0 for a new chain, ops, by, request_id, reason): create {label, shot_id?}, set_guide {path, approved_roots} (probes and hashes the clip), clear_guide, add_mark {frame, label} and move_mark {mark_id, frame} (frames in guide frames; each pulls the full-size guide frame as an owned Image picture in the same apply), rename_mark, remove_mark, bind_picture {mark_id, image_job_id of a kept Image result} (kind refined), unbind_picture (back to the still), set_step {target_id from continuo_video_steps, args prompt, duration_seconds, seed, aspect_ratio, megapixels, steps, sampler_name, scheduler}. Always send a request_id: a retry with the same id and ops answers the kept answer (replayed); other ops under the same id are refused with request_id_reused. Errors: chain_conflict, mark_unknown, mark_frame_taken, frame_outside_guide, no_guide, picture_not_kept, invalid_step_args.",
     "group": "video",
+    "method": "POST",
+    "path": "/projects/chain/apply",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -12590,6 +13269,10 @@
     "description": "List the project's shot chains (project_ref): chain_id, shot_id, label, revision, marks and takes counts, stale (something needs redoing). Read-only.",
     "full_description": "List the project's shot chains (project_ref): chain_id, shot_id, label, revision, marks and takes counts, stale (something needs redoing). Read-only.",
     "group": "video",
+    "method": "POST",
+    "path": "/projects/chain/list",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -12646,6 +13329,10 @@
     "description": "Measure how much of the guide's camera move a chain take kept (project_ref, chain_id, studio_job_id of a finished take of the chain): camera {schema studio.camera-flow/1, guide...",
     "full_description": "Measure how much of the guide's camera move a chain take kept (project_ref, chain_id, studio_job_id of a finished take of the chain): camera {schema studio.camera-flow/1, guide and take {zoom, tx, ty, rot_deg, inliers}, transfer (take / guide per axis the guide moved on, zoom compared as ln zoom; null axes the guide did not move on; null when the guide holds still), note (one plain sentence)}; kept on the take. Measured on the CPU, never promised: report the numbers.",
     "group": "video",
+    "method": "POST",
+    "path": "/projects/chain/measure",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -12713,6 +13400,10 @@
     "description": "Plan a shot chain before shooting (project_ref, chain_id): submit_args (the exact body continuo_video_submit would send: keyframes in shot frames, the guide as the step's motion...",
     "full_description": "Plan a shot chain before shooting (project_ref, chain_id): submit_args (the exact body continuo_video_submit would send: keyframes in shot frames, the guide as the step's motion guide, the output in the project's first approved folder), support (the continuo_video_step_support answer: supported, reasons, effective) and inputs_sha256. Always plan before shoot; never generates.",
     "group": "video",
+    "method": "POST",
+    "path": "/projects/chain/plan",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -12774,6 +13465,10 @@
     "description": "Read one shot chain (project_ref, chain_id): guide clip (fps, frames, size), marks [{mark_id, frame in guide frames, label, still, picture (kind still|refined)}], step {target_id...",
     "full_description": "Read one shot chain (project_ref, chain_id): guide clip (fps, frames, size), marks [{mark_id, frame in guide frames, label, still, picture (kind still|refined)}], step {target_id, args}, takes [{studio_job_id, inputs_sha256, made_at, camera}] and status {ready, reasons, stale [{studio_job_id, why}], marks [{mark_id, picture_stale, why}]}. Budget: read once, then change with continuo_chain_apply and trust its answer (it carries the chain and status).",
     "group": "video",
+    "method": "POST",
+    "path": "/projects/chain/read",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -12835,6 +13530,10 @@
     "description": "Generate a planned shot chain on the Video page (project_ref, chain_id, expected_revision, client_request_id): the support check (refused with not_supported and its reasons when...",
     "full_description": "Generate a planned shot chain on the Video page (project_ref, chain_id, expected_revision, client_request_id): the support check (refused with not_supported and its reasons when the step cannot take the chain), the same submit path as continuo_video_submit (explicitly authorized, uses the local GPU, waits behind whatever the engine runs, never cancels anything) and the take recorded on the chain in one action. Answers revision, studio_job_id and inputs_sha256; poll the take with continuo_video_poll. Retry with the same client_request_id: it is never submitted twice. Only on the artist's ask.",
     "group": "video",
+    "method": "POST",
+    "path": "/projects/chain/shoot",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -12906,6 +13605,10 @@
     "description": "Read the local MiniMax H3 Frames/References inspector controls (body {} or {target_id}): per control its section (sampling, loras, performance), options, default, live state...",
     "full_description": "Read the local MiniMax H3 Frames/References inspector controls (body {} or {target_id}): per control its section (sampling, loras, performance), options, default, live state available|unavailable (with the reason, e.g. the engine lacks the node) and proof rendered|untested (untested runs like any other option: it only says no render is on record), the MiniMax H3 LoRA files the engine lists, and count 1-8. Send them as extra args of continuo_video_submit on minimax-h3-frames-v1 / -references-v1: turbo (bool, default true), turbo_strength 0-2 (0.8), recipe native|sandwich|fast_0903|custom (sandwich/fast_0903 need >= 7 steps; fast_0903 delivers twice the size), with custom: passes [{steps, sampler, noise, s_noise?, s_noise_end?}] (at most 4 passes; their steps add up to steps; the first pass has noise true; each pass runs its own sampler from the passes row's samplers on its share of the scheduler's curve and continues the previous pass; noise true adds the seed's noise, false runs on; s_noise 0-64 for the samplers in noise_samplers, s_noise_end for lcm, e.g. 3 er_sde noise true + 3 lcm noise false s_noise 0.95 s_noise_end 0.9), sigmas [steps + 1 numbers falling from at most 1 to 0] (a drawn noise schedule; replaces the scheduler's curve for every recipe and engine, fast_0903 keeps its own last pass; to start from the scheduler's own curve send this tool {steps, scheduler simple|beta, sigma_shift_video?}: the answer's curve.sigmas), sigma_shift_video (12) / sigma_shift_audio (3), engine native|shark, loras [{file, strength 0-2}] (MiniMax H3 LoRAs the engine lists, max 8), attention comfy_kitchen|sage|pytorch, sparse off|sla|native with sparsity (sla 0.6-0.95, native = sol-attn tau 0-4), cache none|t8|spectrum, count 1-8 (N takes with seed + i and one batch id; the answer's batch.takes lists them, later takes start as the previous one ends, retry the same client_request_id to read them). Leave a control out to keep the pinned graph; an unavailable option is refused before anything is queued. Read-only.",
     "group": "video",
+    "method": "POST",
+    "path": "/generation/h3/controls",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -12978,6 +13681,10 @@
     "description": "Check the sound of a local MiniMax H3 Frames/References request before submitting (target_id, args with duration_seconds and the sound fields as for continuo_video_submit...",
     "full_description": "Check the sound of a local MiniMax H3 Frames/References request before submitting (target_id, args with duration_seconds and the sound fields as for continuo_video_submit, approved_roots): per file its length, the part used and its <Audio N>; total_seconds of the voice/music references against limit_seconds 15; problem names why a submit would refuse it. Reads only; nothing is uploaded or generated.",
     "group": "video",
+    "method": "POST",
+    "path": "/generation/sound/check",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -13055,6 +13762,10 @@
     "description": "Finish one finished local MiniMax H3 take into a NEW take (explicitly authorized, uses the local GPU): client_request_id, studio_job_id of the source take, upscale (latent upscale...",
     "full_description": "Finish one finished local MiniMax H3 take into a NEW take (explicitly authorized, uses the local GPU): client_request_id, studio_job_id of the source take, upscale (latent upscale lbh to 1.5 MP, multiple of 32; default on) and rife (RIFE 48 fps; default off), at least one on, plus save_to/requested_basename/approved_roots like continuo_video_submit. The take needs its continuation sidecar; the source stays untouched. Poll the answer's details.id with continuo_video_poll; its take facts carry finish {source, source_job, upscale, rife, fps, frames, canvas}. Temporal 2x/3x is not offered.",
     "group": "video",
+    "method": "POST",
+    "path": "/generation/take/finish",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -13177,6 +13888,10 @@
     "description": "Read one finished local H3 take's freeze verdict (owner_scope, studio_job_id): verdict frozen/moving/unmeasured, global and local frame-to-frame change, and hold_end (last vs...",
     "full_description": "Read one finished local H3 take's freeze verdict (owner_scope, studio_job_id): verdict frozen/moving/unmeasured, global and local frame-to-frame change, and hold_end (last vs first frame). Measured once when published; a frozen take is marked, never hidden. Little motion: check the take.",
     "group": "video",
+    "method": "POST",
+    "path": "/generation/take/freeze-check",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -13211,6 +13926,10 @@
     "description": "Read one finished local H3 take's continuation facts (owner_scope, studio_job_id): continuable, offers (extend, prepend, bridge) or the plain reason it offers nothing (a take made...",
     "full_description": "Read one finished local H3 take's continuation facts (owner_scope, studio_job_id): continuable, offers (extend, prepend, bridge) or the plain reason it offers nothing (a take made before continuation existed), mctx {self_id, parent_id, parents, relation extends|prepends|bridges|root, pins, delivered_frames, seams exit/entry frames}, its parents and children in the scope and the relation label (continues, leads into, bridges). Use it before submitting minimax-h3-extend-mctx-v1 / -prepend-mctx-v1 / -bridge-mctx-v1 with continuo_video_submit (args source = the take's file, bridge also target = a second continuable take of the same picture size). Read-only.",
     "group": "video",
+    "method": "POST",
+    "path": "/generation/take/lineage",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -13245,6 +13964,10 @@
     "description": "Cancel one video take.",
     "full_description": "Cancel one explicitly authorized owned job; unsupported cancellation is returned unchanged. A waiting take (status waiting) leaves the line and never runs; the answer reads cancelled. A take already being sent keeps an answered cancel (answer cancel_pending with 'will be cancelled'): it is kept through restarts until the take is cancelled on the engine, proven never sent, given up, or has ended by itself before the cancel reached it (then it reads ready or failed, not cancelled). A take given up while being sent may still reach ComfyUI late; Hermes then tries to stop it. A copy that already finished cannot be undone, and its output stays in ComfyUI. A Stop that got no answer may or may not have been kept: check the take and press Stop again if it still runs. It is carried out by a running Hermes. A Hermes process that stops responding entirely needs a restart; the line then continues from where it was.",
     "group": "video",
+    "method": "POST",
+    "path": "/cancel",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -13283,6 +14006,10 @@
     "description": "Poll one video take.",
     "full_description": "Poll one video job; may collect its output. Set expected_project_id explicitly (null for scratch); pending is not finished. status waiting = in the local line, not started yet, with position (1 = next); waiting is not finished. A take that could not start reads failed with reason_code and reason_text; a waiting take that was cancelled reads cancelled.",
     "group": "video",
+    "method": "POST",
+    "path": "/poll",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -13332,6 +14059,10 @@
     "description": "Check one request against a video step before planning (target_id, exactly one of duration_seconds or frames, keyframes [{frame or seconds, source}], motion_guide {source...",
     "full_description": "Check one request against a video step before planning (target_id, exactly one of duration_seconds or frames, keyframes [{frame or seconds, source}], motion_guide {source, offset_frame} or null, approved_roots): supported, reasons (plain sentences to act on; a keyframe off the frame grid or outside the shot, two keyframes on one frame, a missing file or a guide the step does not take is refused, never moved) and effective {effective_frames, fps, width, height, keyframes [{requested, resolved_frame}], motion_guide {frames_in, fps_in, frames_used, action cut|pad|exact|resample}}. Never generates.",
     "group": "video",
+    "method": "POST",
+    "path": "/generation/video-step/support",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -13390,6 +14121,10 @@
     "description": "List the video steps a shot chain can end in (studio.video-step/1): per step id, label, provider_id, billing local|subscription|metered, platforms, evidence (null = no real render...",
     "full_description": "List the video steps a shot chain can end in (studio.video-step/1): per step id, label, provider_id, billing local|subscription|metered, platforms, evidence (null = no real render on record; the step is offered and runs all the same), frame_grid {fps, rule, modulus, remainder, min_seconds, max_seconds}, keyframes {max, placement, mapping} and motion_guide {max, accepts, length_rule} or null, and agent_note (when to use it, when not). Read once per session; the numbers come from the step itself. Read-only.",
     "group": "video",
+    "method": "GET",
+    "path": "/generation/video-steps",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "type": "object",
       "properties": {},
@@ -13410,6 +14145,10 @@
     "description": "Submit one local video take with a catalog target and stable client_request_id.",
     "full_description": "Load the skill film-suite:video-prompts before writing args.prompt. Submit one explicitly authorized video request using provider_id/target_id from the catalog and its controls/media roles in args. Use studio.generation-request/1 with a stable client_request_id; retries keep the same ID. Local takes wait in one line: while a local take runs (or others wait), a further local submit is not refused provider_busy but admitted: the answer carries details.id, details.status waiting and details.position (1 = next); takes start by themselves in submit order, one at a time, also with no page open, each under its id and as its sender's take. Do not wait and resubmit: poll the id or read continuo_jobs_list. At most 200 wait; beyond that the submit is refused queue_full and nothing is added. When the line cannot decide (its store busy) the submit is refused provider_busy with reason_text 'The take line is busy; try again' and nothing is added: retry with the same client_request_id. An answer with details.id is a take the line holds: it starts by itself, also when the request was cancelled or an error came after it was written down, or a retry answered it (poll the id). A submit whose engine ID was lost is checked while Hermes is running and ComfyUI answers; that can take longer than five minutes. Not listed by then, it ends failed with reason_text 'ComfyUI did not list the take...'. Cleaning up late copies is best effort: a late submission may still start; Hermes then tries to stop it. A copy that already finished cannot be undone, and its output stays in ComfyUI. Hermes remembers a given-up take for 24 hours and looks in ComfyUI's queue and its last 100 history entries; a copy outside that can be missed. A later take can reach ComfyUI before an earlier delayed one. Media already uploaded to ComfyUI are not deleted. A retry with the same client_request_id and request answers the same take; another request under it is request_id_conflict. A waiting take whose folder or settings no longer hold when its turn comes ends failed with its reason. Approved roots must be artist-approved. Local only: a paid video target is refused with paid_target_not_offered before anything is sent. Health errors are not success. Local MiniMax H3: args.aspect_ratio takes the catalog option label (\"16:9 (Widescreen)\"; a plain \"16:9\" naming one option is read as it); requested_basename is an MP4 name (\"harbour-dusk.mp4\"; a name without extension gets .mp4). Local MiniMax H3 Frames/References: keyframes [{source, frame}] (frame 0 = opening, last = closing on Frames); a keyframe must show the prompt's scene or the take cuts after it; stills and clips are cropped from the centre. A poll with frozen=true shows little motion: check the take (a locked shot with a small moving subject can read so while right); re-roll with seed+1, same args, only when the prompt asked for motion. H3 sound: References take reference_audios [{source, role: voice_of with subject k (the voice, not the words) | music_bed (plays from the first frame under the dialogue), start?, end?}] (max 3, each 2-15 s, 15 s together, needs a reference picture or clip) and reference_video_sound [clip indices whose own sound becomes the shot's sound; default none]; Frames and References take sound_track {source, start?, end?} (plays exactly from the first frame and replaces the shot's own sound for its length, cut to the shot length; keep its spoken line in <d>). Continuation (local MiniMax H3, takes with their .mctx sidecar only, see continuo_take_lineage): minimax-h3-extend-mctx-v1 continues after a take, minimax-h3-prepend-mctx-v1 leads into it, minimax-h3-bridge-mctx-v1 fills between two takes; args {prompt (describe only the new part), duration_seconds (new seconds, snapped to the 39+51k frame grid), seed, steps, sampler_name, scheduler, source (take file), target (bridge only), source_frame (optional, extend/prepend only: the take's 0-based frame to continue after (extend) or lead into (prepend), snapped to the 17-frame grid; the poll's continuation.source_frame names the frame used; a frame without room for the held window is refused with source_frame_out_of_range before any job exists (nothing is queued, continuo_jobs_list is unchanged) and the refusal names the bound the page shows on its disabled Generate: 'Extend needs OUT at frame 54 (00:00:02:06) or later' / 'Prepend needs OUT at frame 85 (00:00:03:13) or earlier'; resubmit with source_frame at or past that frame)}; the size follows the source take; a take without its sidecar is refused with no_sidecar, a changed take with pair_broken. The poll's continuation {relation, sources, new_frames} and mctx seams place it on the Timeline (place_with_parent); barely_moves is judged relative to the source take. H3 Frames/References camera (optional, one per shot): camera {move: arc_shot (direction left|right) | push_in | shake, amplitude large (small for arc/push only), speed slow|fast (shake: large + fast only)}; the server writes it into the prompt (never add a camera sentence or [bracket] tag yourself); a camera take asked for motion: read continuo_take_freeze_check after it and re-roll the seed when frozen.",
     "group": "video",
+    "method": "POST",
+    "path": "/submit",
+    "composite": false,
+    "core": true,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -13580,6 +14319,10 @@
     "description": "Upscale one finished video take with RelayVSR into a NEW take (explicitly authorized, uses the local GPU), exactly like the Video page's Upscale…: client_request_id, studio_job_id...",
     "full_description": "Upscale one finished video take with RelayVSR into a NEW take (explicitly authorized, uses the local GPU), exactly like the Video page's Upscale…: client_request_id, studio_job_id of the source take, and any of model auto|x2|x4 (auto = x4 up to 576 px high, else x2), detail 0.00-1.00 (default 0.5; 1.0 invents texture, 0.5 is faithful and sharper than lanczos), size auto|native|1080p|1440p|2160p|custom (auto = 1080p for x4, native for x2; custom needs even width and height 64-8192), filter lanczos|bicubic|bilinear|area|nearest-exact (the downscale to the size), seed (0-4294967295, default 0; the same seed gives the same frames), in_frame/out_frame (both or neither); omitted settings come from the project's remembered choice, then the defaults. Plus save_to/requested_basename/approved_roots/project_id/project_ref like continuo_video_submit. Refused before any job with reason_code vsr_memory when frames x W x H x 12 bytes exceed the engine's free RAM above a 4 GB reserve (the message names both numbers and the fix: x2 or a shorter IN-OUT). Poll details.id with continuo_video_poll; its take facts carry upscale {relation upscales, source_job, model, detail, size, filter, seed, canvas, frames, fps}. The source stays untouched; the result lists in Media and Jobs and goes into the cut like any take. Settings are remembered per project.",
     "group": "video",
+    "method": "POST",
+    "path": "/generation/take/upscale",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -13813,6 +14556,10 @@
     "description": "Read (or remember) the RelayVSR video upscale settings exactly as the Upscale… box shows them: every option, the defaults, the project's remembered settings and, with...",
     "full_description": "Read (or remember) the RelayVSR video upscale settings exactly as the Upscale… box shows them: every option, the defaults, the project's remembered settings and, with studio_job_id, the source (width, height, frames, fps, audio), the plan (model, canvas, frames, filter) and memory {need_bytes, free_bytes, fits}. settings {model?, detail?, size?, width?, height?, filter?, seed?} previews a choice; remember true stores it for the project (project_id/project_ref). Starts nothing.",
     "group": "video",
+    "method": "POST",
+    "path": "/generation/take/upscale/settings",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -13906,6 +14653,10 @@
     "description": "Load the skill film-suite:voice-prompts before writing the line. Speak one line N times (count 1-8) on a local voice target with explicit artist intent: one take per seed (seeds...",
     "full_description": "Load the skill film-suite:voice-prompts before writing the line. Speak one line N times (count 1-8) on a local voice target with explicit artist intent: one take per seed (seeds, or seed, seed+1, ...). An OmniVoice clip voice takes optional values trait_gender, trait_age, trait_pitch, trait_style, trait_accent or trait_dialect (options in continuo_voice_targets; never accent with dialect). Answers the take ids at once; takes run one after another behind anything already in the engine's queue. Read progress with continuo_voice_takes. A clip that cannot be read is refused with its own code (outside_roots, file_missing, changed, not_found) and the clip's name. Pass request_id (8-64 of A-Za-z0-9_-, new per batch): a retry with the same id and request answers the same batch (replayed true), another request under it is refused request_id_reused.",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/generate",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -14019,6 +14770,10 @@
     "description": "Add one line to the Audio page's History (by hermes for what you did on the artist's ask); kept with the project.",
     "full_description": "Add one line to the Audio page's History (by hermes for what you did on the artist's ask); kept with the project.",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/history/add",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -14089,6 +14844,10 @@
     "description": "The Audio page's History of this project, newest first: entries {by artist|hermes, text, at}.",
     "full_description": "The Audio page's History of this project, newest first: entries {by artist|hermes, text, at}.",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/history/read",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -14145,6 +14904,10 @@
     "description": "Copy sound files of an artist-chosen folder (paths inside source_roots) into the project (<first approved folder>/Voice/References, or <project>/media/Voice/References when the...",
     "full_description": "Copy sound files of an artist-chosen folder (paths inside source_roots) into the project (<first approved folder>/Voice/References, or <project>/media/Voice/References when the project has no approved folder; generate and transcribe read the clip from there) and make each a voice; transcribe=true writes their words with the local recognizer. Only when the artist asks.",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/import",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -14230,6 +14993,10 @@
     "description": "Match level: give the line's finished takes a gain each so they sit at one loudness (their median, or target_lufs); reset=true sets every gain back to 0. Files never change.",
     "full_description": "Match level: give the line's finished takes a gain each so they sit at one loudness (their median, or target_lufs); reset=true sets every gain back to 0. Files never change.",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/match",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -14308,6 +15075,10 @@
     "description": "Read the project's voices (clip ref + IN/OUT + words, or description, seed), characters -> voice, lines (character, text with {cue:sigh}, direction) and the Audio page's take...",
     "full_description": "Read the project's voices (clip ref + IN/OUT + words, or description, seed), characters -> voice, lines (character, text with {cue:sigh}, direction) and the Audio page's take choices, with the revision to write against.",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/state/read",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -14364,6 +15135,10 @@
     "description": "Load the skill film-suite:voice-prompts before writing lines, directions or voice descriptions.",
     "full_description": "Load the skill film-suite:voice-prompts before writing lines, directions or voice descriptions. Save voices, characters, lines and take choices whole with expected_revision; preserve what you did not change. Never invent a clip's words: leave them empty or use continuo_voice_transcribe.",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/state/write",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -14430,6 +15205,10 @@
     "description": "Make a recording a take of a line (line_id): a sound file inside source_roots (an artist-chosen folder) is copied into the line's Voice folder and published as a take with its...",
     "full_description": "Make a recording a take of a line (line_id): a sound file inside source_roots (an artist-chosen folder) is copied into the line's Voice folder and published as a take with its sha256, length and loudness; Media lists it. The Audio page's drop zone does the same. Only when the artist asks.",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/take/import",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -14514,6 +15293,10 @@
     "description": "Re-cut pauses (no re-speaking): set the pauses between a finished take's words (it needs word timings, continuo_voice_take_words first): gaps {word index: seconds} for the pause...",
     "full_description": "Re-cut pauses (no re-speaking): set the pauses between a finished take's words (it needs word timings, continuo_voice_take_words first): gaps {word index: seconds} for the pause after that word, max_pause shortens every longer pause, end_pause the sound after the last word. Cuts in the middle of each pause (no word is touched) and publishes a NEW take of the line (recut_of names the source, which stays). Only when the artist asks.",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/take/recut",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -14618,6 +15401,10 @@
     "description": "Select a take for its line (one per line) and/or set its gain_db (-24..+24, non-destructive).",
     "full_description": "Select a take for its line (one per line) and/or set its gain_db (-24..+24, non-destructive).",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/take/set",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -14705,6 +15492,10 @@
     "description": "One finished take as FLAC (base64) with its gain applied, for listening; never a path.",
     "full_description": "One finished take as FLAC (base64) with its gain applied, for listening; never a path.",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/take/sound",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -14768,6 +15559,10 @@
     "description": "Add a finished take to the cut: on the Dialogue sound track (or role music/effects) at at_frame with its gain, labelled with the line, in one timeline revision (expected_revision...",
     "full_description": "Add a finished take to the cut: on the Dialogue sound track (or role music/effects) at at_frame with its gain, labelled with the line, in one timeline revision (expected_revision of the timeline).",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/take/to-cut",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -14858,6 +15653,10 @@
     "description": "Read the words of one finished take with their start/end seconds (local recognizer on the CPU, no download) and keep them on the take;",
     "full_description": "Read the words of one finished take with their start/end seconds (local recognizer on the CPU, no download) and keep them on the take; continuo_voice_takes then carries words [{w, start, end}] (the Audio page's words lane). Answers words null when nothing could be read.",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/take/words",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -14933,6 +15732,10 @@
     "description": "List the takes of one line (line_id) or all: state waiting/running/ready/failed, progress 0-1, seconds, loudness {integrated_lufs, true_peak_dbtp}, gain_db, selected, kept...",
     "full_description": "List the takes of one line (line_id) or all: state waiting/running/ready/failed, progress 0-1, seconds, loudness {integrated_lufs, true_peak_dbtp}, gain_db, selected, kept, rating, seed, target, the time it took and the failure reason; code take_interrupted = the Hermes process that ran the take stopped before it finished (closed when a later take is admitted or the list is read; send the line again for a new take). A take that could not be started lists state failed, code take_not_started, with its request_id. Kept and rating are Media marks (continuo_media_marks_write with item_id = studio_job_id).",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/takes",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {
@@ -15001,6 +15804,10 @@
     "description": "List the local voice targets: engine, voice source (clip or description), whether words are required, cues, the controls each really has (section delivery/pauses/performance) and...",
     "full_description": "List the local voice targets: engine, voice source (clip or description), whether words are required, cues, the controls each really has (section delivery/pauses/performance) and readiness with reasons. check=false skips the engine.",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/targets",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -15025,6 +15832,10 @@
     "description": "Write the words of one voice's clip (its IN-OUT) with the local recognizer (CPU, no download). Answers words null when none could be read.",
     "full_description": "Write the words of one voice's clip (its IN-OUT) with the local recognizer (CPU, no download). Answers words null when none could be read.",
     "group": "voice",
+    "method": "POST",
+    "path": "/voice/transcribe",
+    "composite": false,
+    "core": false,
     "input_schema": {
       "$defs": {
         "ProjectReference": {

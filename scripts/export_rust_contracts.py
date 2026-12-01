@@ -23,7 +23,39 @@ sys.path.insert(0, str(ROOT))
 from fastapi.routing import APIRoute  # noqa: E402
 
 from local.cineo.app import create_app  # noqa: E402
+from local.cineo.catalog import CORE_TOOLS  # noqa: E402
 from local.cineo.config import Config  # noqa: E402
+
+TOOL_METHODS = frozenset({"GET", "POST", "PUT"})
+
+
+def unprefixed(path: str) -> str:
+    """The core router mounts under /api; tool dispatch targets the router itself."""
+    if path == "/api":
+        return "/"
+    if path.startswith("/api/"):
+        return path[len("/api"):]
+    return path
+
+
+def route_table() -> dict[str, tuple[str, str]]:
+    """upstream tool name -> (method, unprefixed static path).
+
+    core/agent_tools.py ROUTE_TOOLS is the authoritative tool-to-route table.
+    """
+    import agent_tools  # loaded with the core module path by create_app
+
+    table: dict[str, tuple[str, str]] = {}
+    for name, method, path, _description in agent_tools.ROUTE_TOOLS:
+        if method not in TOOL_METHODS:
+            raise SystemExit(f"{name}: unsupported method {method!r}")
+        path = unprefixed(path)
+        if not path.startswith("/") or "{" in path:
+            raise SystemExit(f"{name}: path {path!r} is not a static path")
+        if name in table:
+            raise SystemExit(f"{name}: duplicate route tool")
+        table[name] = (method, path)
+    return table
 
 
 def area_for(path: str) -> str:
@@ -66,8 +98,13 @@ def main() -> None:
     routes = deduped
 
     runtime = app.state.cineo["mcp"]
+    routes_by_tool = route_table()
     tools = []
     for spec in runtime.specs:
+        try:
+            method, path = routes_by_tool[spec.upstream]
+        except KeyError:
+            raise SystemExit(f"{spec.upstream}: no ROUTE_TOOLS entry") from None
         tools.append({
             "wire": spec.wire,
             "upstream": spec.upstream,
@@ -75,6 +112,10 @@ def main() -> None:
             "description": spec.description,
             "full_description": spec.full_description,
             "group": spec.group,
+            "method": method,
+            "path": path,
+            "composite": False,
+            "core": spec.upstream in CORE_TOOLS,
             "input_schema": spec.input_schema,
             "annotations": spec.annotations,
         })
@@ -86,9 +127,10 @@ def main() -> None:
             "description": spec["description"],
             "full_description": spec["description"],
             "group": "composite",
+            "composite": True,
+            "core": spec["name"] in CORE_TOOLS,
             "input_schema": spec["inputSchema"],
             "annotations": spec["annotations"],
-            "composite": True,
         })
     tools.sort(key=lambda item: (item["group"], item["wire"]))
 

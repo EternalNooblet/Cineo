@@ -14,7 +14,15 @@ pub const ROUTE_TOOL_COUNT: usize = 201;
 pub const COMPOSITE_TOOL_COUNT: usize = 7;
 pub const MCP_TOOL_COUNT: usize = ROUTE_TOOL_COUNT + COMPOSITE_TOOL_COUNT;
 pub const WORKFLOW_COUNT: usize = 35;
-pub const CORE_PROFILE_TOOL_COUNT: usize = 45;
+pub const CORE_PROFILE_TOOL_COUNT: usize = 43;
+
+/// HTTP methods a route tool may dispatch with.
+pub const TOOL_METHODS: [&str; 3] = ["GET", "POST", "PUT"];
+
+/// A path is static when it is absolute and carries no path parameters.
+pub fn is_static_path(path: &str) -> bool {
+    path.starts_with('/') && !path.contains('{') && !path.contains('}')
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RouteContract {
@@ -38,11 +46,39 @@ pub struct ToolContract {
     pub title: String,
     pub description: String,
     #[serde(default)]
+    pub full_description: String,
+    #[serde(default)]
     pub group: String,
+    #[serde(default)]
+    pub method: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub composite: bool,
+    #[serde(default)]
+    pub core: bool,
     #[serde(default)]
     pub input_schema: serde_json::Value,
     #[serde(default)]
     pub annotations: serde_json::Value,
+}
+
+impl ToolContract {
+    /// The `(method, path)` a route tool dispatches to.
+    ///
+    /// Composites run in process and have no route. A route tool with a
+    /// missing, unsupported method or a non-static path returns `None`.
+    pub fn route_target(&self) -> Option<(&str, &str)> {
+        if self.composite {
+            return None;
+        }
+        let method = self.method.as_deref()?;
+        let path = self.path.as_deref()?;
+        if !TOOL_METHODS.contains(&method) || !is_static_path(path) {
+            return None;
+        }
+        Some((method, path))
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
