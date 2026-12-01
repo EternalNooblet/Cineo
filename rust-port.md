@@ -14,6 +14,64 @@ image-producer submit/status and picture collection are ported; image edit/
 compose/mask/upscale, other generation providers, Deliver/refusal jobs, the
 dismiss route, MCP and audio/music/voice still proxy.
 
+## Resume checkpoint — 2026-12-01
+
+Last shipped state: `72d62d2`, tag `v0.28.0`. The working tree is clean.
+`main` is 25 commits ahead of `origin/main`; nothing has been pushed.
+
+Resume verification:
+
+```bash
+git status -sb
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+.venv/bin/python -m pytest tests -q
+```
+
+Current baseline: 35 Rust tests and 44 Python tests pass. The Rust routes are
+registered before the Python proxy fallback; unported paths still proxy through
+`CINEO_PYTHON_URL`.
+
+Implemented slices:
+
+- Shell/auth/CSRF/SSE/health/capabilities/runtime/folders; project lifecycle,
+  state, recent projects and sample open.
+- Script Fountain/FDX/PDF, scenes, revisions, import/export and review.
+- Timeline read/write/apply subset.
+- Media picture import, feed, marks, image/take streaming and thumbnails.
+- Shot plan, elements, previz read/block/write/camera/figure/review/clip.
+- Image/video/audio job list, ComfyUI submit/poll/cancel, output publication and
+  missing-output reconciliation.
+- Image-producer submit/status, image ledger rows, owner mapping and PNG
+  collection; Python `ImageProducerJobStore` reads the Rust-written job.
+
+Ordered next work:
+
+1. Remaining image-producer routes: edit/compose/mask/upscale/preview, edit
+   status/result/read/write, bridge, recipe, sources catalog, steps and image
+   export.
+2. Generation lifecycle: `/api/jobs/dismiss`, Deliver/export and refusal jobs,
+   automatic collection of ready image jobs from the jobs list, and the
+   non-ComfyUI providers (flux3-managed, GMI, Wan/managed).
+3. Media: uploads, probe/list/frame/trim/prepare, peaks, waveforms, thumbnails
+   for every media kind, and complete Range/HEAD behavior.
+4. MCP server and its 208 tools/composites.
+5. Audio (6 routes), music (24), voice (16) and their external runtimes.
+6. Remaining project routes (about 70 paths), full timeline algebra, styles,
+   scene, recipe, settings, suite and host routes.
+7. Parity/browser conformance, then remove the proxy and the Python dependency.
+
+Known gaps in shipped slices:
+
+- ComfyUI submission accepts `comfyui-local` only; image submission uses the
+  current Krea 2 defaults/capability hashes and a fresh draft context.
+- Previz blocking remains a subset: set-piece camera targeting and helm/console
+  rules are not fully ported.
+- Image jobs already `ready` are collected when status is requested, not
+  automatically from the jobs list.
+- Timeline operations, media probes/uploads and provider reconciliation are
+  still partial.
+
 Goal: replace the Python backend with one Rust binary while keeping the web app,
 the HTTP API, the MCP surface and the on-disk project format unchanged.
 
