@@ -30,6 +30,7 @@ use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
 use url::Url;
 
+mod comfy;
 mod folders;
 mod image_catalog;
 mod image_loras;
@@ -53,6 +54,7 @@ mod music;
 mod output_folder;
 mod recipe;
 mod review;
+mod settings;
 mod sound_check;
 mod suite_bridge;
 mod timeline_refs;
@@ -387,6 +389,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/image/edits/read", post(image_edits_read))
         .route("/image/edits/write", post(image_edits_write))
         .route("/recipe/read", post(recipe::read))
+        .route("/settings", get(settings::read).put(settings::write))
+        .route("/settings/test", post(settings::test))
         .route("/music/range", post(music::write))
         .route("/music/range/read", post(music::read))
         .route("/generation/catalog", get(generation_catalog))
