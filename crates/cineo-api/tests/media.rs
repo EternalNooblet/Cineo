@@ -284,6 +284,38 @@ async fn media_probe_and_frame_routes_over_generated_media() {
     let comment = String::from_utf8_lossy(&comment.stdout);
     assert!(comment.contains("studio.derivation/1"));
 
+    std::fs::write(
+        media.join("clip.flux3.json"),
+        json!({
+            "schema": "studio.recipe/1",
+            "provider_id": "comfyui-local",
+            "target_id": "krea2-turbo-t2i-create",
+            "entry": {"providerId": "comfyui-local", "targetId": "krea2-turbo-t2i-create"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let response = app
+        .clone()
+        .oneshot(post(
+            "/api/recipe/read",
+            json!({
+                "path": video.to_string_lossy(),
+                "project_ref": {"project_id": project_id}
+            }),
+        ))
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["recipe"]["schema"], "studio.recipe/1");
+    assert_eq!(value["normalized_recipe"]["schema"], "studio.recipe-view/1");
+    assert_eq!(value["normalized_recipe"]["provider_id"], "comfyui-local");
+    assert_eq!(
+        value["normalized_recipe"]["target_id"],
+        "krea2-turbo-t2i-create"
+    );
+
     let response = app
         .clone()
         .oneshot(post(

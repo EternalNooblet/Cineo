@@ -4,6 +4,18 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.42.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/recipe/read`: embedded `comment` recipes, sidecar fallback,
+  approved-root confinement and the `studio.recipe-view/1` projection.
+- Test covers the sidecar read and normalized recipe fields.
+
+### Notes
+
+- Recipe stamping/backfill and the image export writer still proxy.
+
 ## [0.41.0] - 2026-12-01
 
 ### Added

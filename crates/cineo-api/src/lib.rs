@@ -40,6 +40,7 @@ mod media_probe;
 mod media_trim;
 mod misc;
 mod music;
+mod recipe;
 mod review;
 mod suite_bridge;
 mod timeline_refs;
@@ -345,6 +346,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         )
         .route("/image/edits/read", post(image_edits_read))
         .route("/image/edits/write", post(image_edits_write))
+        .route("/recipe/read", post(recipe::read))
         .route("/music/range", post(music::write))
         .route("/music/range/read", post(music::read))
         .route("/generation/catalog", get(generation_catalog))
