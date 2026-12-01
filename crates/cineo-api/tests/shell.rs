@@ -441,6 +441,7 @@ async fn project_recent_open_and_state_read_the_reference_files() {
     assert_eq!(value["revisions"][0]["revision"], 7);
 
     let response = app
+        .clone()
         .oneshot(
             request("POST", "/api/projects/script/revisions")
                 .header(header::COOKIE, &cookie)
@@ -466,6 +467,147 @@ async fn project_recent_open_and_state_read_the_reference_files() {
         value["state"]["scenes"]["s-11111111"]["text"],
         "INT. ROOM - NIGHT\n\nScene edit."
     );
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/script/card/place")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "expected_revision": 7,
+                        "scene": "s-11111111",
+                        "x": 0.25,
+                        "y": 0.5
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["saved"], true);
+    assert_eq!(value["scene_state"]["card"]["x"], 0.25);
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/script/restore")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "expected_revision": 8,
+                        "revision": 6
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["revision"], 9);
+    assert_eq!(value["restored"], 6);
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/script/review")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"project_ref": {"project_id": project_id}}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["revision"], 9);
+    assert_eq!(value["hermes_revision"], 0);
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/script/review")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "clear": true,
+                        "expected_hermes_revision": 0
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["revision"], 9);
+    assert_eq!(value["scenes"], serde_json::json!({}));
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/script/import")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "expected_revision": 9,
+                        "format": "fountain",
+                        "text": "INT. IMPORTED - DAY\n\nA line.\n"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["revision"], 10);
+    assert_eq!(value["imported"]["scenes"], 1);
+
+    let response = app
+        .oneshot(
+            request("POST", "/api/projects/script/export")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "format": "fountain",
+                        "name": "test"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["revision"], 10);
+    assert!(project_dir.join(value["file"].as_str().unwrap()).is_file());
 }
 
 #[tokio::test]

@@ -291,11 +291,16 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/break/remove", post(script_break_remove))
         .route("/projects/script/numbers", post(script_numbers))
         .route("/projects/script/title-page", post(script_title_page))
+        .route("/projects/script/card/place", post(script_card_place))
         .route("/projects/script/page-size", post(script_page_size))
         .route(
             "/projects/script/revisions",
             post(projects_script_revisions),
         )
+        .route("/projects/script/restore", post(projects_script_restore))
+        .route("/projects/script/review", post(projects_script_review))
+        .route("/projects/script/import", post(projects_script_import))
+        .route("/projects/script/export", post(projects_script_export))
         .route("/projects/timeline/read", post(projects_timeline_read))
         .fallback(any(proxy_handler));
 
@@ -817,11 +822,182 @@ async fn script_title_page(
 ) -> Response {
     run_script_change(state, body, "title_page").await
 }
+async fn script_card_place(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptChangeBody>,
+) -> Response {
+    run_script_change(state, body, "card_place").await
+}
 async fn script_page_size(
     State(state): State<Arc<AppState>>,
     Json(body): Json<ScriptChangeBody>,
 ) -> Response {
     run_script_change(state, body, "page_size").await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScriptRestoreBody {
+    project_ref: ProjectReferenceBody,
+    expected_revision: u64,
+    revision: u64,
+    #[serde(default)]
+    by: Option<String>,
+}
+
+async fn projects_script_restore(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptRestoreBody>,
+) -> Response {
+    if !valid_project_id(&body.project_ref.project_id) {
+        return script_error("invalid_script", "The project identity is invalid");
+    }
+    let by = body.by.as_deref().unwrap_or("artist");
+    if by != "artist" && by != "hermes" {
+        return script_error("invalid_op", "by must be artist or hermes");
+    }
+    match cineo_store::project::restore_script(
+        &state.layout.home,
+        &body.project_ref.project_id,
+        body.project_ref.directory.as_deref(),
+        body.expected_revision,
+        body.revision,
+        by,
+    ) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => script_error(&error.code, &error.message),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScriptReviewBody {
+    project_ref: ProjectReferenceBody,
+    #[serde(default)]
+    baselines: Option<Value>,
+    #[serde(default)]
+    clear: bool,
+    #[serde(default)]
+    undo: Option<Value>,
+    #[serde(default)]
+    expected_revision: Option<u64>,
+    #[serde(default)]
+    expected_hermes_revision: Option<u64>,
+    #[serde(default)]
+    base_revision: Option<u64>,
+    #[serde(default)]
+    by: Option<String>,
+}
+
+async fn projects_script_review(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptReviewBody>,
+) -> Response {
+    if !valid_project_id(&body.project_ref.project_id) {
+        return script_error("invalid_script", "The project identity is invalid");
+    }
+    let by = body.by.as_deref().unwrap_or("artist");
+    if by != "artist" && by != "hermes" {
+        return script_error("invalid_op", "by must be artist or hermes");
+    }
+    let undo = body
+        .undo
+        .filter(|value| value.as_array().is_some_and(|items| !items.is_empty()));
+    if let Some(undo) = undo {
+        let Some(expected_revision) = body.expected_revision else {
+            return script_error("invalid_op", "undo: needs expected_revision");
+        };
+        match cineo_store::project::undo_script_review(
+            &state.layout.home,
+            &body.project_ref.project_id,
+            body.project_ref.directory.as_deref(),
+            expected_revision,
+            &undo,
+            by,
+        ) {
+            Ok(value) => return Json(value).into_response(),
+            Err(error) => return script_error(&error.code, &error.message),
+        }
+    }
+    match cineo_store::project::script_review(
+        &state.layout.home,
+        &body.project_ref.project_id,
+        body.project_ref.directory.as_deref(),
+        body.baselines.as_ref(),
+        body.clear,
+        body.expected_hermes_revision,
+        body.base_revision,
+    ) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => script_error(&error.code, &error.message),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScriptImportBody {
+    project_ref: ProjectReferenceBody,
+    expected_revision: u64,
+    format: String,
+    text: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    by: Option<String>,
+}
+
+async fn projects_script_import(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptImportBody>,
+) -> Response {
+    if !valid_project_id(&body.project_ref.project_id) {
+        return script_error("invalid_script", "The project identity is invalid");
+    }
+    let by = body.by.as_deref().unwrap_or("artist");
+    if by != "artist" && by != "hermes" {
+        return script_error("invalid_op", "by must be artist or hermes");
+    }
+    match cineo_store::project::import_script(
+        &state.layout.home,
+        &body.project_ref.project_id,
+        body.project_ref.directory.as_deref(),
+        body.expected_revision,
+        &body.format,
+        &body.text,
+        body.name.as_deref().unwrap_or(""),
+        by,
+    ) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => script_error(&error.code, &error.message),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScriptExportBody {
+    project_ref: ProjectReferenceBody,
+    format: String,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+async fn projects_script_export(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptExportBody>,
+) -> Response {
+    if !valid_project_id(&body.project_ref.project_id) {
+        return script_error("invalid_script", "The project identity is invalid");
+    }
+    match cineo_store::project::export_script(
+        &state.layout.home,
+        &body.project_ref.project_id,
+        body.project_ref.directory.as_deref(),
+        &body.format,
+        body.name.as_deref().unwrap_or(""),
+    ) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => script_error(&error.code, &error.message),
+    }
 }
 
 #[derive(Debug, Deserialize)]

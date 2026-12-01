@@ -4,6 +4,21 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0] - 2026-12-01
+
+### Added
+
+- Rust script import, export, restore, card-place and review routes.
+- Fountain and FDX import/export; PDF export; revision restore with content-aware
+  author/revision preservation; review baselines/clear/undo.
+- API and unit tests for card placement, restore, review, import and export.
+
+### Notes
+
+- FDX/PDF writers are functional but not yet byte-identical to the Python
+  layout; remaining project, timeline, media, generation and MCP routes still
+  proxy.
+
 ## [0.14.0] - 2026-12-01
 
 ### Added

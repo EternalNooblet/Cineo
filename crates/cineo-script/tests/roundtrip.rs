@@ -242,3 +242,17 @@ fn scene_add_and_delete_manage_the_order() {
     assert_eq!(next["order"].as_array().unwrap().len(), 2);
     assert!(next["scenes"].get(&id).is_none());
 }
+
+#[test]
+fn fdx_and_pdf_exports_are_valid_shapes() {
+    let current = state();
+    let fdx = cineo_script::write_fdx(&current);
+    assert!(fdx.contains("<FinalDraft"));
+    assert!(fdx.contains("Scene Heading"));
+    let (imported, report) = cineo_script::import_fdx(&fdx, 2, "artist").unwrap();
+    assert!(report["scenes"].as_u64().unwrap() >= 1);
+    assert_eq!(imported["order"].as_array().unwrap().len(), 2);
+    let pdf = cineo_script::write_pdf(&current);
+    assert!(pdf.starts_with(b"%PDF-1.4"));
+    assert!(pdf.ends_with(b"%%EOF\n"));
+}

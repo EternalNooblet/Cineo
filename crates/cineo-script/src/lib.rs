@@ -1323,6 +1323,76 @@ pub fn apply_operation(
             state["order_revision"] = Value::Number(revision.into());
             json!({"break": id, "removed": true})
         }
+        "card_place" => {
+            let id = args
+                .get("scene")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ScriptError::new("invalid_op", "scene is required"))?;
+            let current_scene = scene_by_id(current, id)?;
+            let card = if args.get("clear").and_then(Value::as_bool).unwrap_or(false)
+                || args.get("card").is_some_and(Value::is_null)
+            {
+                None
+            } else {
+                let x = args
+                    .get("x")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| ScriptError::new("invalid_op", "x: a finite number"))?;
+                let y = args
+                    .get("y")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| ScriptError::new("invalid_op", "y: a finite number"))?;
+                if !x.is_finite()
+                    || !y.is_finite()
+                    || x.abs() > 1_000_000.0
+                    || y.abs() > 1_000_000.0
+                {
+                    return Err(ScriptError::new(
+                        "invalid_op",
+                        "card: a finite number within +-1000000",
+                    ));
+                }
+                Some((x, y))
+            };
+            let current_card = current_scene.get("card").and_then(Value::as_object);
+            let same = match (current_card, card) {
+                (None, None) => true,
+                (Some(existing), Some((x, y))) => {
+                    existing.get("x").and_then(Value::as_f64) == Some(x)
+                        && existing.get("y").and_then(Value::as_f64) == Some(y)
+                }
+                _ => false,
+            };
+            if same {
+                json!({"scene": id, "unchanged": true})
+            } else {
+                if let Some(existing) = current_card {
+                    if existing
+                        .get("revision")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0)
+                        > expected_revision
+                    {
+                        return Err(ScriptError::new(
+                            "card_conflict",
+                            "the card moved after this revision",
+                        ));
+                    }
+                }
+                let entry = scene_map_mut(&mut state)
+                    .get_mut(id)
+                    .and_then(Value::as_object_mut)
+                    .expect("scene");
+                entry.insert(
+                    "card".into(),
+                    match card {
+                        Some((x, y)) => json!({"x": x, "y": y, "revision": revision}),
+                        None => Value::Null,
+                    },
+                );
+                json!({"scene": id, "card": entry.get("card").cloned().unwrap_or(Value::Null)})
+            }
+        }
         "numbers_lock" => {
             let locked = args
                 .get("locked")
@@ -1389,6 +1459,84 @@ pub fn apply_operation(
     Ok((state, result))
 }
 
+pub fn import_fountain(text: &str, revision: u64, by: &str) -> (Value, Value) {
+    let parsed = parse(text);
+    let mut state = json!({
+        "title_page": parsed.title_page.iter().map(|entry| json!({"key": entry.key, "value": entry.value})).collect::<Vec<_>>(),
+        "scenes": {},
+        "order": [],
+        "order_revision": revision,
+        "numbers_locked": false
+    });
+    let mut report = json!({"scenes": 0, "breaks": 0, "aside": 0, "omitted": 0, "numbers_dropped": [], "dropped": {"sections": [], "numbers": [], "comments": []}});
+    let mut taken = std::collections::HashSet::new();
+    let any_number = parsed
+        .items
+        .iter()
+        .any(|item| matches!(item, ParsedItem::Scene(scene) if scene.number.is_some()));
+    state["numbers_locked"] = Value::Bool(any_number);
+    for item in &parsed.items {
+        match item {
+            ParsedItem::Break(act) => {
+                let id = act
+                    .id
+                    .clone()
+                    .filter(|id| id.starts_with("a-"))
+                    .unwrap_or_else(|| new_id("a", &mut taken));
+                let mut entry = json!({"break": "act", "id": id, "title": act.title});
+                if let Some(level) = act.level {
+                    entry["level"] = Value::Number(level.into());
+                }
+                state["order"].as_array_mut().expect("order").push(entry);
+                report["breaks"] =
+                    Value::Number((report["breaks"].as_u64().unwrap_or(0) + 1).into());
+            }
+            ParsedItem::Scene(scene) => {
+                let id = new_id("s", &mut taken);
+                let (clean, notes) = strip_shot_notes(&scene.text);
+                let shots = given_shots(None, &notes, &clean);
+                let mut value = scene_value(&clean, &scene.synopsis, revision, by, shots);
+                if scene.omitted {
+                    value["omitted"] = Value::Bool(true);
+                    report["omitted"] =
+                        Value::Number((report["omitted"].as_u64().unwrap_or(0) + 1).into());
+                }
+                if any_number {
+                    if let Some(number) = &scene.number {
+                        value["number"] = Value::String(number.clone());
+                        value["numbered"] = Value::Bool(true);
+                    }
+                }
+                state["scenes"]
+                    .as_object_mut()
+                    .expect("scenes")
+                    .insert(id.clone(), value);
+                state["order"]
+                    .as_array_mut()
+                    .expect("order")
+                    .push(Value::String(id));
+                report["scenes"] =
+                    Value::Number((report["scenes"].as_u64().unwrap_or(0) + 1).into());
+            }
+        }
+    }
+    for scene in &parsed.aside {
+        let id = new_id("s", &mut taken);
+        let (clean, notes) = strip_shot_notes(&scene.text);
+        let shots = given_shots(None, &notes, &clean);
+        let mut value = scene_value(&clean, &scene.synopsis, revision, by, shots);
+        if scene.omitted {
+            value["omitted"] = Value::Bool(true);
+        }
+        state["scenes"]
+            .as_object_mut()
+            .expect("scenes")
+            .insert(id, value);
+        report["aside"] = Value::Number((report["aside"].as_u64().unwrap_or(0) + 1).into());
+    }
+    (state, report)
+}
+
 fn given_shots(given: Option<&Value>, notes: &[String], text: &str) -> Vec<String> {
     if let Some(items) = given.and_then(Value::as_array) {
         let values: Vec<String> = items
@@ -1410,7 +1558,7 @@ fn given_shots(given: Option<&Value>, notes: &[String], text: &str) -> Vec<Strin
         .collect()
 }
 
-fn aside_ids(state: &Value) -> Vec<String> {
+pub fn aside_ids(state: &Value) -> Vec<String> {
     let placed: std::collections::HashSet<&str> = state
         .get("order")
         .and_then(Value::as_array)
@@ -1427,4 +1575,323 @@ fn aside_ids(state: &Value) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+pub fn import_fdx(text: &str, revision: u64, by: &str) -> Result<(Value, Value), ScriptError> {
+    use quick_xml::events::Event;
+    use quick_xml::Reader;
+    let mut reader = Reader::from_str(text);
+    reader.config_mut().trim_text(false);
+    let mut state = json!({
+        "title_page": [],
+        "scenes": {},
+        "order": [],
+        "order_revision": revision,
+        "numbers_locked": false
+    });
+    let mut report = json!({"scenes": 0, "breaks": 0, "aside": 0, "omitted": 0, "numbers_dropped": [], "dropped": {"sections": [], "numbers": [], "comments": []}});
+    let mut taken = std::collections::HashSet::new();
+    let mut current: Option<String> = None;
+    let mut pending: Option<(String, Option<String>, bool, String)> = None;
+    let mut in_text = false;
+    let mut aside_scene = false;
+    loop {
+        let event = reader
+            .read_event()
+            .map_err(|_| ScriptError::new("invalid_import", "Not a Final Draft file"))?;
+        match event {
+            Event::Start(element) => match element.name().as_ref() {
+                "Paragraph" => {
+                    let mut kind = String::new();
+                    let mut number = None;
+                    let mut aside = false;
+                    for attr in element.attributes().flatten() {
+                        let value = attr
+                            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                            .unwrap_or_default()
+                            .to_string();
+                        match attr.key.as_ref() {
+                            "Type" => kind = value,
+                            "Number" => number = Some(value),
+                            "ContinuoAside" => aside = value == "Yes",
+                            _ => {}
+                        }
+                    }
+                    pending = Some((kind, number, aside, String::new()));
+                    in_text = false;
+                }
+                "Text" => in_text = true,
+                _ => {}
+            },
+            Event::Text(value) => {
+                if in_text {
+                    if let Some((_kind, _number, _aside, text)) = pending.as_mut() {
+                        text.push_str(
+                            &quick_xml::escape::unescape(value.as_ref()).unwrap_or_default(),
+                        );
+                    }
+                }
+            }
+            Event::End(element) => {
+                if element.name().as_ref() == "Text" {
+                    in_text = false;
+                } else if element.name().as_ref() == "Paragraph" {
+                    if let Some((kind, number, aside, text)) = pending.take() {
+                        let text = text.trim().to_string();
+                        match kind.as_str() {
+                            "Title Page" => {
+                                if !text.is_empty() {
+                                    state["title_page"]
+                                        .as_array_mut()
+                                        .expect("title")
+                                        .push(json!({"key": "Notes", "value": text}));
+                                }
+                            }
+                            "Scene Heading" => {
+                                let emitted = text.clone();
+                                let id = new_id("s", &mut taken);
+                                let omitted = text.eq_ignore_ascii_case("OMITTED");
+                                let mut value = scene_value(
+                                    if omitted { "" } else { &emitted },
+                                    "",
+                                    revision,
+                                    by,
+                                    Vec::new(),
+                                );
+                                value["omitted"] = Value::Bool(omitted);
+                                if let Some(number) = number {
+                                    value["number"] = Value::String(number);
+                                    value["numbered"] = Value::Bool(true);
+                                    state["numbers_locked"] = Value::Bool(true);
+                                }
+                                state["scenes"]
+                                    .as_object_mut()
+                                    .expect("scenes")
+                                    .insert(id.clone(), value);
+                                if aside {
+                                    aside_scene = true;
+                                    report["aside"] = Value::Number(
+                                        (report["aside"].as_u64().unwrap_or(0) + 1).into(),
+                                    );
+                                } else {
+                                    aside_scene = false;
+                                    state["order"]
+                                        .as_array_mut()
+                                        .expect("order")
+                                        .push(Value::String(id.clone()));
+                                    report["scenes"] = Value::Number(
+                                        (report["scenes"].as_u64().unwrap_or(0) + 1).into(),
+                                    );
+                                }
+                                if omitted {
+                                    report["omitted"] = Value::Number(
+                                        (report["omitted"].as_u64().unwrap_or(0) + 1).into(),
+                                    );
+                                }
+                                current = Some(id);
+                            }
+                            "New Act" => {
+                                let id = new_id("a", &mut taken);
+                                state["order"]
+                                    .as_array_mut()
+                                    .expect("order")
+                                    .push(json!({"break": "act", "id": id, "title": text}));
+                                report["breaks"] = Value::Number(
+                                    (report["breaks"].as_u64().unwrap_or(0) + 1).into(),
+                                );
+                            }
+                            "End of Act" => {}
+                            _ if !text.is_empty() => {
+                                if let Some(id) = &current {
+                                    if let Some(scene) = state["scenes"]
+                                        .as_object_mut()
+                                        .and_then(|scenes| scenes.get_mut(id))
+                                        .and_then(Value::as_object_mut)
+                                    {
+                                        let existing = scene
+                                            .get("text")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("")
+                                            .to_string();
+                                        let line = match kind.as_str() {
+                                            "Character" => text.to_string(),
+                                            "Dialogue" | "Parenthetical" | "Transition"
+                                            | "Lyrics" => text.clone(),
+                                            _ => text.clone(),
+                                        };
+                                        let next = if existing.is_empty() {
+                                            line
+                                        } else {
+                                            format!("{existing}\n\n{line}")
+                                        };
+                                        scene.insert("text".into(), Value::String(next));
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                        let _ = aside_scene;
+                    }
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    Ok((state, report))
+}
+
+pub fn write_fdx(state: &Value) -> String {
+    fn esc(text: &str) -> String {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    }
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<FinalDraft DocumentType=\"Script\" Template=\"No\" Version=\"1\">\n<Content>\n");
+    if let Some(entries) = state.get("title_page").and_then(Value::as_array) {
+        for entry in entries {
+            let key = entry.get("key").and_then(Value::as_str).unwrap_or("");
+            let value = entry.get("value").and_then(Value::as_str).unwrap_or("");
+            out.push_str(&format!(
+                "<Paragraph Type=\"Title Page\" ContinuoKey=\"{}\"><Text>{}</Text></Paragraph>\n",
+                esc(key),
+                esc(value)
+            ));
+        }
+    }
+    let scenes = state.get("scenes").and_then(Value::as_object);
+    let order = state
+        .get("order")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut emitted = std::collections::HashSet::new();
+    let write_scene = |id: &str, aside: bool, out: &mut String| {
+        let Some(scene) = scenes.and_then(|scenes| scenes.get(id)) else {
+            return;
+        };
+        let omitted = scene
+            .get("omitted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let attr = if aside { " ContinuoAside=\"Yes\"" } else { "" };
+        if omitted {
+            out.push_str(&format!(
+                "<Paragraph Type=\"Action\"{attr}><Text>OMITTED</Text></Paragraph>\n"
+            ));
+            return;
+        }
+        let text = scene.get("text").and_then(Value::as_str).unwrap_or("");
+        for (index, line) in text.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let kind = if index == 0 && is_heading_line(trimmed) {
+                "Scene Heading"
+            } else if trimmed.chars().all(|ch| {
+                ch.is_ascii_uppercase()
+                    || ch.is_ascii_digit()
+                    || ch == ' '
+                    || ch == '\''
+                    || ch == '-'
+            }) && !trimmed.ends_with('.')
+                && trimmed.split_whitespace().count() < 6
+            {
+                "Character"
+            } else if trimmed.starts_with('(') && trimmed.ends_with(')') {
+                "Parenthetical"
+            } else {
+                "Action"
+            };
+            out.push_str(&format!(
+                "<Paragraph Type=\"{kind}\"{attr}><Text>{}</Text></Paragraph>\n",
+                esc(trimmed)
+            ));
+        }
+    };
+    for item in &order {
+        if let Some(id) = item.as_str() {
+            write_scene(id, false, &mut out);
+            emitted.insert(id.to_string());
+        } else if let Some(entry) = item.as_object() {
+            let title = entry.get("title").and_then(Value::as_str).unwrap_or("");
+            out.push_str(&format!(
+                "<Paragraph Type=\"New Act\"><Text>{}</Text></Paragraph>\n",
+                esc(title)
+            ));
+        }
+    }
+    if let Some(scenes) = scenes {
+        for id in scenes.keys() {
+            if !emitted.contains(id) {
+                write_scene(id, true, &mut out);
+            }
+        }
+    }
+    out.push_str("</Content>\n</FinalDraft>\n");
+    out
+}
+
+pub fn write_pdf(state: &Value) -> Vec<u8> {
+    let text = write_fountain(state, false);
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            line.chars()
+                .map(|ch| if ch.is_ascii() { ch } else { '?' })
+                .collect()
+        })
+        .collect();
+    let per_page = 55usize;
+    let pages: Vec<&[String]> = lines.chunks(per_page).collect();
+    let page_count = pages.len().max(1);
+    let mut objects: Vec<String> = Vec::new();
+    objects.push("<< /Type /Catalog /Pages 2 0 R >>".to_string());
+    let kids: Vec<String> = (0..page_count)
+        .map(|index| format!("{} 0 R", 5 + index * 2))
+        .collect();
+    objects.push(format!(
+        "<< /Type /Pages /Kids [{}] /Count {page_count} >>",
+        kids.join(" ")
+    ));
+    objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string());
+    for (index, page) in pages.iter().enumerate() {
+        let content_id = 6 + index * 2;
+        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"));
+        let mut stream = String::from("BT /F1 10 Tf 50 750 Td 12 TL\n");
+        for line in *page {
+            let escaped = line
+                .replace('\\', "\\\\")
+                .replace('(', "\\(")
+                .replace(')', "\\)");
+            stream.push_str(&format!("({escaped}) Tj T*\n"));
+        }
+        stream.push_str("ET");
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{}\nendstream",
+            stream.len(),
+            stream
+        ));
+    }
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.push_str(&format!("{} 0 obj\n{}\nendobj\n", index + 1, object));
+    }
+    let xref = pdf.len();
+    pdf.push_str(&format!(
+        "xref\n0 {}\n0000000000 65535 f \n",
+        objects.len() + 1
+    ));
+    for offset in offsets {
+        pdf.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    pdf.push_str(&format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objects.len() + 1
+    ));
+    pdf.into_bytes()
 }

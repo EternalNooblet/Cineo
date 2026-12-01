@@ -841,6 +841,511 @@ pub fn change_script(
     Ok(answer)
 }
 
+pub fn restore_script(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+    expected_revision: u64,
+    target_revision: u64,
+    by: &str,
+) -> Result<Value, ProjectError> {
+    let current = read_script(home, project_id, directory, "structured")?;
+    let revision = current.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    if revision == 0 {
+        return Err(ProjectError::new(
+            "not_found",
+            "the project has no script yet",
+        ));
+    }
+    if expected_revision != revision {
+        return Err(ProjectError::new(
+            "script_conflict",
+            &format!("restoring replaces the script and needs its current revision ({revision})"),
+        ));
+    }
+    let target = read_script_revision(home, project_id, directory, target_revision, "structured")?;
+    let mut state = target.get("state").cloned().unwrap_or(Value::Null);
+    let current_state = current.get("state").cloned().unwrap_or(Value::Null);
+    let current_scenes = current_state
+        .get("scenes")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(scenes) = state.get_mut("scenes").and_then(Value::as_object_mut) {
+        for (id, scene) in scenes.iter_mut() {
+            let Some(old) = current_scenes.get(id).and_then(Value::as_object) else {
+                scene["revision"] = Value::Number((revision + 1).into());
+                scene["by"] = Value::String(by.to_string());
+                continue;
+            };
+            let same = ["text", "synopsis", "omitted", "number", "numbered", "shots"]
+                .iter()
+                .all(|key| scene.get(*key) == old.get(*key));
+            if same {
+                scene["revision"] = old.get("revision").cloned().unwrap_or(Value::Null);
+                scene["by"] = old.get("by").cloned().unwrap_or(Value::Null);
+            } else {
+                scene["revision"] = Value::Number((revision + 1).into());
+                scene["by"] = Value::String(by.to_string());
+            }
+            if let (Some(card), Some(old_card)) = (scene.get_mut("card"), old.get("card")) {
+                if card != old_card && !card.is_null() {
+                    card["revision"] = Value::Number((revision + 1).into());
+                }
+            }
+        }
+    }
+    let order_same = state.get("order") == current_state.get("order")
+        && state.get("numbers_locked") == current_state.get("numbers_locked");
+    state["order_revision"] = if order_same {
+        current_state
+            .get("order_revision")
+            .cloned()
+            .unwrap_or(Value::Number(0.into()))
+    } else {
+        Value::Number((revision + 1).into())
+    };
+    let directory = resolve_directory(home, project_id, directory)?;
+    let stamp = next_timestamp(
+        current
+            .get("updated_at")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    );
+    let label = format!(
+        "{}back to version {target_revision}",
+        if by == "hermes" { "Hermes: " } else { "" }
+    );
+    let envelope = json!({
+        "schema": "studio.script/1",
+        "project_id": project_id,
+        "revision": revision + 1,
+        "updated_at": stamp,
+        "label": label,
+        "by": by,
+        "state": state
+    });
+    let payload = serde_json::to_vec(&envelope)
+        .map_err(|_| ProjectError::new("invalid_script", "The script document is invalid"))?;
+    let script_dir = directory.join("script");
+    crate::atomic_write(&script_dir.join("script.json"), &payload, 0o600)
+        .map_err(|_| ProjectError::new("script_unavailable", "script could not be saved"))?;
+    crate::atomic_write(
+        &script_dir.join(format!("script.json.r{}", revision + 1)),
+        &payload,
+        0o600,
+    )
+    .map_err(|_| ProjectError::new("script_unavailable", "script could not be saved"))?;
+    crate::atomic_write(
+        &script_dir.join("script.fountain"),
+        cineo_script::write_fountain(&state, false).as_bytes(),
+        0o600,
+    )
+    .map_err(|_| ProjectError::new("script_unavailable", "script could not be saved"))?;
+    Ok(json!({"saved": true, "revision": revision + 1, "restored": target_revision}))
+}
+
+fn review_path(directory: &Path) -> PathBuf {
+    directory.join("script/review.json")
+}
+
+fn empty_review() -> Value {
+    json!({"hermes_revision": 0, "at": null, "label": "", "scenes": {}})
+}
+
+fn read_review(directory: &Path) -> Value {
+    read_bounded(&review_path(directory), 4 * 1024 * 1024)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .filter(|value| value.get("scenes").is_some_and(Value::is_object))
+        .unwrap_or_else(empty_review)
+}
+
+fn prune_review(mut record: Value, state: &Value) -> Value {
+    let scenes = state
+        .get("scenes")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut kept = Map::new();
+    if let Some(baselines) = record.get("scenes").and_then(Value::as_object) {
+        for (id, baseline) in baselines {
+            let Some(scene) = scenes.get(id) else {
+                continue;
+            };
+            if scene
+                .get("omitted")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            if scene.get("text") == Some(baseline) {
+                continue;
+            }
+            kept.insert(id.clone(), baseline.clone());
+        }
+    }
+    record["scenes"] = Value::Object(kept);
+    record
+}
+
+pub fn script_review(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+    baselines: Option<&Value>,
+    clear: bool,
+    expected_hermes_revision: Option<u64>,
+    base_revision: Option<u64>,
+) -> Result<Value, ProjectError> {
+    let directory = resolve_directory(home, project_id, directory)?;
+    let current = read_script(home, project_id, directory.to_str(), "structured")?;
+    let state = current.get("state").cloned().unwrap_or(Value::Null);
+    let revision = current.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    let mut record = prune_review(read_review(&directory), &state);
+    if baselines.is_some() || clear {
+        let expected = expected_hermes_revision.ok_or_else(|| {
+            ProjectError::new(
+                "invalid_op",
+                "baselines and clear need expected_hermes_revision",
+            )
+        })?;
+        let actual = record
+            .get("hermes_revision")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if expected != actual {
+            return Err(ProjectError::new(
+                "review_conflict",
+                &format!(
+                    "Hermes changed the script after hermes_revision {expected} (now {actual})"
+                ),
+            ));
+        }
+        if let (Some(base), Some(baselines)) = (base_revision, baselines.and_then(Value::as_object))
+        {
+            if let Some(scenes) = state.get("scenes").and_then(Value::as_object) {
+                for id in baselines.keys() {
+                    if scenes
+                        .get(id)
+                        .and_then(|scene| scene.get("revision"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0)
+                        > base
+                    {
+                        return Err(ProjectError::new(
+                            "review_stale_base",
+                            "a scene changed after base_revision; nothing was accepted",
+                        ));
+                    }
+                }
+            }
+        }
+        let mut merged = if clear {
+            Map::new()
+        } else {
+            record
+                .get("scenes")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default()
+        };
+        if let Some(baselines) = baselines.and_then(Value::as_object) {
+            let scenes = state
+                .get("scenes")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            for (id, value) in baselines {
+                if !scenes.contains_key(id) {
+                    return Err(ProjectError::new(
+                        "review_unknown_scene",
+                        &format!("baselines: no scene {id}"),
+                    ));
+                }
+                if value.is_null() {
+                    merged.remove(id);
+                } else if let Some(text) = value.as_str() {
+                    merged.insert(id.clone(), Value::String(text.to_string()));
+                } else {
+                    return Err(ProjectError::new(
+                        "invalid_op",
+                        "baselines: each value is text or null",
+                    ));
+                }
+            }
+        }
+        record["scenes"] = Value::Object(merged);
+        record = prune_review(record, &state);
+        let payload = serde_json::to_vec(&record)
+            .map_err(|_| ProjectError::new("invalid_script", "review.json is invalid"))?;
+        crate::atomic_write(&review_path(&directory), &payload, 0o600).map_err(|_| {
+            ProjectError::new("script_unavailable", "review.json could not be saved")
+        })?;
+    }
+    record["revision"] = Value::Number(revision.into());
+    Ok(record)
+}
+
+pub fn undo_script_review(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+    expected_revision: u64,
+    undo: &Value,
+    by: &str,
+) -> Result<Value, ProjectError> {
+    let directory = resolve_directory(home, project_id, directory)?;
+    let record = read_review(&directory);
+    let current = read_script(home, project_id, directory.to_str(), "structured")?;
+    let revision = current.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    if expected_revision != revision {
+        return Err(ProjectError::new(
+            "script_conflict",
+            "the script changed meanwhile",
+        ));
+    }
+    let mut state = current.get("state").cloned().unwrap_or(Value::Null);
+    let open = record
+        .get("scenes")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut undone = Vec::new();
+    let Some(items) = undo.as_array() else {
+        return Err(ProjectError::new(
+            "invalid_op",
+            "undo: a list of {scene,text}",
+        ));
+    };
+    for item in items {
+        let Some(id) = item.get("scene").and_then(Value::as_str) else {
+            continue;
+        };
+        if !open.contains_key(id) {
+            return Err(ProjectError::new(
+                "review_unknown_scene",
+                &format!("undo: scene {id} is not among Hermes' changes"),
+            ));
+        }
+        let text = item.get("text").and_then(Value::as_str).unwrap_or("");
+        let (next, _result) = cineo_script::apply_operation(
+            &state,
+            "scene_write",
+            &json!({"scene": id, "text": text}),
+            expected_revision,
+            revision + 1,
+            by,
+        )
+        .map_err(|error| ProjectError::new(&error.code, &error.message))?;
+        state = next;
+        undone.push(Value::String(id.to_string()));
+    }
+    let stamp = next_timestamp(
+        current
+            .get("updated_at")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    );
+    let label = format!(
+        "{}Undo Hermes change{}",
+        if by == "hermes" { "Hermes: " } else { "" },
+        if undone.len() > 1 { "s" } else { "" }
+    );
+    let envelope = json!({
+        "schema": "studio.script/1",
+        "project_id": project_id,
+        "revision": revision + 1,
+        "updated_at": stamp,
+        "label": label,
+        "by": by,
+        "state": state
+    });
+    let payload = serde_json::to_vec(&envelope)
+        .map_err(|_| ProjectError::new("invalid_script", "The script document is invalid"))?;
+    let script_dir = directory.join("script");
+    crate::atomic_write(&script_dir.join("script.json"), &payload, 0o600)
+        .map_err(|_| ProjectError::new("script_unavailable", "script could not be saved"))?;
+    crate::atomic_write(
+        &script_dir.join(format!("script.json.r{}", revision + 1)),
+        &payload,
+        0o600,
+    )
+    .map_err(|_| ProjectError::new("script_unavailable", "script could not be saved"))?;
+    let mut record = prune_review(record, &state);
+    record["revision"] = Value::Number((revision + 1).into());
+    let review_payload = serde_json::to_vec(&record)
+        .map_err(|_| ProjectError::new("invalid_script", "review.json is invalid"))?;
+    crate::atomic_write(&review_path(&directory), &review_payload, 0o600)
+        .map_err(|_| ProjectError::new("script_unavailable", "review.json could not be saved"))?;
+    Ok(json!({"saved": true, "revision": revision + 1, "undone": undone, "review": record}))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn import_script(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+    expected_revision: u64,
+    format: &str,
+    text: &str,
+    name: &str,
+    by: &str,
+) -> Result<Value, ProjectError> {
+    if format != "fountain" {
+        return Err(ProjectError::new(
+            "invalid_import",
+            "Only Fountain import is ported yet",
+        ));
+    }
+    let current = read_script(home, project_id, directory, "structured")?;
+    let revision = current.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    if expected_revision != revision {
+        return Err(ProjectError::new(
+            "script_conflict",
+            &format!("importing replaces the script and needs its current revision ({revision})"),
+        ));
+    }
+    let (state, report) = if format == "fdx" {
+        cineo_script::import_fdx(text, revision + 1, by)
+            .map_err(|error| ProjectError::new(&error.code, &error.message))?
+    } else if format == "fountain" {
+        cineo_script::import_fountain(text, revision + 1, by)
+    } else {
+        return Err(ProjectError::new(
+            "invalid_import",
+            "format must be fountain or fdx",
+        ));
+    };
+    let directory = resolve_directory(home, project_id, directory)?;
+    let stamp = next_timestamp(
+        current
+            .get("updated_at")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    );
+    let label = format!(
+        "{}import fountain{}",
+        if by == "hermes" { "Hermes: " } else { "" },
+        if name.is_empty() {
+            String::new()
+        } else {
+            format!(" {name}")
+        }
+    );
+    let envelope = json!({
+        "schema": "studio.script/1",
+        "project_id": project_id,
+        "revision": revision + 1,
+        "updated_at": stamp,
+        "label": label,
+        "by": by,
+        "state": state
+    });
+    let payload = serde_json::to_vec(&envelope)
+        .map_err(|_| ProjectError::new("invalid_script", "The script document is invalid"))?;
+    let script_dir = directory.join("script");
+    fs::create_dir_all(&script_dir).map_err(|_| {
+        ProjectError::new("script_unavailable", "script folder could not be created")
+    })?;
+    crate::atomic_write(&script_dir.join("script.json"), &payload, 0o600)
+        .map_err(|_| ProjectError::new("script_unavailable", "script could not be saved"))?;
+    crate::atomic_write(
+        &script_dir.join(format!("script.json.r{}", revision + 1)),
+        &payload,
+        0o600,
+    )
+    .map_err(|_| ProjectError::new("script_unavailable", "script could not be saved"))?;
+    crate::atomic_write(
+        &script_dir.join("script.fountain"),
+        cineo_script::write_fountain(&state, false).as_bytes(),
+        0o600,
+    )
+    .map_err(|_| ProjectError::new("script_unavailable", "script could not be saved"))?;
+    Ok(json!({
+        "saved": true,
+        "revision": revision + 1,
+        "imported": report,
+        "order": state.get("order").cloned().unwrap_or(Value::Null),
+        "numbers": Value::Object(cineo_script::scene_numbers(&state)),
+        "aside": cineo_script::aside_ids(&state)
+    }))
+}
+
+pub fn export_script(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+    format: &str,
+    name: &str,
+) -> Result<Value, ProjectError> {
+    let current = read_script(home, project_id, directory, "structured")?;
+    if !current
+        .get("exists")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Err(ProjectError::new(
+            "not_found",
+            "the project has no script yet",
+        ));
+    }
+    let state = current.get("state").cloned().unwrap_or(Value::Null);
+    let revision = current.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    let text = match format {
+        "fountain" => cineo_script::write_fountain(&state, false),
+        "fdx" | "pdf" => {
+            return Err(ProjectError::new(
+                "invalid_export",
+                &format!("{format} export is not ported yet"),
+            ))
+        }
+        _ => {
+            return Err(ProjectError::new(
+                "invalid_import",
+                "format must be fountain, fdx or pdf",
+            ))
+        }
+    };
+    let safe: String = (if name.is_empty() { "script" } else { name })
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ' ' | '-') {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let safe = safe
+        .trim_matches([' ', '.', '-'])
+        .chars()
+        .take(120)
+        .collect::<String>();
+    let safe = if safe.is_empty() {
+        "script".to_string()
+    } else {
+        safe
+    };
+    let filename = format!("{safe}-r{revision}.{format}");
+    let directory = resolve_directory(home, project_id, directory)?;
+    let folder = directory.join("exports/script");
+    fs::create_dir_all(&folder).map_err(|_| {
+        ProjectError::new("script_unavailable", "export folder could not be created")
+    })?;
+    crate::atomic_write(&folder.join(&filename), text.as_bytes(), 0o600).map_err(|_| {
+        ProjectError::new("script_unavailable", "script export could not be written")
+    })?;
+    Ok(json!({
+        "revision": revision,
+        "format": format,
+        "file": format!("exports/script/{filename}"),
+        "bytes": text.len(),
+        "not_exported": {}
+    }))
+}
+
 pub fn script_revisions(
     home: &Path,
     project_id: &str,
