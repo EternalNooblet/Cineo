@@ -4,6 +4,24 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.24.0] - 2026-12-01
+
+### Added
+
+- Rust `POST /api/jobs/list`: reads the image producer ledger and
+  `generation-jobs.sqlite3` directly, maps states, labels, targets and times,
+  folds `:run-N` image batches, marks dismissed rows, and returns jobs, sources
+  and running/waiting/failed counts.
+- A `cineo-generation` crate for the job ledger projection.
+- API tests with image, video and audio ledger rows; a cross-check against a
+  home created by the Python backend returned the same six published pictures.
+
+### Notes
+
+- Deliver/refusal jobs, ready-image reconciliation/collection and
+  `/api/jobs/dismiss` are not ported, so `sources.export` is reported
+  unavailable. ComfyUI submission, MCP and audio/music/voice still proxy.
+
 ## [0.23.0] - 2026-12-01
 
 ### Added

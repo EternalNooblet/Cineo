@@ -11,6 +11,7 @@ bytes.workspace = true
 chrono.workspace = true
 cineo-contracts = { path = "../cineo-contracts" }
 cineo-domain = { path = "../cineo-domain" }
+cineo-generation = { path = "../cineo-generation" }
 cineo-media = { path = "../cineo-media" }
 cineo-plan = { path = "../cineo-plan" }
 cineo-store = { path = "../cineo-store" }

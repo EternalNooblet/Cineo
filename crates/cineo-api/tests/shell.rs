@@ -1341,16 +1341,26 @@ async fn media_feed_lists_generated_images_and_take_ledgers() {
         .execute_batch(
             "CREATE TABLE image_producer_jobs (
                 image_producer_job_id TEXT PRIMARY KEY,
-                job_json TEXT NOT NULL
+                job_json TEXT NOT NULL,
+                state TEXT NOT NULL,
+                request_snapshot_json TEXT NOT NULL,
+                created_at REAL,
+                submitted_at REAL,
+                updated_at REAL
             );",
         )
         .unwrap();
     image_db
         .execute(
-            "INSERT INTO image_producer_jobs (image_producer_job_id, job_json) VALUES (?1, ?2)",
+            "INSERT INTO image_producer_jobs (image_producer_job_id, job_json, state, request_snapshot_json, created_at, submitted_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             rusqlite::params![
                 "imgjob_11111111111111111111111111111111",
-                generated_job.to_string()
+                generated_job.to_string(),
+                "published",
+                generated_job["request_snapshot"].to_string(),
+                1000.0_f64,
+                1001.0_f64,
+                1002.0_f64
             ],
         )
         .unwrap();
@@ -1399,7 +1409,9 @@ async fn media_feed_lists_generated_images_and_take_ledgers() {
                 completed_at REAL,
                 request_json TEXT,
                 created_at REAL,
-                frozen_destination TEXT
+                running_at REAL,
+                frozen_destination TEXT,
+                reason_code TEXT
             );",
         )
         .unwrap();
@@ -1616,6 +1628,56 @@ async fn media_feed_lists_generated_images_and_take_ledgers() {
         .collect();
     assert_eq!(second_ids.len(), 4);
     assert!(second_ids.iter().all(|id| !first_ids.contains(id)));
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/jobs/list")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.jobs-list/1",
+                        "owner_scope": format!("film_owner:{project_id}"),
+                        "limit": 40
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let jobs: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(jobs["schema"], "studio.jobs-list/1");
+    assert_eq!(jobs["sources"]["image"], "ok");
+    assert_eq!(jobs["sources"]["shoot"], "ok");
+    assert_eq!(jobs["jobs"].as_array().unwrap().len(), 4);
+    let image_job = jobs["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|job| job["job_id"] == "imgjob_11111111111111111111111111111111")
+        .unwrap();
+    assert_eq!(image_job["module"], "image");
+    assert_eq!(image_job["state"], "done");
+    assert_eq!(image_job["label"], "A generated still");
+    let video_job = jobs["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|job| job["job_id"] == "studio:0123456789abcdef0123456789abcdef")
+        .unwrap();
+    assert_eq!(video_job["module"], "shoot");
+    assert_eq!(video_job["state"], "done");
+    assert_eq!(video_job["label"], "A ferry leaves");
+    assert_eq!(video_job["result_name"], "take.mp4");
+    assert_eq!(
+        jobs["counts"],
+        serde_json::json!({"running": 0, "waiting": 0, "failed": 0})
+    );
 
     let marks = serde_json::json!({
         "schema": "studio.media-marks/1",

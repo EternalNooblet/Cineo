@@ -303,6 +303,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/review", post(projects_script_review))
         .route("/projects/script/import", post(projects_script_import))
         .route("/projects/script/export", post(projects_script_export))
+        .route("/jobs/list", post(jobs_list))
         .route("/projects/{project_id}/media", get(projects_media))
         .route("/media/feed", post(media_feed))
         .route("/media/marks/read", post(media_marks_read))
@@ -3097,6 +3098,46 @@ async fn projects_previz_clip(
         }
         Ok(Err(error)) => planning_error(&error.code, &error.message),
         Err(_) => planning_error("encode_failed", "The clip encoder did not finish."),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JobsListBody {
+    #[serde(rename = "schema")]
+    schema: Option<String>,
+    owner_scope: String,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    include_dismissed: bool,
+}
+
+async fn jobs_list(State(state): State<Arc<AppState>>, Json(body): Json<JobsListBody>) -> Response {
+    if body
+        .schema
+        .as_deref()
+        .is_some_and(|schema| schema != "studio.jobs-list/1")
+        || !valid_owner_scope(&body.owner_scope)
+    {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The jobs request is invalid",
+        );
+    }
+    match cineo_generation::jobs_list(
+        &state.layout.home,
+        &body.owner_scope,
+        body.limit.unwrap_or(40),
+        body.include_dismissed,
+    ) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": {"code": error.code, "message": error.message}})),
+        )
+            .into_response(),
     }
 }
 
