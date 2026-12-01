@@ -39,8 +39,27 @@ STARTER_PATHS = {
     "/api/image/mask-capabilities",
     "/api/music/song-map",
     "/api/audio/stems/read",
+    "/api/projects/image-producer/import",
     "/api/image/upscale",
     "/api/image/compose",
+    "/api/projects/state",
+    "/api/projects/references/read",
+    "/api/projects/shot-plan/read",
+    "/api/projects/timeline/read",
+}
+
+# The fixture-dependent cases are named because their paths repeat (unknown
+# picture and engine-down share /api/image/upscale and /api/image/compose).
+STARTER_CASES = {
+    ("POST", "/api/projects/image-producer/import", "image/import (replay)"),
+    ("POST", "/api/image/upscale", "image/upscale (unknown picture)"),
+    ("POST", "/api/image/upscale", "image/upscale (engine down)"),
+    ("POST", "/api/image/compose", "image/compose (unknown picture)"),
+    ("POST", "/api/image/compose", "image/compose (engine down)"),
+    ("POST", "/api/projects/state", "projects/state"),
+    ("POST", "/api/projects/references/read", "projects/references/read"),
+    ("POST", "/api/projects/shot-plan/read", "projects/shot-plan/read"),
+    ("POST", "/api/projects/timeline/read", "projects/timeline/read"),
 }
 
 
@@ -73,6 +92,36 @@ def test_runner_reports_only_the_known_capability_difference():
     requests = report["requests"]
     paths = {item["path"] for item in requests}
     assert STARTER_PATHS <= paths
+    cases = {(item["method"], item["path"], item["name"]) for item in requests}
+    assert STARTER_CASES <= cases
+
+    fixture = report["fixture"]
+    assert fixture is not None
+    assert fixture["project_id"].startswith("prj_")
+    source_sha = fixture["source_sha256"]
+    assert len(source_sha) == 64
+    assert set(source_sha) <= set("0123456789abcdef")
+    assert fixture["python_job_id"].startswith("imgjob_")
+    assert fixture["rust_job_id"].startswith("imgjob_")
+    assert report["blockers"] == []
+
+    # The shared picture must carry both engine-down routes past picture_unknown
+    # to the ComfyUI probe; 503 comfyui_unreachable is the engine-down answer.
+    by_case = {
+        (item["method"], item["path"], item["name"]): item for item in requests
+    }
+    for path, name in (
+        ("/api/image/upscale", "image/upscale (engine down)"),
+        ("/api/image/compose", "image/compose (engine down)"),
+    ):
+        item = by_case[("POST", path, name)]
+        assert item["python_status"] == 503, item
+        assert item["rust_status"] == 503, item
+    replay = by_case[
+        ("POST", "/api/projects/image-producer/import", "image/import (replay)")
+    ]
+    assert replay["python_status"] == 200
+    assert replay["rust_status"] == 200
 
     unexpected = [
         (
@@ -98,3 +147,4 @@ def test_runner_reports_only_the_known_capability_difference():
     summary = report["summary"]
     assert summary["total"] == len(requests)
     assert summary["passed"] + summary["diff"] == summary["total"]
+    assert summary["diff"] == len(KNOWN_DIFFS)
