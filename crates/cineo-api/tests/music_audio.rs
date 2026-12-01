@@ -1079,6 +1079,34 @@ async fn music_generation_catalog_and_takes_ledger() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(value["error"]["code"], "unknown_target");
 
+    let (status, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/gen/generate",
+        json!({
+            "project_ref": reference,
+            "target_id": "foundation1-loop-v1",
+            "values": {"instrument": "felt piano", "keybed": true, "notes": "H9"}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(value["error"]["code"], "notes_invalid");
+
+    let (status, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/gen/generate",
+        json!({
+            "project_ref": reference,
+            "target_id": "yue2-song-v1",
+            "values": {"prompt": "synthpop", "stages": "song"}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(value["error"]["code"], "notes_required");
+
     let request = json!({
         "project_ref": reference,
         "target_id": "sa3-small-music-v1",

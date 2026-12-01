@@ -138,15 +138,17 @@ fn resolve_controls(
         .iter()
         .filter_map(|control| control["id"].as_str())
         .collect();
-    if let Some(unknown) = input.keys().find(|key| !known.contains(&key.as_str())) {
-        return Err(fail(
-            "unknown_setting",
-            &format!(
-                "{} has no setting {}",
-                manifest["engine_label"].as_str().unwrap_or("The model"),
-                unknown
-            ),
-        ));
+    if only.is_empty() {
+        if let Some(unknown) = input.keys().find(|key| !known.contains(&key.as_str())) {
+            return Err(fail(
+                "unknown_setting",
+                &format!(
+                    "{} has no setting {}",
+                    manifest["engine_label"].as_str().unwrap_or("The model"),
+                    unknown
+                ),
+            ));
+        }
     }
     let mut out = Map::new();
     for control in controls {
@@ -578,16 +580,47 @@ pub fn generate(
         "seed".to_string(),
         Value::from(seeds.first().copied().unwrap_or(base)),
     );
-    if stages.first().is_some_and(|stage| stage == "song")
-        && stages.iter().any(|stage| stage == "notes")
-        && first_values
-            .get("notes")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .is_empty()
-    {
-        first_values.insert("notes".to_string(), Value::String("X:1".to_string()));
+    for (index, stage) in stages.iter().enumerate() {
+        if stage == "song" {
+            let notes = first_values
+                .get("notes")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if stages[..index].iter().any(|earlier| earlier == "notes") {
+                if notes.is_empty() {
+                    first_values.insert("notes".to_string(), Value::String("X:1".to_string()));
+                }
+            } else if notes.is_empty() {
+                return Err(fail("notes_required", "The song needs its notes"));
+            }
+        }
+        if engine == "foundation1" && stage == "keybed" {
+            let notes = first_values
+                .get("notes")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let cleaned = notes.replace(',', " ");
+            let parsed: Vec<&str> = cleaned.split_whitespace().collect();
+            let valid = !parsed.is_empty()
+                && parsed.len() <= 16
+                && parsed.iter().all(|note| {
+                    let bytes = note.as_bytes();
+                    (2..=3).contains(&bytes.len())
+                        && matches!(bytes[0], b'A'..=b'G')
+                        && (bytes.len() == 2 && bytes[1].is_ascii_digit()
+                            || (bytes.len() == 3
+                                && matches!(bytes[1], b'#' | b'b')
+                                && bytes[2].is_ascii_digit()))
+                });
+            if !valid {
+                return Err(fail(
+                    "notes_invalid",
+                    "Notes must be 1 to 16 names like C4 or F#3",
+                ));
+            }
+        }
     }
     let _ = resolve_controls(&manifest, &Value::Object(first_values), &[])?;
     let output = cineo_store::project::project_folders(dir, &request.project_id)
