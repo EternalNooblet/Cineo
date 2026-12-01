@@ -39,6 +39,13 @@ fn state_error(error: StateError) -> Response {
     Json(json!({"error": {"code": error.code, "message": error.message}})).into_response()
 }
 
+fn keep_state_error(error: StateError) -> Response {
+    if error.code == "image_state_unavailable" {
+        return state_error(error);
+    }
+    image_error("image_state_unavailable", "Image state is unavailable")
+}
+
 fn valid_operation_id(value: &str) -> bool {
     value.len() == 38
         && value.starts_with("imgop_")
@@ -419,7 +426,7 @@ pub async fn keep(State(state): State<Arc<AppState>>, Json(body): Json<KeepBody>
         &intent,
     ) {
         Ok(kept) => kept,
-        Err(error) => return state_error(error),
+        Err(error) => return keep_state_error(error),
     };
     let file_name = cineo_media::read_picture(&state.layout.home, &job_id).and_then(|data| {
         let name = keep_file_name(&state, &owner_scope, &job_id, body.file_name.as_deref())?;
@@ -1099,6 +1106,15 @@ pub async fn workflow_submit(
     }
     let owner_scope = body.owner_scope.clone().unwrap_or_default();
     let operation_id = body.operation_id.clone().unwrap_or_default();
+    if owner_scope != image_state::SCRATCH_OWNER {
+        if let Err(error) = crate::scope_directory(&state, &owner_scope) {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({"error": {"code": error.code, "message": error.message}})),
+            )
+                .into_response();
+        }
+    }
     if image_state::ensure_working_context(&state.layout.home, &owner_scope, &operation_id).is_err()
     {
         return image_error("image_state_unavailable", "Image state is unavailable");

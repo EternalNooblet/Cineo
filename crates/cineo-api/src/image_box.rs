@@ -506,7 +506,7 @@ fn where_phrase(mask_bbox: [i64; 4], crop: [i64; 4]) -> String {
         mask_bbox[1] + mask_bbox[3],
     );
     let (cx, cy, cw, ch) = (crop[0], crop[1], crop[2], crop[3]);
-    if (x1 - x0) * (y1 - y0) >= (0.6 * cw as f64 * ch as f64) as i64 {
+    if ((x1 - x0) * (y1 - y0)) as f64 >= 0.6 * cw as f64 * ch as f64 {
         return String::new();
     }
     let fx = ((x0 + x1) as f64 / 2.0 - cx as f64) / cw as f64;
@@ -726,7 +726,7 @@ pub async fn prompt(Json(body): Json<BoxPromptBody>) -> Response {
     let Some(boxes_raw) = body.boxes else {
         return invalid_project();
     };
-    if boxes_raw.is_empty() {
+    if boxes_raw.is_empty() || boxes_raw.len() > MAX_BOXES {
         return invalid_project();
     }
     if body.model.as_ref().is_some_and(|model| !model.is_object()) {
@@ -918,14 +918,18 @@ fn source_job_id(state: &AppState, owner_scope: &str, source: &BoxSource) -> Opt
                 if revision.get("revision_id").and_then(Value::as_str) != Some(revision_id) {
                     continue;
                 }
-                let summary = image_state::revision_summary(
-                    revision,
-                    revision
-                        .pointer("/content/alternatives/0/producer_job_id")
-                        .and_then(Value::as_str)
-                        .and_then(|job_id| cineo_media::job(&state.layout.home, job_id))
-                        .as_ref(),
-                );
+                let job = revision
+                    .pointer("/content/alternatives")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .find(|item| {
+                        item.get("origin").and_then(Value::as_str) == Some("generated")
+                            && item.get("material_id") == revision.get("selected_artifact")
+                    })
+                    .and_then(|item| item.get("producer_job_id").and_then(Value::as_str))
+                    .and_then(|job_id| cineo_media::job(&state.layout.home, job_id));
+                let summary = image_state::revision_summary(revision, job.as_ref());
                 return summary
                     .get("image_producer_job_id")
                     .and_then(Value::as_str)

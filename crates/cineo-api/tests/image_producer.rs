@@ -240,6 +240,24 @@ async fn imported_picture_keeps_into_a_context_and_catalogs() {
     let (status, value) = post(
         &app,
         &cookie,
+        "/api/projects/image-producer/contexts",
+        json!({
+            "schema": "studio.image-producer-operation/1",
+            "kind": "image_producer_contexts",
+            "owner_scope": scope
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["contexts"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        value["contexts"][0]["works"][0]["saved_revisions"],
+        json!([])
+    );
+
+    let (status, value) = post(
+        &app,
+        &cookie,
         "/api/projects/image-producer/keep",
         json!({
             "schema": "studio.image-producer-operation/1",

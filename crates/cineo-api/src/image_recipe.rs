@@ -271,6 +271,18 @@ pub async fn read(
             "Needs exactly one of a file path or picture bytes",
         );
     }
+    if body
+        .path
+        .as_deref()
+        .is_some_and(|path| path.is_empty() || path.chars().count() > 4096)
+        || body
+            .data_b64
+            .as_deref()
+            .is_some_and(|data| data.len() < 8 || data.len() > 89_478_488)
+        || body.approved_roots.len() > 64
+    {
+        return refuse("invalid_project", "Project request is invalid");
+    }
     let data = if let Some(path) = body.path.as_deref() {
         match read_path(&state, &body, path) {
             Ok(data) => data,
