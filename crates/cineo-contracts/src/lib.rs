@@ -16,6 +16,16 @@ pub const MCP_TOOL_COUNT: usize = ROUTE_TOOL_COUNT + COMPOSITE_TOOL_COUNT;
 pub const WORKFLOW_COUNT: usize = 35;
 pub const CORE_PROFILE_TOOL_COUNT: usize = 43;
 
+/// The static generation catalog, generated from
+/// `core/dashboard/generation/registry.py` by
+/// `scripts/export_generation_catalog.py`.
+pub fn generation_catalog() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../rust/contracts/generation-catalog.json"
+    ))
+    .expect("the generation catalog contract is valid JSON")
+}
+
 /// HTTP methods a route tool may dispatch with.
 pub const TOOL_METHODS: [&str; 3] = ["GET", "POST", "PUT"];
 

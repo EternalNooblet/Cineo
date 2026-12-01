@@ -4,6 +4,7 @@
 pub mod edits;
 mod ledger;
 pub mod marks;
+pub mod probe;
 
 use std::collections::HashSet;
 use std::fs;

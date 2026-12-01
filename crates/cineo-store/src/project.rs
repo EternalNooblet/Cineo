@@ -261,6 +261,175 @@ pub fn read_timeline(
     }))
 }
 
+fn read_timeline_envelope(path: &Path, project_id: &str) -> Result<Value, ProjectError> {
+    let raw = read_bounded(path, 64 * 1024 * 1024)
+        .map_err(|_| ProjectError::new("invalid_timeline", "The timeline document is invalid"))?;
+    let envelope: Value = serde_json::from_str(&raw)
+        .map_err(|_| ProjectError::new("invalid_timeline", "The timeline document is invalid"))?;
+    if envelope.get("schema").and_then(Value::as_str) != Some("studio.timeline/1")
+        && envelope.get("schema").and_then(Value::as_str) != Some("studio.timeline/1.1")
+    {
+        return Err(ProjectError::new(
+            "invalid_timeline",
+            "The timeline document is invalid",
+        ));
+    }
+    if envelope.get("project_id").and_then(Value::as_str) != Some(project_id) {
+        return Err(ProjectError::new(
+            "invalid_timeline",
+            "The timeline belongs to another project",
+        ));
+    }
+    if !envelope.get("state").is_some_and(Value::is_object) {
+        return Err(ProjectError::new(
+            "invalid_timeline",
+            "The timeline document is invalid",
+        ));
+    }
+    Ok(envelope)
+}
+
+fn timeline_revision_row(envelope: &Value) -> Value {
+    let mut row = json!({
+        "revision": envelope.get("revision").and_then(Value::as_u64).unwrap_or(0),
+        "updated_at": envelope.get("updated_at").cloned().unwrap_or(Value::Null),
+        "label": envelope.get("label").and_then(Value::as_str).unwrap_or(""),
+        "by": envelope.get("by").and_then(Value::as_str).unwrap_or("artist")
+    });
+    if let Some(reason) = envelope.get("reason") {
+        row["reason"] = reason.clone();
+    }
+    if let Some(changes) = envelope
+        .get("changes")
+        .and_then(|changes| changes.get("counts"))
+    {
+        row["changes"] = changes.clone();
+    }
+    row
+}
+
+pub fn timeline_revisions(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+) -> Result<Value, ProjectError> {
+    let directory = match directory.filter(|value| !value.trim().is_empty()) {
+        Some(directory) => PathBuf::from(directory),
+        None => find_recent(home, project_id)?,
+    };
+    let directory = fs::canonicalize(directory).map_err(|_| {
+        ProjectError::new("project_unavailable", "The project folder is unavailable")
+    })?;
+    read_project(&directory, Some(project_id))?;
+    let directory_text = directory.to_string_lossy().to_string();
+    let current = read_timeline(home, project_id, Some(&directory_text))?;
+    let mut revisions = Vec::new();
+    if let Ok(entries) = fs::read_dir(directory.join("state")) {
+        let mut files: Vec<(u64, PathBuf)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let name = name.to_str()?;
+                let number = name.strip_prefix("timeline.json.r")?;
+                if number.is_empty()
+                    || number.starts_with('0')
+                    || !number.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return None;
+                }
+                Some((number.parse().ok()?, entry.path()))
+            })
+            .collect();
+        files.sort_by_key(|(number, _)| *number);
+        for (number, path) in files {
+            let envelope = read_timeline_envelope(&path, project_id)?;
+            if envelope.get("revision").and_then(Value::as_u64) != Some(number) {
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("timeline");
+                return Err(ProjectError::new(
+                    "invalid_timeline",
+                    &format!(
+                        "{name} holds revision {}",
+                        envelope
+                            .get("revision")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0)
+                    ),
+                ));
+            }
+            revisions.push(timeline_revision_row(&envelope));
+        }
+    }
+    Ok(json!({
+        "revision": current.get("revision").and_then(Value::as_u64).unwrap_or(0),
+        "revisions": revisions
+    }))
+}
+
+pub fn read_timeline_revision(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+    revision: u64,
+) -> Result<Value, ProjectError> {
+    if revision < 1 {
+        return Err(ProjectError::new(
+            "invalid_timeline",
+            "revision must be an integer >= 1",
+        ));
+    }
+    let directory = match directory.filter(|value| !value.trim().is_empty()) {
+        Some(directory) => PathBuf::from(directory),
+        None => find_recent(home, project_id)?,
+    };
+    let directory = fs::canonicalize(directory).map_err(|_| {
+        ProjectError::new("project_unavailable", "The project folder is unavailable")
+    })?;
+    read_project(&directory, Some(project_id))?;
+    let path = directory
+        .join("state")
+        .join(format!("timeline.json.r{revision}"));
+    if !path.exists() {
+        return Err(ProjectError::new(
+            "revision_unknown",
+            &format!("revision {revision} is not kept"),
+        ));
+    }
+    let envelope = read_timeline_envelope(&path, project_id)?;
+    if envelope.get("revision").and_then(Value::as_u64) != Some(revision) {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("timeline");
+        return Err(ProjectError::new(
+            "invalid_timeline",
+            &format!(
+                "{name} holds revision {}",
+                envelope
+                    .get("revision")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            ),
+        ));
+    }
+    let mut answer = json!({
+        "exists": true,
+        "revision": envelope.get("revision").and_then(Value::as_u64).unwrap_or(0),
+        "updated_at": envelope.get("updated_at").cloned().unwrap_or(Value::Null),
+        "label": envelope.get("label").and_then(Value::as_str).unwrap_or(""),
+        "by": envelope.get("by").and_then(Value::as_str).unwrap_or("artist"),
+        "state": envelope.get("state").cloned().unwrap_or(Value::Null)
+    });
+    for key in ["reason", "changes"] {
+        if let Some(value) = envelope.get(key) {
+            answer[key] = value.clone();
+        }
+    }
+    Ok(answer)
+}
+
 pub fn write_state(
     home: &Path,
     project_id: &str,

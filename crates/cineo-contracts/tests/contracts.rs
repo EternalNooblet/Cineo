@@ -92,9 +92,8 @@ fn core_membership_matches_the_generated_catalog() {
         .filter(|tool| tool.core)
         .map(|tool| tool.wire.as_str())
         .collect();
-    // local/cineo/catalog.py CORE_TOOLS has 43 entries. CORE_PROFILE_TOOL_COUNT
-    // still says 45; that unrelated constant is left untouched by this change.
-    assert_eq!(core.len(), 43);
+    // local/cineo/catalog.py CORE_TOOLS and CORE_PROFILE_TOOL_COUNT both say 43.
+    assert_eq!(core.len(), cineo_contracts::CORE_PROFILE_TOOL_COUNT);
     assert!(tools
         .iter()
         .filter(|tool| tool.core)
@@ -103,6 +102,33 @@ fn core_membership_matches_the_generated_catalog() {
         .iter()
         .filter(|tool| tool.core)
         .all(|tool| tool.route_target().is_some()));
+}
+
+#[test]
+fn generation_catalog_matches_the_python_projection() {
+    let catalog = cineo_contracts::generation_catalog();
+    assert_eq!(catalog["schema"], "studio.generation-catalog/1");
+    let providers = catalog["providers"].as_array().unwrap();
+    assert_eq!(providers.len(), 1);
+    assert_eq!(providers[0]["id"], "comfyui-local");
+    let targets: Vec<&str> = providers[0]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|target| target["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            "minimax-h3-t2v",
+            "minimax-h3-t2v-sampling-v2",
+            "minimax-h3-frames-v1",
+            "minimax-h3-references-v1",
+            "minimax-h3-extend-mctx-v1",
+            "minimax-h3-prepend-mctx-v1",
+            "minimax-h3-bridge-mctx-v1"
+        ]
+    );
 }
 
 #[test]
