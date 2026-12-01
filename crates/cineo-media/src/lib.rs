@@ -4,6 +4,7 @@
 pub mod edits;
 mod ledger;
 pub mod marks;
+pub mod peaks;
 pub mod probe;
 
 use std::collections::HashSet;

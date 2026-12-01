@@ -4,6 +4,23 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.35.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/media/list`: bounded approved-root walk, folder refs, picture
+  SHA-256, sound header facts, export-package and hidden-folder rules.
+- Rust `/api/media/peaks`: f32le decode with per-bucket min/max, item ids and
+  decoded sample counts.
+- Rust `/api/media/feed/poster`: a finished ledger take's 320 px JPEG poster.
+- Tests cover listing over generated media, waveform buckets and posters.
+
+### Notes
+
+- Trim/prepare and the control-layer routes remain proxied; the media probe
+  cache is not carried into the listing (video entries return cached-free
+  fields on a fresh process).
+
 ## [0.34.0] - 2026-12-01
 
 ### Added

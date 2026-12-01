@@ -121,6 +121,90 @@ async fn media_probe_and_frame_routes_over_generated_media() {
             .unwrap()
     };
 
+    std::fs::create_dir_all(media.join("sub")).unwrap();
+    std::fs::write(media.join("sub/picture.png"), b"not really a png").unwrap();
+    std::fs::create_dir_all(media.join(".hidden")).unwrap();
+    std::fs::write(media.join(".hidden/skip.png"), b"hidden").unwrap();
+
+    let take_id = "studio:dddddddddddddddddddddddddddddddd";
+    let film = home.path().join("plugin-data/film-suite");
+    std::fs::create_dir_all(&film).unwrap();
+    let connection = rusqlite::Connection::open(film.join("generation-jobs.sqlite3")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE studio_jobs (
+                studio_job_id TEXT PRIMARY KEY,
+                project_id TEXT,
+                state TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                requested_basename TEXT NOT NULL,
+                published_path TEXT,
+                request_json TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL,
+                running_at REAL,
+                completed_at REAL,
+                reason_code TEXT
+            );",
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO studio_jobs (studio_job_id, project_id, state, target_id, requested_basename, published_path, request_json, created_at) \
+             VALUES (?1, ?2, 'ready', 'minimax-h3-t2v', 'clip.mp4', ?3, '{}', 1.0)",
+            rusqlite::params![take_id, project_id, video.to_string_lossy()],
+        )
+        .unwrap();
+    drop(connection);
+
+    let response = app
+        .clone()
+        .oneshot(post(
+            "/api/media/feed/poster",
+            json!({
+                "schema": "studio.media-feed/1",
+                "kind": "media_feed_poster",
+                "owner_scope": format!("film_owner:{project_id}"),
+                "studio_job_id": take_id
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["mime_type"], "image/jpeg");
+    assert!(value["data_base64"].as_str().unwrap().starts_with("/9j/"));
+
+    let response = app
+        .clone()
+        .oneshot(post(
+            "/api/media/list",
+            json!({"project_ref": {"project_id": project_id}}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let assets = value["assets"].as_array().unwrap();
+    assert!(assets.iter().any(|asset| asset["name"] == "clip.mp4"));
+    assert!(assets.iter().any(|asset| asset["name"] == "tone.wav"));
+    assert!(assets.iter().any(|asset| asset["name"] == "picture.png"));
+    assert!(!assets.iter().any(|asset| asset["name"] == "skip.png"));
+    let video_asset = assets
+        .iter()
+        .find(|asset| asset["name"] == "clip.mp4")
+        .unwrap();
+    assert!(video_asset["ref"].as_str().unwrap().starts_with("folder:"));
+    let picture = assets
+        .iter()
+        .find(|asset| asset["name"] == "picture.png")
+        .unwrap();
+    assert_eq!(picture["sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(value["summary"]["max_depth"], 2);
+    assert_eq!(value["summary"]["truncated"], false);
+
     let response = app
         .clone()
         .oneshot(post(
@@ -139,6 +223,28 @@ async fn media_probe_and_frame_routes_over_generated_media() {
     assert_eq!(value["sample_rate"], 48000);
     assert_eq!(value["channels"], 1);
     assert!(value["item_id"].as_str().unwrap().starts_with("file:"));
+
+    let response = app
+        .clone()
+        .oneshot(post(
+            "/api/media/peaks",
+            json!({
+                "path": sound.to_string_lossy(),
+                "buckets": 96,
+                "project_ref": {"project_id": project_id}
+            }),
+        ))
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["sample_rate"], 48000);
+    assert_eq!(value["channels"], 1);
+    assert_eq!(value["samples"], 24000);
+    assert_eq!(value["buckets"], 96);
+    assert_eq!(value["peaks"].as_array().unwrap().len(), 96);
+    assert!(value["peaks"][0][0].as_f64().unwrap() >= -1.0);
+    assert!(value["peaks"][0][1].as_f64().unwrap() <= 1.0);
 
     let response = app
         .clone()

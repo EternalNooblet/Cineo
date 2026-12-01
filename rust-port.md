@@ -52,14 +52,15 @@ Implemented slices:
 - Voice document routes: state read/write, take/set, match, history.
 - Suite bridge state/actions/ack; GPU and Wan catalog; generation catalog.
 - H3 take facts: freeze-check and lineage reads; static video-step manifests.
-- Approved-root resolver; media probe/frame routes; take review start/read/note/decide.
+- Approved-root resolver; media list/probe/frame/peaks/poster routes; take
+  review start/read/note/decide.
 - Tool contracts carry method/path/core/composite dispatch data; the static
   generation catalog is generated from Python and checked in.
 
 Ordered next work:
 
-1. Media list/trim/prepare/peaks routes (the approved-root resolver and
-   probe/frame routes are now in place).
+1. Media trim/prepare/control routes (list/probe/frame/peaks/poster are now
+   in place).
 2. Remaining image-producer routes: edit job/status/result, compose, mask,
    upscale, preview, bridge, recipe, sources catalog, steps and image export.
 3. MCP transport over the generated 208-tool contracts.

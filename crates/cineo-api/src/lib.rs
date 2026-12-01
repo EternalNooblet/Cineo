@@ -30,6 +30,9 @@ use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
 use url::Url;
 
+mod media_list;
+mod media_peaks;
+mod media_poster;
 mod media_probe;
 mod review;
 mod suite_bridge;
@@ -334,6 +337,9 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/poll", post(generation_poll))
         .route("/cancel", post(generation_cancel))
         .route("/projects/{project_id}/media", get(projects_media))
+        .route("/media/list", post(media_list::list))
+        .route("/media/peaks", post(media_peaks::peaks))
+        .route("/media/feed/poster", post(media_poster::poster))
         .route("/media/probe", post(media_probe::probe))
         .route("/media/frame", post(media_probe::frame))
         .route("/media/feed", post(media_feed))

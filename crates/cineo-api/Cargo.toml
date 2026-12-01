@@ -20,6 +20,7 @@ cineo-review = { path = "../cineo-review" }
 cineo-store = { path = "../cineo-store" }
 cineo-voice = { path = "../cineo-voice" }
 futures-util.workspace = true
+hex.workspace = true
 http-body-util.workspace = true
 mime_guess.workspace = true
 percent-encoding = "2"

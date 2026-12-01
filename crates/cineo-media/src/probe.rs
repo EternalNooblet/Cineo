@@ -43,7 +43,7 @@ pub struct ProbeError {
 }
 
 impl ProbeError {
-    fn new(code: &str, message: &str) -> Self {
+    pub(crate) fn new(code: &str, message: &str) -> Self {
         Self {
             code: code.to_string(),
             message: message.to_string(),
@@ -63,7 +63,7 @@ fn executable_name(name: &str) -> OsString {
 }
 
 /// Where ffmpeg/ffprobe is, following the Python locator's order.
-fn locate(name: &str) -> PathBuf {
+pub(crate) fn locate(name: &str) -> PathBuf {
     let override_name = if name == "ffmpeg" {
         "FLUX3_FFMPEG"
     } else {
@@ -257,7 +257,7 @@ fn python_round(value: f64) -> f64 {
 }
 
 /// Python's `round(value, digits)`.
-fn round_digits(value: f64, digits: usize) -> f64 {
+pub(crate) fn round_digits(value: f64, digits: usize) -> f64 {
     if !value.is_finite() {
         return value;
     }
