@@ -30,29 +30,22 @@ here are Cineo's; the good ideas are Continuo's.
 - [Upstream provenance and pinned commit](UPSTREAM.md)
 - [Upstream MIT license](core/LICENSE)
 
-## Phase 4 status
+## What it does
 
-Done and verified:
-
-- Full Fountain editor at `/script`: CodeMirror 6 with Fountain line styling,
-  whole-script saves guarded by the script revision, scene navigation, page and
-  line facts.
-- Visual timeline editor at `/timeline`: canvas ruler and tracks, select,
+- Full Fountain editor with CodeMirror 6, revision-guarded saves, scene
+  navigation, and page/line facts.
+- Visual timeline editor with a canvas ruler and tracks, clip selection,
   drag-to-move, edge trim, split, delete, markers, zoom and cut switching.
 - Audio mixing in the cut: waveforms, clip gain and fades, track gain, mute,
   solo, automatic ducking, and Web Audio audition at the mixed gain.
-- Previz at `/previz`: Three.js set and figures, shot cameras and frustums,
-  figure drag/pose/name editing, box editing, light and floor controls,
-  block-scene from the script, camera-from-view, and agent proposal review.
-- Local Wan 2.2 TI2V 5B generation through the installed ComfyUI (silent video).
-- Phase 3 remains: generation forms, script scene editing, uploads, exports,
-  delivery downloads and the standalone caller principal.
-- Phase 2 remains: projects, approved folders, jobs, media, settings, SSE,
-  thumbnails and Range streaming.
+- Previz with Three.js: sets and figures, shot cameras and frustums, figure
+  drag/pose/name editing, box editing, light and floor controls, block-scene
+  from the script, camera-from-view, and agent proposal review.
+- Local generation: Qwen-Image 2.1 in ComfyUI, plus Wan 2.2 TI2V 5B for silent
+  video. MiniMax H3 needs more memory than this host has.
+- Projects, approved folders, jobs, media, uploads, exports and delivery
+  downloads, all served from one local process.
 
-Not included: the optional OpenCode Desktop panel, and MiniMax H3 generation —
-the smallest upstream H3 set is 41 GB and does not fit this host. The image path
-and Wan video path are ready.
 
 ## Run
 
@@ -102,7 +95,7 @@ opencode mcp list                 # should report cineo connected
 Copy or link `core/skills/*` into the OpenCode skills directory (or add the
 directory to `skills` in OpenCode config).
 
-## Bun (Phase 2 tooling)
+## Bun tooling
 
 Bun is installed inside the project at `.bun/bin/bun` (1.4.5), not globally:
 
@@ -146,11 +139,11 @@ with sync_playwright() as p:
 .venv/bin/python -m pytest tests -q
 ```
 
-The suite covers the Phase 0 auth/state behavior, the MCP handshake and all 201
-tools, a sample-film script/timeline/export flow, folders, the static pages,
-media refs, thumbnails, and HTTP Range streaming. FastAPI is pinned to 0.130.0
-because newer releases wrap included routers and break the core's flat tool
-catalog; see `UPSTREAM.md`.
+The suite covers auth/state behavior, the MCP handshake and all 201 tools, a
+sample-film script/timeline/export flow, folders, the static pages, media refs,
+thumbnails, and HTTP Range streaming. FastAPI is pinned to 0.130.0 because
+newer releases wrap included routers and break the core's flat tool catalog;
+see `UPSTREAM.md`.
 
 ## Versioning
 
@@ -176,6 +169,6 @@ core/           ported upstream dashboard and agent_tools (see UPSTREAM.md)
 local/cineo/    standalone package: app, auth, config, state, folders, media,
                 events, MCP, CLI, shims
 web/            Astro + Tailwind + vanilla TypeScript control room
-tests/          Phase 0–2 suites
+tests/          test suites
 docs/           plans and audit evidence
 ```
