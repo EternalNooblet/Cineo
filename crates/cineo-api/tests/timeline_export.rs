@@ -505,6 +505,282 @@ async fn timeline_export_routes_over_generated_media() {
     );
 }
 
+fn loudness_document(project_id: &str) -> Value {
+    json!({
+        "schema": "studio.timeline/1",
+        "project_id": project_id,
+        "revision": 0,
+        "state": {
+            "active": "tl_loud",
+            "timelines": [{
+                "id": "tl_loud",
+                "name": "Loud cut",
+                "rate": {"num": 24, "den": 1},
+                "format": {"width": 64, "height": 48, "fit": "fit"},
+                "start_tc_frame": 0,
+                "tracks": [
+                    {"id": "V1", "kind": "video", "role": "storyline", "enabled": true, "locked": false,
+                     "items": [{
+                        "id": "c1", "type": "clip", "duration_frames": 24,
+                        "source": {"kind": "media", "ref": "file:loud-video"},
+                        "source_in_frame": 0, "source_rate": {"num": 10, "den": 1},
+                        "media_info": {"frames": 10, "width": 64, "height": 48, "has_audio": false},
+                        "record_start_frame": 0, "gain_db": 0, "fade_in_frames": 0, "fade_out_frames": 0,
+                        "enabled": true, "audio": "off", "label": "Picture"
+                     }]},
+                    {"id": "A1", "kind": "audio", "role": "dialogue", "gain_db": 0, "mute": false,
+                     "solo": false, "locked": false, "items": [{
+                        "id": "a1", "type": "clip", "duration_frames": 24,
+                        "source": {"kind": "media", "ref": "file:loud-tone"},
+                        "source_in_frame": 0, "source_rate": {"num": 24, "den": 1},
+                        "media_info": {"frames": 24, "sample_rate": 48000, "channels": 1},
+                        "record_start_frame": 0, "gain_db": 0, "fade_in_frames": 0, "fade_out_frames": 0,
+                        "enabled": true, "label": "Tone"
+                     }]}
+                ],
+                "transitions": [],
+                "markers": []
+            }],
+            "slots": []
+        }
+    })
+}
+
+fn film_path(exported: &Value, folder: &Path) -> std::path::PathBuf {
+    let package = exported["result"]["folder"].as_str().unwrap();
+    let package_path = if Path::new(package).is_absolute() {
+        std::path::PathBuf::from(package)
+    } else {
+        folder.join(package)
+    };
+    package_path.join(exported["result"]["files"]["film"].as_str().unwrap())
+}
+
+fn film_sound_document(project_id: &str) -> Value {
+    json!({
+        "schema": "studio.timeline/1",
+        "project_id": project_id,
+        "revision": 0,
+        "state": {
+            "active": "tl_sound",
+            "timelines": [{
+                "id": "tl_sound",
+                "name": "Film sound",
+                "rate": {"num": 24, "den": 1},
+                "format": {"width": 64, "height": 48, "fit": "fit"},
+                "start_tc_frame": 0,
+                "tracks": [{
+                    "id": "V1", "kind": "video", "role": "storyline", "enabled": true, "locked": false,
+                    "items": [{
+                        "id": "c1", "type": "clip", "duration_frames": 24,
+                        "source": {"kind": "media", "ref": "file:loud-av"},
+                        "source_in_frame": 0, "source_rate": {"num": 10, "den": 1},
+                        "media_info": {"frames": 10, "width": 64, "height": 48, "has_audio": true},
+                        "record_start_frame": 0, "gain_db": 0, "fade_in_frames": 0, "fade_out_frames": 0,
+                        "enabled": true, "audio": "on", "label": "Picture with sound"
+                    }]
+                }],
+                "transitions": [],
+                "markers": []
+            }],
+            "slots": []
+        }
+    })
+}
+
+#[tokio::test]
+async fn timeline_export_applies_delivery_loudness() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let projects = tempfile::tempdir().unwrap();
+    let folder = projects.path().join("Loudness film");
+    std::fs::create_dir_all(&folder).unwrap();
+    let created =
+        cineo_store::project::create_project(home.path(), &folder, "Loudness film").unwrap();
+    let project_id = created.project_id.clone();
+    let media = folder.join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    let video = media.join("clip.mp4");
+    let tone = media.join("tone.wav");
+    ffmpeg(&[
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=size=64x48:rate=10:duration=1",
+        "-pix_fmt",
+        "yuv420p",
+        "-y",
+        video.to_str().unwrap(),
+    ]);
+    // A 440 Hz tone 12 dB up its default level: -9.8 LUFS and a -6.1 dBTP peak, so a
+    // -1 dBTP ceiling alone changes nothing and a -7 dBTP ceiling needs a gain.
+    ffmpeg(&[
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=1:sample_rate=48000",
+        "-af",
+        "volume=12dB",
+        "-ar",
+        "48000",
+        "-ac",
+        "1",
+        "-y",
+        tone.to_str().unwrap(),
+    ]);
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let project_ref = json!({"project_id": project_id, "directory": folder.to_string_lossy()});
+    let document = loudness_document(&project_id);
+    let sources = json!({
+        "file:loud-video": video.to_string_lossy(),
+        "file:loud-tone": tone.to_string_lossy()
+    });
+    let export = |loudness: Value| {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        let project_ref = project_ref.clone();
+        let document = document.clone();
+        let sources = sources.clone();
+        async move {
+            post(
+                &app,
+                &cookie,
+                "/api/projects/timeline/export",
+                json!({
+                    "schema": "studio.timeline-export-request/1",
+                    "project_ref": project_ref,
+                    "kind": "film",
+                    "document": document,
+                    "sources": sources,
+                    "loudness": loudness,
+                    "wait_ms": 20000
+                }),
+            )
+            .await
+        }
+    };
+
+    // Out-of-range delivery values are refused before a job starts.
+    let (status, refused) = export(json!({"target_lufs": -4.0})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+
+    // A target is applied by two-pass loudnorm; the written film is measured after.
+    let (status, targeted) = export(json!({"target_lufs": -14.0})).await;
+    assert_eq!(status, StatusCode::OK, "{targeted}");
+    assert_eq!(targeted["state"], "done", "{targeted}");
+    let loudness = &targeted["result"]["audio"]["loudness"];
+    assert_eq!(loudness["target"]["integrated_lufs"], -14.0, "{loudness}");
+    assert_eq!(loudness["target"]["true_peak_dbtp"], -1.0, "{loudness}");
+    assert_eq!(loudness["lra_target_lu"], 11.0, "{loudness}");
+    assert_eq!(loudness["normalization"], "loudnorm two-pass", "{loudness}");
+    let after = loudness["after"]["integrated_lufs"].as_f64().unwrap();
+    assert!((after + 14.0).abs() <= 1.5, "{loudness}");
+    let peak = loudness["after"]["true_peak_dbtp"].as_f64().unwrap();
+    assert!(peak <= -1.0, "{loudness}");
+    let written = film_path(&targeted, &folder);
+    let measured = cineo_export::mix::measure(Path::new("ffmpeg"), &written).unwrap();
+    let measured_lufs = measured["integrated_lufs"].as_f64().unwrap();
+    assert!((measured_lufs + 14.0).abs() <= 1.5, "{measured}");
+
+    // No target under the ceiling: the sound is left as it was (no gain, no loudnorm).
+    let (status, unchanged) = export(json!({"target_lufs": null, "ceiling_dbtp": -1.0})).await;
+    assert_eq!(status, StatusCode::OK, "{unchanged}");
+    assert_eq!(unchanged["state"], "done", "{unchanged}");
+    let loudness = &unchanged["result"]["audio"]["loudness"];
+    assert!(
+        loudness["target"]["integrated_lufs"].is_null(),
+        "{loudness}"
+    );
+    assert_eq!(loudness["normalization"], "none", "{loudness}");
+    assert_eq!(loudness["lra_target_lu"], 11.0, "{loudness}");
+    let before = loudness["before"]["integrated_lufs"].as_f64().unwrap();
+    let after = loudness["after"]["integrated_lufs"].as_f64().unwrap();
+    assert!((after - before).abs() <= 0.5, "{loudness}");
+
+    // No target and a ceiling the sound is above: one gain, never louder, with LRA Off.
+    let (status, gained) =
+        export(json!({"target_lufs": null, "ceiling_dbtp": -7.0, "lra_lu": null})).await;
+    assert_eq!(status, StatusCode::OK, "{gained}");
+    assert_eq!(gained["state"], "done", "{gained}");
+    let loudness = &gained["result"]["audio"]["loudness"];
+    assert!(
+        loudness["target"]["integrated_lufs"].is_null(),
+        "{loudness}"
+    );
+    assert!(loudness["lra_target_lu"].is_null(), "{loudness}");
+    assert!(
+        loudness["normalization"].as_str().is_some_and(
+            |value| value.starts_with("gain ") && value.ends_with("(true-peak ceiling)")
+        ),
+        "{loudness}"
+    );
+    let peak = loudness["after"]["true_peak_dbtp"].as_f64().unwrap();
+    assert!(peak <= -7.0, "{loudness}");
+
+    // A cut without sound tracks carries its own clip sound through the film's
+    // audio chain; delivery loudness is applied to that written sound.
+    let av = media.join("clip-with-sound.mp4");
+    ffmpeg(&[
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=size=64x48:rate=10:duration=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=1:sample_rate=48000",
+        "-af",
+        "volume=12dB",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-shortest",
+        "-y",
+        av.to_str().unwrap(),
+    ]);
+    let (status, film_sound) = post(
+        &app,
+        &cookie,
+        "/api/projects/timeline/export",
+        json!({
+            "schema": "studio.timeline-export-request/1",
+            "project_ref": project_ref,
+            "kind": "film",
+            "document": film_sound_document(&project_id),
+            "sources": {"file:loud-av": av.to_string_lossy()},
+            "loudness": {"target_lufs": -14.0},
+            "wait_ms": 20000
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{film_sound}");
+    assert_eq!(film_sound["state"], "done", "{film_sound}");
+    let loudness = &film_sound["result"]["audio"]["loudness"];
+    assert_eq!(loudness["normalization"], "loudnorm two-pass", "{loudness}");
+    let after = loudness["after"]["integrated_lufs"].as_f64().unwrap();
+    assert!((after + 14.0).abs() <= 1.5, "{loudness}");
+    let peak = loudness["after"]["true_peak_dbtp"].as_f64().unwrap();
+    assert!(peak <= -1.0, "{loudness}");
+}
+
 #[tokio::test]
 async fn timeline_export_cancels_a_waiting_job() {
     if !ffmpeg_available() {
