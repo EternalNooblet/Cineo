@@ -135,6 +135,59 @@ async fn import_picture(app: &axum::Router, cookie: &str, scope: &str, operation
     value["image_producer_job_id"].as_str().unwrap().to_string()
 }
 
+fn bridge_state() -> Value {
+    json!({
+        "schema": "studio.image-ui-state/1",
+        "context_key": "ctx-image",
+        "owner_scope": "film_owner:scratch",
+        "surface_visible": true,
+        "catalog_ready": true,
+        "mode": "builder",
+        "selections": {
+            "character": null,
+            "shot": null,
+            "outfit": null,
+            "scene": null,
+            "style": null,
+            "lora": []
+        },
+        "intent": "a harbour at dusk",
+        "prompt": {
+            "text": "a harbour at dusk",
+            "words": 4,
+            "omitted": [],
+            "warnings": [],
+            "manual_differs": false
+        },
+        "render_spec": {
+            "profile": "turbo",
+            "steps": 4,
+            "cfg": 1.0,
+            "sampler": "euler",
+            "scheduler": "normal",
+            "negative": "",
+            "seed": 1,
+            "width": 512,
+            "height": 512,
+            "batch_size": 1,
+            "loras": []
+        },
+        "busy": false,
+        "generate_enabled": true,
+        "issue": "",
+        "job": null,
+        "result": null,
+        "vary": {
+            "running": false,
+            "stopping": false,
+            "variable": null,
+            "values": [],
+            "cells": []
+        },
+        "kept": []
+    })
+}
+
 #[tokio::test]
 async fn imported_picture_preview_and_live_are_ledger_only() {
     let home = tempfile::tempdir().unwrap();
@@ -388,4 +441,245 @@ async fn preview_rejects_unknown_foreign_and_invalid_requests() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(value["error"]["code"], "job_unknown");
+}
+
+#[tokio::test]
+async fn image_bridge_snapshot_actions_ack_and_view() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path(), &closed_origin());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let window = format!("win_{}", "a".repeat(32));
+
+    let (status, value) = post(
+        &app,
+        &cookie,
+        "/api/image/bridge/state",
+        json!({"window_id": window, "state": bridge_state()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["schema"], "studio.image-ui-state/1");
+    assert_eq!(value["window_id"], window);
+    assert_eq!(value["revision"], 1);
+    assert!(value["observed_at"].is_number());
+
+    let (_, value) = post(
+        &app,
+        &cookie,
+        "/api/image/bridge/state",
+        json!({"window_id": window, "state": bridge_state()}),
+    )
+    .await;
+    assert_eq!(value["revision"], 1);
+
+    let mut changed = bridge_state();
+    changed["issue"] = Value::String("no engine".to_string());
+    let (_, value) = post(
+        &app,
+        &cookie,
+        "/api/image/bridge/state",
+        json!({"window_id": window, "state": changed}),
+    )
+    .await;
+    assert_eq!(value["revision"], 2);
+
+    let mut invalid = bridge_state();
+    invalid["owner_scope"] = Value::String("scratch".to_string());
+    let (status, value) = post(
+        &app,
+        &cookie,
+        "/api/image/bridge/state",
+        json!({"window_id": window, "state": invalid}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["reason_code"], "invalid_image_bridge_request");
+
+    let (status, value) = post(
+        &app,
+        &cookie,
+        "/api/image/bridge/state",
+        json!({"window_id": window, "state": bridge_state(), "extra": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["reason_code"], "invalid_image_bridge_request");
+
+    let (status, value) = post(
+        &app,
+        &cookie,
+        "/api/image/bridge/actions",
+        json!({"window_id": window}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["actions"], json!([]));
+
+    let action = format!("act_{}", "b".repeat(32));
+    let pending = home
+        .path()
+        .join("plugins/film-suite/image-bridge/actions")
+        .join(&window)
+        .join("pending");
+    std::fs::create_dir_all(&pending).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    std::fs::write(
+        pending.join(format!("{action}.json")),
+        serde_json::to_vec(&json!({
+            "schema": "studio.image-ui-action/1",
+            "action_id": action,
+            "window_id": window,
+            "action": "clear_axis",
+            "payload": {"axis": "style"},
+            "expected_revision": null,
+            "context_key": "ctx-image",
+            "created_at": now,
+            "expires_at": now + 10.0
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let (status, value) = post(
+        &app,
+        &cookie,
+        "/api/image/bridge/actions",
+        json!({"window_id": window, "since": 0.0}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(value["actions"][0]["action"], "clear_axis");
+    assert_eq!(value["actions"][0]["payload"]["axis"], "style");
+
+    let (status, value) = post(
+        &app,
+        &cookie,
+        "/api/image/bridge/ack",
+        json!({
+            "window_id": window,
+            "action_id": action,
+            "ack": {
+                "ok": true,
+                "reason_code": null,
+                "message": null,
+                "applied": null,
+                "revision": 2,
+                "context_key": "ctx-image"
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["schema"], "studio.image-ui-ack/1");
+    assert_eq!(value["action_id"], action);
+    assert!(!pending.join(format!("{action}.json")).exists());
+
+    let (status, value) = post(
+        &app,
+        &cookie,
+        "/api/image/bridge/ack",
+        json!({
+            "window_id": window,
+            "action_id": action,
+            "ack": {"ok": true}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["ok"], false);
+
+    let view_action = format!("act_{}", "c".repeat(32));
+    std::fs::write(
+        pending.join(format!("{view_action}.json")),
+        serde_json::to_vec(&json!({
+            "schema": "studio.image-ui-action/1",
+            "action_id": view_action,
+            "window_id": window,
+            "action": "view_edit",
+            "payload": {},
+            "expected_revision": null,
+            "context_key": "ctx-image",
+            "created_at": now,
+            "expires_at": now + 10.0
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let (status, value) = post(
+        &app,
+        &cookie,
+        "/api/image/bridge/view",
+        json!({
+            "window_id": window,
+            "action_id": view_action,
+            "data_url": "data:image/jpeg;base64,/9j/2Q==",
+            "width": 64,
+            "height": 64
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(value["ok"], true);
+
+    let (status, value) = post(
+        &app,
+        &cookie,
+        "/api/image/bridge/view",
+        json!({
+            "window_id": window,
+            "action_id": view_action,
+            "data_url": "data:image/png;base64,AAAA",
+            "width": 64,
+            "height": 64
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["ok"], false);
+
+    let (status, value) = post(
+        &app,
+        &cookie,
+        "/api/image/bridge/ack",
+        json!({
+            "window_id": window,
+            "action_id": "act_not-an-id",
+            "ack": {
+                "ok": true,
+                "reason_code": null,
+                "message": null,
+                "applied": null,
+                "revision": 2,
+                "context_key": "ctx-image"
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["reason_code"], "invalid_image_bridge_request");
+
+    let (status, value) = post(
+        &app,
+        &cookie,
+        "/api/image/bridge/view",
+        json!({
+            "window_id": window,
+            "action_id": view_action,
+            "data_url": "data:image/jpeg;base64,/9j/2Q==",
+            "width": "64",
+            "height": 64
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(value["ok"], false);
 }

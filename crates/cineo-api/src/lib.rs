@@ -36,6 +36,7 @@ mod comfy;
 mod film_image;
 mod folders;
 mod image_box;
+mod image_bridge;
 mod image_catalog;
 mod image_loras;
 mod image_mask_caps;
@@ -410,6 +411,16 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/image/steps", get(image_producer::steps))
         .route("/image/preview", post(image_preview::preview))
         .route("/image/preview/live", get(image_preview::live))
+        .route(
+            "/image/bridge/state",
+            post(image_bridge::state).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
+        .route("/image/bridge/actions", post(image_bridge::actions))
+        .route("/image/bridge/ack", post(image_bridge::ack))
+        .route(
+            "/image/bridge/view",
+            post(image_bridge::view).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
         .route("/image/box/prompt", post(image_box::prompt))
         .route("/image/box/find", post(image_box::find))
         .route("/image/sources/catalog", post(image_sources::catalog))
