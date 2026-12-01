@@ -179,6 +179,258 @@ fn next_id(state: &Value, prefix: &str) -> String {
     format!("{prefix}{}", highest + 1)
 }
 
+fn audio_track_index(
+    state: &Value,
+    timeline_index: usize,
+    op: &Value,
+) -> Result<usize, TimelineError> {
+    let tracks = state["timelines"][timeline_index]["tracks"]
+        .as_array()
+        .ok_or_else(|| TimelineError::new("invalid_timeline", "tracks is missing"))?;
+    if op.get("track").is_some() && op.get("role").is_some() {
+        return Err(TimelineError::new(
+            "invalid_op",
+            "place_audio takes track or role, not both",
+        ));
+    }
+    if let Some(track_id) = op.get("track").and_then(Value::as_str) {
+        let Some(index) = tracks
+            .iter()
+            .position(|track| track.get("id").and_then(Value::as_str) == Some(track_id))
+        else {
+            return Err(TimelineError::new(
+                "not_found",
+                &format!("track {track_id} does not exist"),
+            ));
+        };
+        if tracks[index].get("kind").and_then(Value::as_str) != Some("audio") {
+            return Err(TimelineError::new(
+                "invalid_op",
+                &format!("{track_id} is not a sound track"),
+            ));
+        }
+        return Ok(index);
+    }
+    let role = op.get("role").and_then(Value::as_str).unwrap_or("dialogue");
+    if !matches!(role, "dialogue" | "music" | "effects") {
+        return Err(TimelineError::new(
+            "invalid_op",
+            "role must be one of dialogue, music, effects",
+        ));
+    }
+    Ok(tracks
+        .iter()
+        .position(|track| {
+            track.get("kind").and_then(Value::as_str) == Some("audio")
+                && track.get("role").and_then(Value::as_str) == Some(role)
+        })
+        .unwrap_or(usize::MAX))
+}
+
+fn place_audio(state: &mut Value, op: &Value) -> Result<Value, TimelineError> {
+    let at = op
+        .get("at_frame")
+        .and_then(Value::as_i64)
+        .filter(|value| *value >= 0)
+        .ok_or_else(|| TimelineError::new("invalid_op", "at_frame must be an integer in 0.."))?;
+    let timeline_index = active_timeline_index(state, op)?;
+    let mut track_index = audio_track_index(state, timeline_index, op)?;
+    let timeline_rate = state["timelines"][timeline_index]["rate"].clone();
+    if track_index == usize::MAX {
+        let tracks = state["timelines"][timeline_index]["tracks"]
+            .as_array()
+            .ok_or_else(|| TimelineError::new("invalid_timeline", "tracks is missing"))?;
+        let audio_count = tracks
+            .iter()
+            .filter(|track| track.get("kind").and_then(Value::as_str) == Some("audio"))
+            .count();
+        if audio_count >= 3 {
+            return Err(TimelineError::new(
+                "track_full",
+                "a cut holds at most 3 sound tracks (A1-A3)",
+            ));
+        }
+        let used: BTreeSet<String> = tracks
+            .iter()
+            .filter_map(|track| track.get("id").and_then(Value::as_str))
+            .map(ToString::to_string)
+            .collect();
+        let ident = (1..=4)
+            .map(|number| format!("A{number}"))
+            .find(|candidate| !used.contains(candidate))
+            .ok_or_else(|| {
+                TimelineError::new("track_full", "a cut holds at most 3 sound tracks (A1-A3)")
+            })?;
+        let role = op.get("role").and_then(Value::as_str).unwrap_or("dialogue");
+        let tracks = state["timelines"][timeline_index]["tracks"]
+            .as_array_mut()
+            .expect("tracks");
+        tracks.push(json!({
+            "id": ident,
+            "kind": "audio",
+            "role": role,
+            "gain_db": 0,
+            "mute": false,
+            "solo": false,
+            "locked": false,
+            "items": []
+        }));
+        track_index = tracks.len() - 1;
+    }
+    if state["timelines"][timeline_index]["tracks"][track_index]
+        .get("locked")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        let id = state["timelines"][timeline_index]["tracks"][track_index]["id"]
+            .as_str()
+            .unwrap_or("track");
+        return Err(TimelineError::new(
+            "locked",
+            &format!("track {id} is locked"),
+        ));
+    }
+    let Some(spec) = op.get("clip").and_then(Value::as_object) else {
+        return Err(TimelineError::new("invalid_op", "clip must be an object"));
+    };
+    let source = spec
+        .get("source")
+        .cloned()
+        .ok_or_else(|| TimelineError::new("invalid_op", "clip: missing field source"))?;
+    let media_info = spec
+        .get("media_info")
+        .cloned()
+        .ok_or_else(|| TimelineError::new("invalid_op", "clip: missing field media_info"))?;
+    let frames = media_info
+        .get("frames")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| {
+            TimelineError::new(
+                "invalid_op",
+                "clip: media_info.frames, source_in_frame or source_rate is invalid",
+            )
+        })?;
+    let source_in = spec
+        .get("source_in_frame")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let source_rate = spec
+        .get("source_rate")
+        .cloned()
+        .unwrap_or(timeline_rate.clone());
+    let rate_ok = ["num", "den"].iter().all(|key| {
+        source_rate
+            .get(*key)
+            .and_then(Value::as_i64)
+            .is_some_and(|value| value >= 1)
+    });
+    if frames < 0 || source_in < 0 || !rate_ok {
+        return Err(TimelineError::new(
+            "invalid_op",
+            "clip: media_info.frames, source_in_frame or source_rate is invalid",
+        ));
+    }
+    let gain = spec.get("gain_db").and_then(Value::as_f64).unwrap_or(0.0);
+    if !(-60.0..=24.0).contains(&gain) {
+        return Err(TimelineError::new(
+            "invalid_op",
+            "clip: gain_db must be a number in 0.1 dB steps in -60..24",
+        ));
+    }
+    let gain = {
+        let tenths = (gain * 10.0).round() as i64;
+        if tenths % 10 == 0 {
+            Value::from(tenths / 10)
+        } else {
+            Value::from(tenths as f64 / 10.0)
+        }
+    };
+    let duration = spec
+        .get("duration_frames")
+        .and_then(Value::as_i64)
+        .unwrap_or(frames - source_in);
+    if duration < 0 {
+        return Err(TimelineError::new(
+            "invalid_op",
+            "clip: duration_frames is invalid",
+        ));
+    }
+    let ident = spec
+        .get("id")
+        .and_then(Value::as_str)
+        .map(ToString::to_string)
+        .unwrap_or_else(|| next_id(state, "a"));
+    if all_ids(state).contains(&ident) {
+        return Err(TimelineError::new(
+            "invalid_op",
+            &format!("clip id {ident} is already used"),
+        ));
+    }
+    let end = at + duration;
+    let tracks = state["timelines"][timeline_index]["tracks"]
+        .as_array()
+        .expect("tracks");
+    let track_id = tracks[track_index]
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if let Some(hit) = tracks[track_index]
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|item| {
+            let start = item
+                .get("record_start_frame")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let length = item
+                .get("duration_frames")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            start < end && at < start + length
+        })
+        .and_then(|item| item.get("id").and_then(Value::as_str))
+    {
+        return Err(TimelineError::new(
+            "overlap",
+            &format!("{ident} would overlap {hit} on {track_id}"),
+        ));
+    }
+    let item = json!({
+        "id": ident,
+        "type": "clip",
+        "duration_frames": duration,
+        "source": source,
+        "source_in_frame": source_in,
+        "source_rate": source_rate,
+        "media_info": {
+            "frames": media_info.get("frames").cloned().unwrap_or(Value::Null),
+            "sample_rate": media_info.get("sample_rate").cloned().unwrap_or(Value::Null),
+            "channels": media_info.get("channels").cloned().unwrap_or(Value::Null)
+        },
+        "record_start_frame": at,
+        "gain_db": gain,
+        "fade_in_frames": spec.get("fade_in_frames").and_then(Value::as_i64).unwrap_or(0),
+        "fade_out_frames": spec.get("fade_out_frames").and_then(Value::as_i64).unwrap_or(0),
+        "enabled": spec.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+        "label": spec.get("label").and_then(Value::as_str).unwrap_or(""),
+        "note": spec.get("note").and_then(Value::as_str).unwrap_or("")
+    });
+    let tracks = state["timelines"][timeline_index]["tracks"]
+        .as_array_mut()
+        .expect("tracks");
+    let items = tracks[track_index]["items"].as_array_mut().expect("items");
+    items.push(item);
+    items.sort_by_key(|item| {
+        item.get("record_start_frame")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+    });
+    Ok(json!({"op": "place_audio", "track": track_id, "created": [ident]}))
+}
+
 pub fn apply_ops(
     state: &Value,
     ops: &[Value],
@@ -312,6 +564,7 @@ pub fn apply_ops(
                 next["active"] = next["timelines"][index]["id"].clone();
                 json!({"op": "set_active"})
             }
+            "place_audio" => place_audio(&mut next, op)?,
             "auto_duck" => json!({"op": "auto_duck"}),
             "trim" => {
                 let id = op

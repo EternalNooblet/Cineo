@@ -873,6 +873,16 @@ impl ComfyClient {
         self.json(reqwest::Method::GET, "/queue", None).await
     }
 
+    /// The model file names ComfyUI lists under one folder (`/models/<folder>`).
+    pub async fn models(&self, folder: &str) -> Result<Value, GenerationError> {
+        self.json(
+            reqwest::Method::GET,
+            &format!("/models/{}", urlencoding(folder)),
+            None,
+        )
+        .await
+    }
+
     pub async fn view(&self, output: &Value) -> Result<Vec<u8>, GenerationError> {
         let filename = output
             .get("filename")
@@ -1087,6 +1097,204 @@ pub fn insert_comfy_job(home: &Path, input: &ComfyJobInsert) -> Result<Value, Ge
         .ok_or_else(|| GenerationError::new("ledger_unavailable", "The job is unavailable"))
 }
 
+// --- Contract-3 local take rows (voice recordings, re-cuts and spoken takes) --------------------
+
+/// A frozen destination row (`row_contract` 3): a take that is written by this
+/// process under one project folder, like the Python `create_or_get_job` call
+/// voice and music use. Contract-4 rows stay the delivery-only image/video shape.
+pub struct LocalJobInsert {
+    pub provider_id: String,
+    pub target_id: String,
+    pub client_request_id: String,
+    pub requested_basename: String,
+    pub destination: PathBuf,
+    pub request: Value,
+    pub provider_job_id: Option<String>,
+    pub connection_id: String,
+}
+
+fn ensure_job_ledger(home: &Path) -> Result<(), GenerationError> {
+    let path = generation_db(home, true)?;
+    let connection = open_write(&path).ok_or_else(|| {
+        GenerationError::new("ledger_unavailable", "The job ledger is unavailable")
+    })?;
+    connection
+        .execute_batch(
+            "CREATE TABLE IF NOT EXISTS studio_jobs (
+                studio_job_id TEXT PRIMARY KEY NOT NULL,
+                client_request_id TEXT NOT NULL UNIQUE,
+                provider_id TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                provider_job_id TEXT,
+                connection_id TEXT NOT NULL,
+                request_json TEXT NOT NULL,
+                request_hash TEXT NOT NULL,
+                frozen_destination TEXT,
+                requested_basename TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                queued_at REAL,
+                running_at REAL,
+                completed_at REAL,
+                reason_code TEXT,
+                provider_output_identity_json TEXT,
+                publication_state TEXT NOT NULL DEFAULT 'unpublished',
+                publication_lease_owner TEXT,
+                publication_lease_token TEXT,
+                publication_lease_expires_at REAL,
+                published_path TEXT,
+                source_media_sha256 TEXT,
+                published_file_sha256 TEXT,
+                stamp_state TEXT NOT NULL DEFAULT 'not_started',
+                stamp_attempt_count INTEGER NOT NULL DEFAULT 0,
+                project_id TEXT,
+                row_contract INTEGER NOT NULL DEFAULT 3,
+                destination_identity TEXT,
+                published_identity TEXT
+            );",
+        )
+        .map_err(|_| GenerationError::new("ledger_unavailable", "The job ledger is unavailable"))?;
+    Ok(())
+}
+
+fn local_basename(value: &str) -> String {
+    let name = value
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(value)
+        .trim()
+        .trim_end_matches(['.', ' '])
+        .to_string();
+    if name.is_empty() {
+        "take.flac".to_string()
+    } else {
+        name
+    }
+}
+
+fn local_destination_text(path: &Path) -> Result<String, GenerationError> {
+    let text = path.to_string_lossy().to_string();
+    if text.is_empty() || text.contains('\0') {
+        return Err(GenerationError::new(
+            "invalid_request",
+            "The generation request is invalid",
+        ));
+    }
+    Ok(text)
+}
+
+pub fn insert_local_job(home: &Path, input: &LocalJobInsert) -> Result<JobRow, GenerationError> {
+    ensure_job_ledger(home)?;
+    let path = generation_db(home, false)?;
+    let connection = open_write(&path).ok_or_else(|| {
+        GenerationError::new("ledger_unavailable", "The job ledger is unavailable")
+    })?;
+    let destination = local_destination_text(&input.destination)?;
+    let basename = local_basename(&input.requested_basename);
+    let request_json = canonical(&input.request);
+    let request_hash = hex::encode(Sha256::digest(request_json.as_bytes()));
+    if let Ok(mut statement) =
+        connection.prepare("SELECT studio_job_id FROM studio_jobs WHERE client_request_id = ?1")
+    {
+        if let Ok(existing) =
+            statement.query_row([&input.client_request_id], |row| row.get::<_, String>(0))
+        {
+            return read_job(home, &existing).ok_or_else(|| {
+                GenerationError::new("ledger_unavailable", "The job is unavailable")
+            });
+        }
+    }
+    let job_id = studio_job_id();
+    let timestamp = now();
+    connection
+        .execute(
+            "INSERT INTO studio_jobs (
+                studio_job_id, client_request_id, provider_id, target_id,
+                provider_job_id, connection_id, request_json, request_hash,
+                project_id, row_contract, destination_identity, published_identity,
+                frozen_destination, requested_basename, state, created_at,
+                updated_at, queued_at, running_at, completed_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, 3, NULL, NULL,
+                      ?9, ?10, 'queued', ?11, ?11, ?11, NULL, NULL)",
+            rusqlite::params![
+                job_id,
+                input.client_request_id,
+                input.provider_id,
+                input.target_id,
+                input.provider_job_id,
+                input.connection_id,
+                request_json,
+                request_hash,
+                destination,
+                basename,
+                timestamp
+            ],
+        )
+        .map_err(|_| GenerationError::new("ledger_unavailable", "The job could not be recorded"))?;
+    read_job(home, &job_id)
+        .ok_or_else(|| GenerationError::new("ledger_unavailable", "The job is unavailable"))
+}
+
+pub fn set_output_identity(
+    home: &Path,
+    job_id: &str,
+    identity: &Value,
+) -> Result<JobRow, GenerationError> {
+    let path = generation_db(home, false)
+        .map_err(|_| GenerationError::new("ledger_unavailable", "The job ledger is unavailable"))?;
+    let connection = open_write(&path).ok_or_else(|| {
+        GenerationError::new("ledger_unavailable", "The job ledger is unavailable")
+    })?;
+    let identity = canonical(identity);
+    connection
+        .execute(
+            "UPDATE studio_jobs SET provider_output_identity_json = ?2 WHERE studio_job_id = ?1",
+            rusqlite::params![job_id, identity],
+        )
+        .map_err(|_| GenerationError::new("ledger_unavailable", "The job could not be updated"))?;
+    read_job(home, job_id)
+        .ok_or_else(|| GenerationError::new("ledger_unavailable", "The job is unavailable"))
+}
+
+/// Publish one finished local take: set its output identity, mark it ready,
+/// take the publication lease under `fs-voice` and release it with the file.
+/// This is the Contract-3 sequence `routes/audio/takes_1.py` uses.
+pub fn publish_local_take(
+    home: &Path,
+    job_id: &str,
+    published_path: &Path,
+    sha256: &str,
+    identity: &Value,
+) -> Result<JobRow, GenerationError> {
+    set_output_identity(home, job_id, identity)?;
+    transition_job(home, job_id, "ready", None).ok_or_else(|| {
+        GenerationError::new("ledger_unavailable", "The job could not be updated")
+    })?;
+    let path = generation_db(home, false)
+        .map_err(|_| GenerationError::new("ledger_unavailable", "The job ledger is unavailable"))?;
+    let connection = open_write(&path).ok_or_else(|| {
+        GenerationError::new("ledger_unavailable", "The job ledger is unavailable")
+    })?;
+    let token = format!("{:032x}", rand::random::<u128>());
+    let timestamp = now();
+    connection
+        .execute(
+            "UPDATE studio_jobs SET publication_state = 'publishing',              publication_lease_owner = 'fs-voice', publication_lease_token = ?2,              publication_lease_expires_at = ?3 WHERE studio_job_id = ?1",
+            rusqlite::params![job_id, token, timestamp + 120.0],
+        )
+        .map_err(|_| GenerationError::new("ledger_unavailable", "The job could not be updated"))?;
+    let published = local_destination_text(published_path)?;
+    connection
+        .execute(
+            "UPDATE studio_jobs SET publication_state = 'published', published_path = ?2,              source_media_sha256 = ?3, published_file_sha256 = ?3 WHERE studio_job_id = ?1",
+            rusqlite::params![job_id, published, sha256],
+        )
+        .map_err(|_| GenerationError::new("ledger_unavailable", "The job could not be updated"))?;
+    read_job(home, job_id)
+        .ok_or_else(|| GenerationError::new("ledger_unavailable", "The job is unavailable"))
+}
+
 #[derive(Debug, Clone)]
 pub struct JobRow {
     pub studio_job_id: String,
@@ -1096,6 +1304,7 @@ pub struct JobRow {
     pub requested_basename: String,
     pub state: String,
     pub reason_code: Option<String>,
+    pub created_at: Option<f64>,
     pub queued_at: Option<f64>,
     pub running_at: Option<f64>,
     pub completed_at: Option<f64>,
@@ -1111,7 +1320,7 @@ pub fn read_job(home: &Path, job_id: &str) -> Option<JobRow> {
     let mut statement = connection
         .prepare(
             "SELECT studio_job_id, provider_job_id, provider_id, target_id, requested_basename, \
-             state, reason_code, queued_at, running_at, completed_at, request_json, \
+             state, reason_code, created_at, queued_at, running_at, completed_at, request_json, \
              frozen_destination, project_id, published_path FROM studio_jobs WHERE studio_job_id = ?1",
         )
         .ok()?;
@@ -1125,14 +1334,15 @@ pub fn read_job(home: &Path, job_id: &str) -> Option<JobRow> {
                 requested_basename: row.get(4)?,
                 state: row.get(5)?,
                 reason_code: row.get(6)?,
-                queued_at: row.get(7)?,
-                running_at: row.get(8)?,
-                completed_at: row.get(9)?,
-                request_json: serde_json::from_str(&row.get::<_, String>(10)?)
+                created_at: row.get(7)?,
+                queued_at: row.get(8)?,
+                running_at: row.get(9)?,
+                completed_at: row.get(10)?,
+                request_json: serde_json::from_str(&row.get::<_, String>(11)?)
                     .unwrap_or_else(|_| json!({})),
-                frozen_destination: row.get(11)?,
-                project_id: row.get(12)?,
-                published_path: row.get(13)?,
+                frozen_destination: row.get(12)?,
+                project_id: row.get(13)?,
+                published_path: row.get(14)?,
             })
         })
         .ok()
