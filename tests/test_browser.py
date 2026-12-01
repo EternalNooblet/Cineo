@@ -85,8 +85,8 @@ def test_phase3_browser_smoke(tmp_path):
             assert page.locator("#project-media button").count() == 6
 
             page.goto(base + f"/timeline/?project={pid}", wait_until="networkidle")
-            page.wait_for_selector("#timeline-body .rounded-xl")
-            assert page.locator("#timeline-body > .rounded-xl").count() == 1
+            page.wait_for_selector("#timeline-canvas")
+            assert page.locator("#timeline-cut option").count() == 1
 
             page.goto(base + f"/media/?project={pid}", wait_until="networkidle")
             page.wait_for_selector("#media-grid-page button")
@@ -100,6 +100,29 @@ def test_phase3_browser_smoke(tmp_path):
 
             page.goto(base + f"/deliver/?project={pid}", wait_until="networkidle")
             page.wait_for_selector("#export-form")
+
+            page.goto(base + f"/script/?project={pid}", wait_until="networkidle")
+            page.wait_for_selector("#script-editor .cm-editor")
+            assert page.locator("#script-editor .cm-line").count() > 5
+            assert page.locator("#script-scenes button").count() == 3
+            page.click("#script-save")
+            page.wait_for_function("document.querySelector('#script-state')?.textContent?.includes('Saved')")
+
+            page.goto(base + f"/timeline/?project={pid}", wait_until="networkidle")
+            page.wait_for_selector("#timeline-canvas")
+            page.wait_for_function("document.querySelector('#timeline-canvas').width > 500")
+            box = page.locator("#timeline-canvas").bounding_box()
+            assert box
+            page.mouse.click(box["x"] + 110, box["y"] + 55)
+            page.wait_for_function("document.querySelector('#timeline-inspector')?.textContent?.includes('Track V1')")
+            page.mouse.click(box["x"] + 130, box["y"] + 205)
+            page.wait_for_function("document.querySelector('#timeline-inspector')?.textContent?.includes('Gain dB')")
+
+            page.goto(base + f"/previz/?project={pid}", wait_until="networkidle")
+            page.wait_for_selector("#previz-canvas-wrap canvas")
+            page.get_by_role("button", name="Block scene").click()
+            page.wait_for_function("document.querySelector('#previz-status')?.textContent?.includes('figures')", timeout=30_000)
+            assert "0 figures" not in page.locator("#previz-status").inner_text()
 
             page.goto(base + "/settings/", wait_until="networkidle")
             page.wait_for_selector("#folder-list")

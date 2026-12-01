@@ -7,27 +7,29 @@ This repository is a hard fork. The upstream core lives in `core/` as a
 documented snapshot; see `UPSTREAM.md` for the exact mapping. It is a derivative
 work under the upstream MIT license.
 
-## Phase 3 status
+## Phase 4 status
 
 Done and verified:
 
-- Generate page with catalog-driven image controls and video target controls.
-  Image submit, poll, publication and media display are verified against the
-  local Qwen-Image 2.1 workflow.
-- Project brief scene editing uses the script revision guard.
-- Read-only Timeline page shows cuts, tracks, items, rates and lengths.
-- Deliver page exports film/FCPXML/FCP7/OTIO/EDL and downloads the package files.
-- Project uploads accept pictures, clips and sounds; images are imported into the
-  project and clips/sounds are staged in the timeline. Uploaded H.264/AAC video
-  plays in the browser with Range seeking.
-- `cineo_standalone` caller principal accepts the verified browser session and
-  MCP agent calls for the Image/Film routes.
-- Committed Playwright smoke test covers the browser pages.
+- Full Fountain editor at `/script`: CodeMirror 6 with Fountain line styling,
+  whole-script saves guarded by the script revision, scene navigation, page and
+  line facts.
+- Visual timeline editor at `/timeline`: canvas ruler and tracks, select,
+  drag-to-move, edge trim, split, delete, markers, zoom and cut switching.
+- Audio mixing in the cut: waveforms, clip gain and fades, track gain, mute,
+  solo, automatic ducking, and Web Audio audition at the mixed gain.
+- Previz at `/previz`: Three.js set and figures, shot cameras and frustums,
+  figure drag/pose/name editing, box editing, light and floor controls,
+  block-scene from the script, camera-from-view, and agent proposal review.
+- Local Wan 2.2 TI2V 5B generation through the installed ComfyUI (silent video).
+- Phase 3 remains: generation forms, script scene editing, uploads, exports,
+  delivery downloads and the standalone caller principal.
 - Phase 2 remains: projects, approved folders, jobs, media, settings, SSE,
   thumbnails and Range streaming.
 
-Not in Phase 3: timeline editing, audio mixing, previz, and the full Fountain
-editor. The local video targets need their model files; the image path is ready.
+Not included: the optional OpenCode Desktop panel, and MiniMax H3 generation —
+the smallest upstream H3 set is 41 GB and does not fit this host. The image path
+and Wan video path are ready.
 
 ## Run
 

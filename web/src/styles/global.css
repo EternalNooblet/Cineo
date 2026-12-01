@@ -46,3 +46,59 @@ textarea {
   scrollbar-width: thin;
   scrollbar-color: var(--color-line) transparent;
 }
+
+/* Fountain editor line classes (CodeMirror adds .cm-line alongside ours). */
+.cm-fountain-scene {
+  color: var(--color-accent);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.cm-fountain-character {
+  color: #e9d3a6;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.cm-fountain-parenthetical {
+  color: var(--color-muted);
+  font-style: italic;
+}
+
+.cm-fountain-transition {
+  color: #9fc4dd;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+.cm-fountain-section {
+  color: #c9a7e8;
+  font-weight: 700;
+}
+
+.cm-fountain-title {
+  color: var(--color-muted);
+  font-weight: 600;
+}
+
+.cm-fountain-note {
+  color: #8fae9a;
+  font-style: italic;
+}
+
+.cm-fountain-centered {
+  color: #e7c9a0;
+}
+
+.timeline-canvas {
+  display: block;
+  touch-action: none;
+}
+
+.previz-canvas {
+  display: block;
+  height: 100%;
+  width: 100%;
+  touch-action: none;
+}
+

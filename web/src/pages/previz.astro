@@ -1,0 +1,81 @@
+---
+import Shell from "../layouts/Shell.astro";
+---
+
+<Shell title="Previz" active="previz">
+  <section class="space-y-4">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="text-xs uppercase tracking-[0.18em] text-muted">Blocking</p>
+        <h1 class="mt-1 text-2xl font-semibold tracking-tight">Previz</h1>
+        <p id="previz-subtitle" class="mt-1 text-sm text-muted">Set, figures and shot cameras in a 3D view.</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <select id="previz-scene" class="rounded-lg border border-line bg-surface px-3 py-2 text-sm"></select>
+        <select id="previz-shot" class="rounded-lg border border-line bg-surface px-3 py-2 text-sm"></select>
+        <button id="previz-block" class="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:border-accent/60 hover:text-ink">
+          Block scene
+        </button>
+        <button id="previz-reload" class="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:border-accent/60 hover:text-ink">
+          Reload
+        </button>
+      </div>
+    </div>
+
+    <div id="previz-body" class="grid gap-4 xl:grid-cols-[minmax(0,1fr)_21rem]">
+      <div class="relative overflow-hidden rounded-xl border border-line bg-black/40">
+        <div id="previz-canvas-wrap" class="h-full min-h-[34rem] w-full"></div>
+        <div class="pointer-events-none absolute left-3 top-3 flex gap-2 text-[11px]">
+          <button id="previz-orbit" class="pointer-events-auto rounded-md border border-accent/60 bg-surface-raised/90 px-2 py-1 text-accent">
+            Orbit
+          </button>
+          <button id="previz-camera-view" class="pointer-events-auto rounded-md border border-line bg-surface-raised/90 px-2 py-1 text-muted hover:text-ink">
+            Camera view
+          </button>
+        </div>
+        <div id="previz-hint" class="pointer-events-none absolute bottom-3 left-3 rounded bg-black/50 px-2 py-1 text-[11px] text-muted">
+          Drag a figure to move it · click the floor to clear · scroll to zoom
+        </div>
+      </div>
+
+      <aside class="space-y-3">
+        <div class="rounded-xl border border-line bg-surface-raised p-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-medium">Scene set</h2>
+            <span id="previz-revision" class="font-mono text-[11px] text-muted"></span>
+          </div>
+          <div id="previz-set-controls" class="mt-3 grid grid-cols-2 gap-2 text-xs"></div>
+          <p id="previz-scene-note" class="mt-2 text-[11px] text-muted"></p>
+        </div>
+        <div class="rounded-xl border border-line bg-surface-raised p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-sm font-medium">Selection</h2>
+            <div class="flex gap-1">
+              <button id="previz-add-figure" class="rounded border border-line px-2 py-1 text-[11px] text-muted hover:text-ink">+ Figure</button>
+              <button id="previz-add-box" class="rounded border border-line px-2 py-1 text-[11px] text-muted hover:text-ink">+ Box</button>
+            </div>
+          </div>
+          <div id="previz-inspector" class="mt-3 space-y-2 text-xs">
+            <p class="text-muted">Select a figure or box in the view.</p>
+          </div>
+        </div>
+        <div class="rounded-xl border border-line bg-surface-raised p-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-medium">Shot camera</h2>
+            <span id="previz-shot-label" class="font-mono text-[11px] text-muted"></span>
+          </div>
+          <div id="previz-camera" class="mt-3 space-y-2 text-xs"></div>
+        </div>
+        <div id="previz-proposals" class="hidden rounded-xl border border-accent/40 bg-accent/5 p-4 text-xs"></div>
+      </aside>
+    </div>
+
+    <div id="previz-status" class="rounded-lg border border-line bg-surface-raised px-3 py-2 text-xs text-muted">Loading previz…</div>
+    <div id="previz-empty" class="hidden"></div>
+  </section>
+</Shell>
+
+<script>
+  import { initPreviz } from "../scripts/previz";
+  initPreviz();
+</script>

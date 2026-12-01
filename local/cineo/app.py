@@ -44,7 +44,8 @@ SHIMS_DIR = Path(__file__).resolve().with_name("shims")
 DEFAULT_CORE_DIR = REPO_ROOT / "core"
 WEB_DIST = REPO_ROOT / "web" / "dist"
 PUBLIC_PATHS = frozenset({
-    "/", "/login", "/login/", "/project", "/project/", "/jobs", "/jobs/",
+    "/", "/login", "/login/", "/project", "/project/", "/script", "/script/",
+    "/previz", "/previz/", "/jobs", "/jobs/",
     "/media", "/media/", "/settings", "/settings/", "/timeline", "/timeline/",
     "/deliver", "/deliver/", "/generate", "/generate/", "/api/health",
     "/api/health/core", "/api/runtime", "/api/capabilities", "/favicon.ico",

@@ -4,6 +4,32 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-11-30
+
+### Added
+
+- Full Fountain editor at `/script`: CodeMirror 6, Fountain line styling,
+  revision-guarded whole-script saves, scene navigator and script facts.
+- Visual timeline editor at `/timeline`: canvas ruler and tracks, clip
+  selection, drag-to-move (slide on V1), edge trimming, split, delete, markers,
+  zoom, and cut switching.
+- Audio mixing in the timeline: waveform display, clip gain and fades, track
+  gain/mute/solo, automatic ducking, and Web Audio audition of the selected
+  sound at its mixed gain.
+- Previz at `/previz`: Three.js set view with the scene kit, figures, shot
+  cameras and frustums, figure drag/pose/name editing, box editing, light and
+  floor controls, block-scene from script, camera-from-view, and agent proposal
+  review.
+- Script and Previz navigation, plus project-page links; both pages are public
+  routes like the other browser pages.
+- Backend and browser tests for the Fountain round trip, timeline mix/trim,
+  previz block and camera writes.
+
+### Changed
+
+- The Timeline page is now an editor; the previous read-only card view is gone.
+- `README.md` documents the Phase 4 surface.
+
 ## [0.5.0] - 2026-11-30
 
 ### Added

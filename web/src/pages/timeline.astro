@@ -3,20 +3,50 @@ import Shell from "../layouts/Shell.astro";
 ---
 
 <Shell title="Timeline" active="timeline">
-  <section class="space-y-6">
+  <section class="space-y-4">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
         <p class="text-xs uppercase tracking-[0.18em] text-muted">Cut</p>
         <h1 class="mt-1 text-2xl font-semibold tracking-tight">Timeline</h1>
-        <p id="timeline-subtitle" class="mt-1 text-sm text-muted">Read-only view of the active cut.</p>
+        <p id="timeline-subtitle" class="mt-1 text-sm text-muted">Visual cut editor with audio mixing.</p>
       </div>
-      <button id="refresh-timeline" class="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:border-accent/60 hover:text-ink">
-        Refresh
-      </button>
+      <div class="flex flex-wrap items-center gap-2">
+        <select id="timeline-cut" class="rounded-lg border border-line bg-surface px-3 py-2 text-sm"></select>
+        <span id="timeline-revision" class="font-mono text-xs text-muted"></span>
+        <button id="refresh-timeline" class="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:border-accent/60 hover:text-ink">
+          Refresh
+        </button>
+      </div>
     </div>
-    <div id="timeline-body" class="space-y-4">
-      <p class="text-sm text-muted">Loading timeline…</p>
+
+    <div class="rounded-xl border border-line bg-surface-raised">
+      <div class="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+        <button id="timeline-split" class="rounded-md border border-line px-2.5 py-1.5 text-xs text-muted hover:border-accent/60 hover:text-ink">
+          Split at playhead
+        </button>
+        <button id="timeline-delete" class="rounded-md border border-line px-2.5 py-1.5 text-xs text-muted hover:border-danger/60 hover:text-danger">
+          Delete clip
+        </button>
+        <button id="timeline-marker" class="rounded-md border border-line px-2.5 py-1.5 text-xs text-muted hover:border-accent/60 hover:text-ink">
+          Add marker
+        </button>
+        <button id="timeline-duck" class="rounded-md border border-line px-2.5 py-1.5 text-xs text-muted hover:border-accent/60 hover:text-ink">
+          Duck music
+        </button>
+        <span class="mx-1 h-4 w-px bg-line"></span>
+        <label class="flex items-center gap-2 text-xs text-muted">Zoom
+          <input id="timeline-zoom" type="range" min="0.35" max="8" step="0.05" value="2" class="w-28 accent-[var(--color-accent)]" />
+        </label>
+        <span id="timeline-playhead-label" class="ml-auto font-mono text-[11px] text-muted"></span>
+      </div>
+      <div id="timeline-scroll" class="overflow-x-auto">
+        <canvas id="timeline-canvas" class="timeline-canvas"></canvas>
+      </div>
+      <div id="timeline-status" class="border-t border-line px-3 py-2 text-xs text-muted">Loading cut…</div>
     </div>
+
+    <div id="timeline-mixer" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3"></div>
+    <div id="timeline-inspector" class="grid gap-4 lg:grid-cols-2"></div>
     <div id="timeline-empty" class="hidden"></div>
   </section>
 </Shell>

@@ -248,6 +248,10 @@ async function load(): Promise<void> {
     const subtitle = document.getElementById("brief-subtitle");
     if (title) title.textContent = project?.name ?? "Project";
     if (subtitle) subtitle.textContent = project ? `${project.available ? "Available" : "Folder missing"} · ${pid}` : pid;
+    const editorLink = document.getElementById("script-full-editor") as HTMLAnchorElement | null;
+    if (editorLink) editorLink.href = `/script/?project=${encodeURIComponent(pid)}`;
+    const previzLink = document.getElementById("script-previz") as HTMLAnchorElement | null;
+    if (previzLink) previzLink.href = `/previz/?project=${encodeURIComponent(pid)}`;
 
     const [state, script, jobs] = await Promise.all([
       api<StateData>("/api/projects/state", {

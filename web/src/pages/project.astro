@@ -22,7 +22,11 @@ import Shell from "../layouts/Shell.astro";
         <div class="rounded-xl border border-line bg-surface-raised p-5">
           <div class="flex items-center justify-between">
             <h2 class="text-sm font-medium">Script</h2>
-            <span id="script-revision" class="font-mono text-xs text-muted"></span>
+            <div class="flex items-center gap-3">
+              <span id="script-revision" class="font-mono text-xs text-muted"></span>
+              <a id="script-full-editor" href="/script/" class="text-xs text-accent hover:underline">Full editor</a>
+              <a id="script-previz" href="/previz/" class="text-xs text-muted hover:text-accent">Previz</a>
+            </div>
           </div>
           <div id="script-scenes" class="scrollbar-thin mt-4 max-h-[34rem] space-y-2 overflow-y-auto pr-1">
             <p class="text-sm text-muted">Loading script…</p>
