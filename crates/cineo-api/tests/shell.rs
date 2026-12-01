@@ -2706,3 +2706,292 @@ async fn previz_clip_encodes_and_verifies_a_guide() {
     assert_eq!(refused["ok"], false);
     assert_eq!(refused["reason_code"], "frame_size");
 }
+
+#[allow(clippy::while_let_loop)]
+fn fake_comfy() -> String {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                continue;
+            };
+            let mut buffer = Vec::new();
+            let mut chunk = [0_u8; 4096];
+            let mut content_length = 0_usize;
+            loop {
+                let Ok(read) = stream.read(&mut chunk) else {
+                    break;
+                };
+                if read == 0 {
+                    break;
+                }
+                buffer.extend_from_slice(&chunk[..read]);
+                if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let text = String::from_utf8_lossy(&buffer);
+                    for line in text.lines() {
+                        if let Some(value) = line
+                            .strip_prefix("Content-Length:")
+                            .or_else(|| line.strip_prefix("content-length:"))
+                        {
+                            content_length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                    let header_end = buffer
+                        .windows(4)
+                        .position(|window| window == b"\r\n\r\n")
+                        .map(|position| position + 4)
+                        .unwrap_or(buffer.len());
+                    if buffer.len() >= header_end + content_length {
+                        break;
+                    }
+                }
+            }
+            let request = String::from_utf8_lossy(&buffer);
+            let path = request
+                .lines()
+                .next()
+                .and_then(|line| line.split_whitespace().nth(1))
+                .unwrap_or("/");
+            let (status, body) = if request.starts_with("POST /prompt ") {
+                ("200 OK", r#"{"prompt_id":"prompt-1"}"#.to_string())
+            } else if path.starts_with("/history/prompt-1") {
+                (
+                    "200 OK",
+                    r#"{"prompt-1":{"status":{"completed":true,"status_str":"success"},"outputs":{}}}"#
+                        .to_string(),
+                )
+            } else if path.starts_with("/api/jobs/") {
+                ("200 OK", "{}".to_string())
+            } else if path.starts_with("/queue") {
+                (
+                    "200 OK",
+                    r#"{"queue_running":[],"queue_pending":[]}"#.to_string(),
+                )
+            } else if path.starts_with("/history") {
+                ("200 OK", "{}".to_string())
+            } else {
+                ("404 Not Found", "{}".to_string())
+            };
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    origin
+}
+
+#[tokio::test]
+async fn comfy_submit_poll_and_cancel_write_the_job_ledger() {
+    let home = tempfile::tempdir().unwrap();
+    let parent = tempfile::tempdir().unwrap();
+    let origin = fake_comfy();
+    std::fs::write(
+        home.path().join("config.json"),
+        serde_json::json!({
+            "server": {},
+            "plugins": {"entries": {"film-suite": {"settings": {"comfy_url": origin}}}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let state = state(home.path());
+    let bootstrap = state.auth.new_bootstrap();
+    let app = build_app(state.clone());
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/auth/bootstrap?token={bootstrap}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/sample/open")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"parent": parent.path()}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let sample: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let project_id = sample["project"]["project_id"].as_str().unwrap();
+    let database = home
+        .path()
+        .join("plugin-data/film-suite/generation-jobs.sqlite3");
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE studio_jobs (
+                studio_job_id TEXT PRIMARY KEY,
+                client_request_id TEXT NOT NULL UNIQUE,
+                provider_id TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                provider_job_id TEXT,
+                connection_id TEXT NOT NULL,
+                request_json TEXT NOT NULL,
+                request_hash TEXT NOT NULL,
+                project_id TEXT,
+                row_contract INTEGER NOT NULL,
+                destination_identity TEXT,
+                published_identity TEXT,
+                frozen_destination TEXT,
+                requested_basename TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                queued_at REAL,
+                running_at REAL,
+                completed_at REAL,
+                reason_code TEXT
+            );",
+        )
+        .unwrap();
+    drop(connection);
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/submit")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.generation-request/1",
+                        "provider_id": "comfyui-local",
+                        "target_id": "minimax-h3-t2v",
+                        "client_request_id": "req_test_1",
+                        "requested_basename": "harbour.mp4",
+                        "project_ref": {"project_id": project_id},
+                        "args": {
+                            "prompt": "A ferry leaves the harbour.",
+                            "duration_seconds": 4,
+                            "seed": 1,
+                            "aspect_ratio": "16:9 (Widescreen)",
+                            "megapixels": 1.0
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let receipt: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(receipt["details"]["status"], "queued");
+    assert_eq!(receipt["details"]["provider_job_id"], "prompt-1");
+    assert_eq!(receipt["details"]["target_id"], "minimax-h3-t2v");
+    let job_id = receipt["details"]["id"].as_str().unwrap().to_string();
+
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    let row: (String, String, i64, String) = connection
+        .query_row(
+            "SELECT provider_job_id, state, row_contract, request_json FROM studio_jobs WHERE studio_job_id = ?1",
+            [&job_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(row.0, "prompt-1");
+    assert_eq!(row.1, "queued");
+    assert_eq!(row.2, 4);
+    let request_value: serde_json::Value = serde_json::from_str(&row.3).unwrap();
+    assert_eq!(request_value["provider_id"], "comfyui-local");
+    assert_eq!(request_value["target_id"], "minimax-h3-t2v");
+    assert_eq!(
+        request_value["args"]["prompt"],
+        "A ferry leaves the harbour."
+    );
+    drop(connection);
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/poll")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(serde_json::json!({"id": job_id}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let polled: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(polled["details"]["status"], "ready");
+    assert!(polled["details"]["completed_at"].is_number());
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/submit")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.generation-request/1",
+                        "provider_id": "comfyui-local",
+                        "target_id": "minimax-h3-t2v",
+                        "client_request_id": "req_test_2",
+                        "requested_basename": "cancel.mp4",
+                        "project_ref": {"project_id": project_id},
+                        "args": {
+                            "prompt": "A second take.",
+                            "duration_seconds": 4,
+                            "seed": 2,
+                            "aspect_ratio": "16:9 (Widescreen)",
+                            "megapixels": 1.0
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let second: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let second_id = second["details"]["id"].as_str().unwrap().to_string();
+
+    let response = app
+        .oneshot(
+            request("POST", "/api/cancel")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(serde_json::json!({"id": second_id}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let cancelled: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(cancelled["details"]["status"], "cancelled");
+    assert_eq!(cancelled["reason_code"], "cancelled");
+}

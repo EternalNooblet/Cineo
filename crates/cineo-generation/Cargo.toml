@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+hex.workspace = true
+rand.workspace = true
+reqwest.workspace = true
 rusqlite.workspace = true
+sha2.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

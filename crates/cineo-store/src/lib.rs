@@ -178,6 +178,33 @@ impl Config {
             })
     }
 
+    pub fn workflows_dir(&self) -> PathBuf {
+        if let Some(path) = std::env::var_os("CINEO_WORKFLOWS_DIR") {
+            return PathBuf::from(path);
+        }
+        let cwd = std::env::current_dir().unwrap_or_else(|_| self.home.clone());
+        let mut candidates = vec![
+            cwd.join("core/dashboard/workflows"),
+            cwd.join("dashboard/workflows"),
+            cwd.join("workflows"),
+        ];
+        if let Ok(executable) = std::env::current_exe() {
+            for ancestor in executable.ancestors().skip(1).take(4) {
+                candidates.push(ancestor.join("core/dashboard/workflows"));
+                candidates.push(ancestor.join("dashboard/workflows"));
+                candidates.push(ancestor.join("workflows"));
+            }
+        }
+        candidates
+            .push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../core/dashboard/workflows"));
+        candidates
+            .into_iter()
+            .find(|candidate| candidate.is_dir())
+            .unwrap_or_else(|| {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../core/dashboard/workflows")
+            })
+    }
+
     pub fn folders(&self) -> Vec<String> {
         self.raw
             .get("folders")

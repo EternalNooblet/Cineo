@@ -9,6 +9,7 @@ axum.workspace = true
 base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
+cineo-comfy = { path = "../cineo-comfy" }
 cineo-contracts = { path = "../cineo-contracts" }
 cineo-domain = { path = "../cineo-domain" }
 cineo-generation = { path = "../cineo-generation" }

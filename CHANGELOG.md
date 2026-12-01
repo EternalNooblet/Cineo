@@ -4,6 +4,27 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.25.0] - 2026-12-01
+
+### Added
+
+- ComfyUI workflow compilation now supports manifests with `parameters`
+  (type/range/enum checks and JSON pointers), including the H3 video workflows.
+- Rust ComfyUI client: submit, history, queue and cancel against the configured
+  local origin.
+- `POST /api/submit`, `/api/poll` and `/api/cancel` for `comfyui-local`:
+  compile the workflow, POST `/prompt`, record a V4 `studio_jobs` row, then
+  transition it from ComfyUI history or cancel it.
+- API tests with a fake ComfyUI server; the submitted row is readable by
+  Python's own `JobStore.list_recent`.
+
+### Notes
+
+- Ready-output download/collection and reconciliation are not ported, so a
+  completed Rust submit is marked ready without publishing its file. Image
+  producer submission, other providers, Deliver/refusal jobs, dismiss, MCP and
+  audio/music/voice still proxy.
+
 ## [0.24.0] - 2026-12-01
 
 ### Added

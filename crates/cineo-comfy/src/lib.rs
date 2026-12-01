@@ -116,6 +116,7 @@ impl Workflow {
         apply_models(&mut graph, &self.manifest)?;
         apply_legacy_pointers(&mut graph, &self.manifest, values)?;
         apply_slots(&mut graph, &self.manifest, values)?;
+        apply_parameters(&mut graph, &self.manifest, values)?;
         let (node, key) = output_of(&self.manifest, &graph)?;
         Ok(Compiled {
             id: self.id.clone(),
@@ -196,6 +197,80 @@ fn apply_slots(
         };
         validate_slot(name, slot, value)?;
         let pointer = slot
+            .get("pointer")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CompileError::InvalidPointer(name.clone()))?;
+        pointer_set(graph, pointer, value.clone())?;
+    }
+    Ok(())
+}
+
+fn apply_parameters(
+    graph: &mut Value,
+    manifest: &Value,
+    values: &Map<String, Value>,
+) -> Result<(), CompileError> {
+    let Some(parameters) = manifest.get("parameters").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    for (name, value) in values {
+        let Some(parameter) = parameters.get(name) else {
+            return Err(CompileError::UnknownControl(name.clone()));
+        };
+        let kind = parameter.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "string" => {
+                if !value.is_string() {
+                    return Err(CompileError::ControlType {
+                        control: name.clone(),
+                    });
+                }
+            }
+            "number" | "integer" => {
+                let number = value.as_f64().ok_or_else(|| CompileError::ControlType {
+                    control: name.clone(),
+                })?;
+                if kind == "integer" && number.fract() != 0.0 {
+                    return Err(CompileError::ControlType {
+                        control: name.clone(),
+                    });
+                }
+                if parameter.get("integer_only").and_then(Value::as_bool) == Some(true)
+                    && number.fract() != 0.0
+                {
+                    return Err(CompileError::ControlType {
+                        control: name.clone(),
+                    });
+                }
+                if parameter
+                    .get("minimum")
+                    .and_then(Value::as_f64)
+                    .is_some_and(|minimum| number < minimum)
+                    || parameter
+                        .get("maximum")
+                        .and_then(Value::as_f64)
+                        .is_some_and(|maximum| number > maximum)
+                {
+                    return Err(CompileError::ControlRange {
+                        control: name.clone(),
+                    });
+                }
+            }
+            "boolean" if !value.is_boolean() => {
+                return Err(CompileError::ControlType {
+                    control: name.clone(),
+                });
+            }
+            _ => {}
+        }
+        if let Some(options) = parameter.get("enum").and_then(Value::as_array) {
+            if !options.iter().any(|option| json_equal(option, value)) {
+                return Err(CompileError::ControlRange {
+                    control: name.clone(),
+                });
+            }
+        }
+        let pointer = parameter
             .get("pointer")
             .and_then(Value::as_str)
             .ok_or_else(|| CompileError::InvalidPointer(name.clone()))?;

@@ -304,6 +304,9 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/import", post(projects_script_import))
         .route("/projects/script/export", post(projects_script_export))
         .route("/jobs/list", post(jobs_list))
+        .route("/submit", post(generation_submit))
+        .route("/poll", post(generation_poll))
+        .route("/cancel", post(generation_cancel))
         .route("/projects/{project_id}/media", get(projects_media))
         .route("/media/feed", post(media_feed))
         .route("/media/marks/read", post(media_marks_read))
@@ -3138,6 +3141,317 @@ async fn jobs_list(State(state): State<Arc<AppState>>, Json(body): Json<JobsList
             Json(json!({"error": {"code": error.code, "message": error.message}})),
         )
             .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GenerationSubmitBody {
+    #[serde(rename = "schema")]
+    schema: Option<String>,
+    #[serde(default)]
+    provider_id: Option<String>,
+    #[serde(default)]
+    target_id: Option<String>,
+    #[serde(default)]
+    args: Map<String, Value>,
+    #[serde(default)]
+    client_request_id: Option<String>,
+    #[serde(default)]
+    requested_basename: Option<String>,
+    #[serde(default)]
+    save_to: Option<String>,
+    #[serde(default)]
+    approved_roots: Vec<String>,
+    #[serde(default)]
+    project_ref: Option<ProjectReferenceBody>,
+    #[serde(default)]
+    project_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GenerationIdBody {
+    id: String,
+    #[serde(default)]
+    expected_project_id: Option<String>,
+}
+
+fn generation_error(code: &str, message: &str) -> Response {
+    Json(json!({"error": message, "reason_code": code})).into_response()
+}
+
+fn workflow_directory(root: &Path, target_id: &str) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(root).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let manifest = std::fs::read_to_string(path.join("manifest.json"))
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        if manifest
+            .as_ref()
+            .and_then(|value| value.get("id"))
+            .and_then(Value::as_str)
+            == Some(target_id)
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+async fn generation_submit(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<GenerationSubmitBody>,
+) -> Response {
+    if body.schema.as_deref().is_some_and(|schema| {
+        !matches!(
+            schema,
+            "studio.generation-request/1" | "studio.generation-submit/1"
+        )
+    }) {
+        return generation_error("invalid_request", "The generation request is invalid.");
+    }
+    if body.provider_id.as_deref() != Some("comfyui-local") {
+        return generation_error("unknown_target", "Generation provider not supported.");
+    }
+    let Some(target_id) = body.target_id.as_deref().filter(|value| !value.is_empty()) else {
+        return generation_error("request_id_missing", "A target id is required.");
+    };
+    let Some(client_request_id) = body
+        .client_request_id
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    else {
+        return generation_error("request_id_missing", "A client_request_id is required.");
+    };
+    if !body.args.contains_key("prompt") {
+        return generation_error("invalid_request", "A prompt is required.");
+    }
+    let Some(workflow_dir) = workflow_directory(&state.config.workflows_dir(), target_id) else {
+        return generation_error("unknown_target", "Generation target not found.");
+    };
+    let workflow = match cineo_comfy::load_workflow(&workflow_dir) {
+        Ok(workflow) => workflow,
+        Err(error) => return generation_error("unknown_target", &error.to_string()),
+    };
+    let compiled = match workflow.compile(&body.args) {
+        Ok(compiled) => compiled,
+        Err(error) => return generation_error("invalid_request", &error.to_string()),
+    };
+    let origin = state
+        .config
+        .comfy_url()
+        .unwrap_or_else(|| "http://127.0.0.1:8188".to_string());
+    let client = match cineo_generation::ComfyClient::new(&origin) {
+        Ok(client) => client,
+        Err(error) => return generation_error(&error.code, &error.message),
+    };
+    let provider_job_id = match client.submit(&compiled.graph, client_request_id).await {
+        Ok(prompt_id) => prompt_id,
+        Err(error) => return generation_error(&error.code, &error.message),
+    };
+    let directory = if let Some(reference) = &body.project_ref {
+        match planning_directory(&state, reference) {
+            Ok(directory) => Some(directory),
+            Err(error) => return generation_error(&error.code, &error.message),
+        }
+    } else {
+        None
+    };
+    let destination = body
+        .save_to
+        .as_deref()
+        .filter(|value| Path::new(value).is_absolute())
+        .map(PathBuf::from)
+        .or_else(|| directory.as_ref().map(|directory| directory.join("output")))
+        .unwrap_or_else(|| state.layout.scratch());
+    if std::fs::create_dir_all(&destination).is_err() {
+        let _ = client.cancel(&provider_job_id).await;
+        return generation_error("ledger_unavailable", "The output folder is unavailable.");
+    }
+    let basename = body
+        .requested_basename
+        .as_deref()
+        .map(|value| {
+            value
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or(value)
+                .trim()
+                .to_string()
+        })
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "take.mp4".to_string());
+    let project_id = body.project_id.clone().or_else(|| {
+        body.project_ref
+            .as_ref()
+            .map(|reference| reference.project_id.clone())
+    });
+    let mut request = Map::new();
+    request.insert(
+        "schema".to_string(),
+        Value::String("studio.generation-request/1".to_string()),
+    );
+    request.insert(
+        "client_request_id".to_string(),
+        Value::String(client_request_id.to_string()),
+    );
+    request.insert(
+        "provider_id".to_string(),
+        Value::String("comfyui-local".to_string()),
+    );
+    request.insert(
+        "target_id".to_string(),
+        Value::String(target_id.to_string()),
+    );
+    request.insert("args".to_string(), Value::Object(body.args.clone()));
+    request.insert(
+        "save_to".to_string(),
+        Value::String(
+            body.save_to
+                .clone()
+                .unwrap_or_else(|| destination.to_string_lossy().to_string()),
+        ),
+    );
+    request.insert(
+        "approved_roots".to_string(),
+        Value::Array(
+            body.approved_roots
+                .iter()
+                .cloned()
+                .map(Value::String)
+                .collect(),
+        ),
+    );
+    if let Some(project_id) = &project_id {
+        request.insert("project_id".to_string(), Value::String(project_id.clone()));
+    }
+    let insert = cineo_generation::ComfyJobInsert {
+        project_id: project_id.clone(),
+        target_id: target_id.to_string(),
+        client_request_id: client_request_id.to_string(),
+        requested_basename: basename,
+        destination,
+        request: Value::Object(request),
+        provider_job_id: provider_job_id.clone(),
+    };
+    match cineo_generation::insert_comfy_job(&state.layout.home, &insert) {
+        Ok(receipt) => Json(receipt).into_response(),
+        Err(error) => {
+            let _ = client.cancel(&provider_job_id).await;
+            generation_error(&error.code, &error.message)
+        }
+    }
+}
+
+async fn generation_poll(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<GenerationIdBody>,
+) -> Response {
+    let id = body.id.trim();
+    let Some(row) = cineo_generation::read_job(&state.layout.home, id) else {
+        return generation_error("invalid_request", "Generation job not found.");
+    };
+    if body
+        .expected_project_id
+        .as_deref()
+        .is_some_and(|expected| row.project_id.as_deref() != Some(expected))
+    {
+        return generation_error("invalid_request", "Generation job not found.");
+    }
+    let Some(prompt_id) = row.provider_job_id.as_deref() else {
+        return Json(cineo_generation::receipt(&row)).into_response();
+    };
+    if row.provider_id != "comfyui-local" {
+        return Json(cineo_generation::receipt(&row)).into_response();
+    }
+    let origin = state
+        .config
+        .comfy_url()
+        .unwrap_or_else(|| "http://127.0.0.1:8188".to_string());
+    let client = match cineo_generation::ComfyClient::new(&origin) {
+        Ok(client) => client,
+        Err(error) => return generation_error(&error.code, &error.message),
+    };
+    let mut state_now = row.state.clone();
+    let mut reason = row.reason_code.clone();
+    if let Ok(history) = client.history(prompt_id).await {
+        if let Some(entry) = history.get(prompt_id) {
+            let completed = entry
+                .get("status")
+                .and_then(|status| status.get("completed"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let failed = entry
+                .get("status")
+                .and_then(|status| status.get("status_str"))
+                .and_then(Value::as_str)
+                == Some("error");
+            if completed && failed {
+                state_now = "failed".to_string();
+                reason = Some("execution_failed".to_string());
+            } else if completed {
+                state_now = "ready".to_string();
+            } else {
+                state_now = "running".to_string();
+            }
+        } else if let Ok(queue) = client.queue().await {
+            let running = queue
+                .get("queue_running")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|row| row.get(1).and_then(Value::as_str) == Some(prompt_id));
+            state_now = if running { "running" } else { "queued" }.to_string();
+        }
+    }
+    if state_now != row.state {
+        if let Some(updated) =
+            cineo_generation::transition_job(&state.layout.home, id, &state_now, reason.as_deref())
+        {
+            return Json(cineo_generation::receipt(&updated)).into_response();
+        }
+    }
+    Json(cineo_generation::receipt(&row)).into_response()
+}
+
+async fn generation_cancel(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<GenerationIdBody>,
+) -> Response {
+    let id = body.id.trim();
+    let Some(row) = cineo_generation::read_job(&state.layout.home, id) else {
+        return generation_error("invalid_request", "Generation job not found.");
+    };
+    if body
+        .expected_project_id
+        .as_deref()
+        .is_some_and(|expected| row.project_id.as_deref() != Some(expected))
+    {
+        return generation_error("invalid_request", "Generation job not found.");
+    }
+    if matches!(
+        row.state.as_str(),
+        "ready" | "failed" | "moderated" | "cancelled"
+    ) {
+        return Json(cineo_generation::receipt(&row)).into_response();
+    }
+    if let Some(prompt_id) = row.provider_job_id.as_deref() {
+        let origin = state
+            .config
+            .comfy_url()
+            .unwrap_or_else(|| "http://127.0.0.1:8188".to_string());
+        if let Ok(client) = cineo_generation::ComfyClient::new(&origin) {
+            let _ = client.cancel(prompt_id).await;
+        }
+    }
+    match cineo_generation::transition_job(&state.layout.home, id, "cancelled", Some("cancelled")) {
+        Some(updated) => Json(cineo_generation::receipt(&updated)).into_response(),
+        None => generation_error("ledger_unavailable", "The job could not be updated."),
     }
 }
 
