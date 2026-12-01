@@ -477,12 +477,43 @@ fn dismissed_ids(home: &Path, owner_scope: &str) -> HashSet<String> {
     HashSet::new()
 }
 
+pub fn reconcile_ready_outputs(home: &Path) -> Vec<String> {
+    let Some(path) = first_file(home, VIDEO_SCHEMA) else {
+        return Vec::new();
+    };
+    let Some(connection) = open(&path) else {
+        return Vec::new();
+    };
+    let Ok(mut statement) = connection.prepare(
+        "SELECT studio_job_id, published_path FROM studio_jobs          WHERE state = 'ready' AND published_path IS NOT NULL",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }) else {
+        return Vec::new();
+    };
+    let missing: Vec<String> = rows
+        .flatten()
+        .filter(|(_, path)| !Path::new(path).is_file())
+        .map(|(job_id, _)| job_id)
+        .collect();
+    drop(statement);
+    drop(connection);
+    for job_id in &missing {
+        let _ = transition_job(home, job_id, "failed", Some("output_missing"));
+    }
+    missing
+}
+
 pub fn jobs_list(
     home: &Path,
     owner_scope: &str,
     limit: usize,
     include_dismissed: bool,
 ) -> Result<Value, GenerationError> {
+    let _ = reconcile_ready_outputs(home);
     if owner_scope.len() < 18 || owner_scope.len() > 47 {
         return Err(GenerationError::new(
             "invalid_request",

@@ -3062,3 +3062,104 @@ async fn comfy_submit_poll_and_cancel_write_the_job_ledger() {
     assert_eq!(cancelled["details"]["status"], "cancelled");
     assert_eq!(cancelled["reason_code"], "cancelled");
 }
+
+#[tokio::test]
+async fn jobs_list_reconciles_a_missing_ready_output() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let bootstrap = state.auth.new_bootstrap();
+    let app = build_app(state.clone());
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/auth/bootstrap?token={bootstrap}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let film = home.path().join("plugin-data/film-suite");
+    std::fs::create_dir_all(&film).unwrap();
+    let database = film.join("generation-jobs.sqlite3");
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE studio_jobs (
+                studio_job_id TEXT PRIMARY KEY,
+                project_id TEXT,
+                state TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                requested_basename TEXT NOT NULL,
+                published_path TEXT,
+                request_json TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL,
+                running_at REAL,
+                completed_at REAL,
+                reason_code TEXT
+            );",
+        )
+        .unwrap();
+    let project_id = "prj_11111111111111111111111111111111";
+    connection
+        .execute(
+            "INSERT INTO studio_jobs (studio_job_id, project_id, state, target_id, requested_basename, published_path, request_json, created_at) \
+             VALUES (?1, ?2, 'ready', 'minimax-h3-t2v', 'gone.mp4', ?3, ?4, 10.0)",
+            rusqlite::params![
+                "studio:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                project_id,
+                home.path().join("missing/gone.mp4").to_string_lossy().to_string(),
+                serde_json::json!({"args": {"prompt": "A gone take"}}).to_string()
+            ],
+        )
+        .unwrap();
+    drop(connection);
+
+    let response = app
+        .oneshot(
+            request("POST", "/api/jobs/list")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.jobs-list/1",
+                        "owner_scope": format!("film_owner:{project_id}"),
+                        "limit": 40
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let jobs: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let job = &jobs["jobs"][0];
+    assert_eq!(job["state"], "failed");
+    assert_eq!(job["raw_state"], "failed");
+    assert_eq!(job["reason_code"], "output_missing");
+    assert_eq!(jobs["counts"]["failed"], 1);
+
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    let (state, reason): (String, Option<String>) = connection
+        .query_row(
+            "SELECT state, reason_code FROM studio_jobs WHERE studio_job_id = 'studio:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(state, "failed");
+    assert_eq!(reason.as_deref(), Some("output_missing"));
+}

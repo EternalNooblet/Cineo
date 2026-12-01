@@ -4,6 +4,21 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.27.0] - 2026-12-01
+
+### Added
+
+- Jobs list reconciliation for pre-existing ready ComfyUI/video rows whose
+  published file is missing: the row is persisted as `failed` with
+  `output_missing` before it is listed.
+- API test creates a ready ledger row with a missing output and verifies the
+  persisted failure, raw state, reason and failed count.
+
+### Notes
+
+- Image-producer submission/collection, other generation providers,
+  Deliver/refusal jobs, dismiss, MCP and audio/music/voice still proxy.
+
 ## [0.26.0] - 2026-12-01
 
 ### Added
