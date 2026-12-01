@@ -277,6 +277,7 @@ dependencies = [
  "cineo-review",
  "cineo-store",
  "cineo-voice",
+ "flate2",
  "fs2",
  "futures-util",
  "hex",

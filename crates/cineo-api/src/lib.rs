@@ -56,6 +56,7 @@ mod recipe;
 mod review;
 mod settings;
 mod sound_check;
+mod styles;
 mod suite_bridge;
 mod timeline_refs;
 mod video_support;
@@ -390,6 +391,11 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/image/edits/write", post(image_edits_write))
         .route("/recipe/read", post(recipe::read))
         .route("/settings", get(settings::read).put(settings::write))
+        .route("/styles/search", post(styles::search_route))
+        .route("/styles/detail", post(styles::detail_route))
+        .route("/styles/thumbs", post(styles::thumbs_route))
+        .route("/styles/categories/read", post(styles::categories_read))
+        .route("/styles/categories/write", post(styles::categories_write))
         .route("/settings/test", post(settings::test))
         .route("/music/range", post(music::write))
         .route("/music/range/read", post(music::read))
