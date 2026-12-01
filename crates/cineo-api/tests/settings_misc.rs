@@ -462,6 +462,9 @@ fn state_with_models(home: &std::path::Path, models: &std::path::Path) -> Arc<Ap
     config
         .set_setting("comfy_models", json!(models.to_string_lossy()))
         .unwrap();
+    config
+        .set_setting("comfy_url", json!("http://127.0.0.1:1"))
+        .unwrap();
     if let Some(root) = models.parent() {
         config
             .set_setting("comfy_root", json!(root.to_string_lossy()))
@@ -544,6 +547,37 @@ async fn model_catalog_lists_the_families_and_local_files() {
         qwen_create["submit"]["tool"],
         "continuo_image_workflow_submit"
     );
+
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/models/catalog",
+            &json!({"check_classes": true}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let checked = json_body(response).await;
+    assert_eq!(checked["engine"]["reachable"], false);
+    let checked_krea2 = checked["families"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|family| family["id"] == "krea2")
+        .unwrap();
+    let checked_turbo = checked_krea2["variants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|variant| variant["id"] == "turbo")
+        .unwrap();
+    assert_eq!(checked_turbo["suite_targets"], json!([]));
+    assert_eq!(checked_turbo["evidence"]["availability"], "unavailable");
+    assert!(checked_turbo["evidence"]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("No ComfyUI answers at 127.0.0.1:1"));
 
     let response = app
         .clone()
@@ -1004,6 +1038,46 @@ async fn recipe_stamp_writes_the_sidecar_and_backfill_skips() {
         .unwrap()
         .contains("outside every approved root"));
 
+    let studio = folder.join("studio.mp4");
+    if !make_clip(&studio, "0.4") {
+        return;
+    }
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/recipe/stamp",
+            &json!({
+                "path": studio.to_string_lossy(),
+                "recipe": {
+                    "providerId": "comfyui-local",
+                    "targetId": "minimax-h3-t2v",
+                    "args": {"prompt": "Studio take", "seed": 3, "duration_seconds": 5},
+                    "saveTo": folder.join("studio.mp4").to_string_lossy(),
+                    "filename": "studio.mp4"
+                },
+                "project_ref": {"project_id": project_id},
+                "approved_roots": [folder.to_string_lossy()],
+                "job_id": "studio:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json_body(response).await;
+    assert_eq!(value["stamped"], true);
+    let studio_sidecar = std::path::PathBuf::from(value["sidecar"].as_str().unwrap());
+    let document: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&studio_sidecar).unwrap()).unwrap();
+    assert_eq!(document["schema"], "studio.recipe/1");
+    assert_eq!(document["provider_id"], "comfyui-local");
+    assert_eq!(document["target_id"], "minimax-h3-t2v");
+    assert_eq!(document["prompt"], "Studio take");
+    assert_eq!(document["seed"], 3);
+    assert_eq!(document["asset_identity"], "studio.mp4");
+    assert_eq!(document["entry"].get("saveTo"), None);
+    assert!(document.get("provider_job_id").is_none());
+
     let second = folder.join("second.mp4");
     if !make_clip(&second, "0.4") {
         return;
@@ -1040,4 +1114,169 @@ async fn recipe_stamp_writes_the_sidecar_and_backfill_skips() {
     let value = json_body(response).await;
     assert_eq!(value["stamped"], 0);
     assert_eq!(value["skipped"], 2);
+}
+
+#[tokio::test]
+async fn scene_engine_job_builds_the_map_and_camera_measure() {
+    let python = std::process::Command::new("python3")
+        .args(["-c", "import sys;print(sys.executable)"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .filter(|path| !path.is_empty());
+    let Some(python) = python else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let projects = tempfile::tempdir().unwrap();
+    let folder = projects.path().join("Engine film");
+    std::fs::create_dir_all(&folder).unwrap();
+    let created = cineo_store::project::create_project_with_roots(
+        home.path(),
+        &folder,
+        "Engine film",
+        &[folder.to_string_lossy().to_string()],
+    )
+    .unwrap();
+    let project_id = created.project_id.clone();
+    let clip = folder.join("clip.mp4");
+    std::fs::write(&clip, b"fake media").unwrap();
+    let engine = home
+        .path()
+        .join("plugin-data/hermes/film-suite/engines/scene-analysis");
+    std::fs::create_dir_all(&engine).unwrap();
+    let runner = engine.join("runner.py");
+    std::fs::write(
+        &runner,
+        r#"import json, sys
+print(json.dumps({
+  "schema": "studio.scene-runner-result/1",
+  "ok": True,
+  "device": "cpu",
+  "parts": {
+    "cuts": {"fps": 24.0, "n_frames": 48, "events": [{"kind": "hard", "start_frame": 12}]},
+    "speakers": {"count": 2, "turns": [{"speaker": "A", "start_s": 0.5, "end_s": 1.0}]},
+    "sync": {"available": True, "offset_frames": 2, "offset_only": False, "frozen": []},
+    "motion": {"fps": 24.0, "energy": [0.1, 0.2]}
+  },
+  "errors": {},
+  "versions": {"torch": "test"},
+  "job": {"device": "cpu"}
+}))"#,
+    )
+    .unwrap();
+    let camera = engine.join("camera_flow.py");
+    std::fs::write(
+        &camera,
+        r#"import json, sys
+print(json.dumps({"ok": True, "camera": {"zoom": 1.2, "tx": 0.03, "ty": -0.01, "rot_deg": 0.5, "inliers": 0.87, "frames": 10}}))"#,
+    )
+    .unwrap();
+    let record = json!({
+        "schema": "studio.scene-engine/1",
+        "python": python,
+        "runner": runner.to_string_lossy(),
+        "weights": {},
+        "weights_sha256": {},
+        "versions": {"engine": "test"}
+    });
+    std::fs::write(
+        engine.join("engine.json"),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/scene/analyse",
+            &json!({
+                "project_ref": {"project_id": project_id},
+                "path": clip.to_string_lossy()
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json_body(response).await;
+    assert_eq!(value["state"], "running");
+    let job_id = value["job_id"].as_str().unwrap().to_string();
+    assert!(job_id.starts_with("scn_"));
+
+    let mut done = None;
+    for _ in 0..100 {
+        let response = app
+            .clone()
+            .oneshot(post_request(
+                &cookie,
+                "/api/scene/map",
+                &json!({"job_id": job_id}),
+            ))
+            .await
+            .unwrap();
+        let value = json_body(response).await;
+        if value["state"] == "done" {
+            done = Some(value);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let done = done.expect("the fake engine job finishes");
+    let map = &done["map"];
+    assert_eq!(map["schema"], "studio.scene-map/1");
+    assert_eq!(map["clock"]["fps"], 24.0);
+    assert_eq!(map["clock"]["frames"], 48);
+    assert_eq!(map["clock"]["seconds"], 2.0);
+    assert_eq!(map["cuts"][0]["kind"], "hard");
+    assert_eq!(map["cuts"][0]["at_frame"], 12);
+    assert_eq!(map["cuts"][0]["at_s"], 0.5);
+    assert_eq!(map["speakers"]["count"], 2);
+    assert_eq!(map["sync"]["offset_frames"], 2);
+    assert_eq!(map["sync"]["offset_ms"], 83);
+    assert_eq!(map["sync"]["text"], "+2 f · 83 ms");
+    assert_eq!(map["motion"]["per_frame"], json!([0.1, 0.2]));
+    assert_eq!(map["engine"]["state"], "ok");
+    assert_eq!(map["engine"]["versions"]["torch"], "test");
+
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/scene/analyse",
+            &json!({
+                "project_ref": {"project_id": project_id},
+                "path": clip.to_string_lossy()
+            }),
+        ))
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["state"], "done");
+    assert_eq!(value["job_id"], json!(null));
+    assert_eq!(value["map"]["clock"]["frames"], 48);
+
+    let response = app
+        .oneshot(post_request(
+            &cookie,
+            "/api/scene/camera",
+            &json!({
+                "path": clip.to_string_lossy(),
+                "project_ref": {"project_id": project_id},
+                "approved_roots": [folder.to_string_lossy()]
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json_body(response).await;
+    assert_eq!(value["zoom"], 1.2);
+    assert_eq!(value["tx"], 0.03);
+    assert_eq!(value["ty"], -0.01);
+    assert_eq!(value["rot_deg"], 0.5);
+    assert_eq!(value["inliers"], 0.87);
 }

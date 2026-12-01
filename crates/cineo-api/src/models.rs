@@ -153,11 +153,13 @@ pub async fn catalog(State(state): State<Arc<AppState>>, Json(body): Json<Value>
         let engine_version = version;
         let found = discover(&root);
         let found = with_engine_files(&found, &engine_files);
+        let unreachable = comfy::unreachable_reason(&config);
         readiness = Some(readiness_map(
             &catalog_value,
             classes.as_ref(),
             &found,
             engine_version.as_deref(),
+            Some(&unreachable),
         ));
         engine = Some(comfy::engine_state(&config, Some(classes.is_some())).await);
     }
@@ -554,11 +556,71 @@ fn readiness_map(
     classes: Option<&HashSet<String>>,
     found: &HashMap<String, BTreeSet<String>>,
     version: Option<&str>,
+    unreachable: Option<&str>,
 ) -> HashMap<String, Value> {
     let engine = version
         .map(|version| format!("ComfyUI {version}"))
         .unwrap_or_else(|| "The image engine".to_string());
     let mut out = HashMap::new();
+    if classes.is_none() {
+        let reason = unreachable.unwrap_or("The image engine does not answer");
+        if let Some(families) = catalog.get("families").and_then(Value::as_array) {
+            for family in families {
+                if family.get("kind").and_then(Value::as_str) != Some("image") {
+                    continue;
+                }
+                let Some(variants) = family.get("variants").and_then(Value::as_array) else {
+                    continue;
+                };
+                for variant in variants {
+                    let target = variant
+                        .get("workflow")
+                        .and_then(|workflow| workflow.get("descriptor"))
+                        .and_then(|descriptor| descriptor.get("target_id"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_else(|| {
+                            if variant
+                                .get("suite_targets")
+                                .and_then(Value::as_array)
+                                .is_some_and(|targets| targets == &[json!(KREA2_TARGET)])
+                            {
+                                KREA2_TARGET
+                            } else {
+                                ""
+                            }
+                        });
+                    if target.is_empty() {
+                        continue;
+                    }
+                    let answer = json!({
+                        "schema": "studio.image-target-readiness/1",
+                        "target_id": target,
+                        "provider_id": "comfyui-local",
+                        "state": "unreachable",
+                        "ready": false,
+                        "reason": reason,
+                        "missing_classes": [],
+                        "missing_files": [],
+                        "schema_mismatches": [],
+                        "schema_problems": [],
+                        "inference_tested": false,
+                        "engine": {"reachable": false, "address": null, "version": null}
+                    });
+                    if target == KREA2_TARGET {
+                        let profile = variant.get("id").and_then(Value::as_str).unwrap_or("turbo");
+                        let mut profiles = Map::new();
+                        profiles.insert(profile.to_string(), answer.clone());
+                        let mut with_profiles = answer;
+                        with_profiles["profiles"] = Value::Object(profiles);
+                        out.insert(target.to_string(), with_profiles);
+                    } else {
+                        out.insert(target.to_string(), answer);
+                    }
+                }
+            }
+        }
+        return out;
+    }
     let Some(families) = catalog.get("families").and_then(Value::as_array) else {
         return out;
     };
@@ -789,7 +851,10 @@ fn build_catalog(
                             .map(ToString::to_string);
                     }
                 }
-            } else if offered && krea2_answer(readiness, variant_id).is_some() {
+            } else if offered
+                && targets == [KREA2_TARGET.to_string()]
+                && krea2_answer(readiness, variant_id).is_some()
+            {
                 let ready = krea2_answer(readiness, variant_id).unwrap_or(Value::Null);
                 let proof_fact = match proof.get("comfyui").and_then(Value::as_str) {
                     Some(comfyui) => format!(

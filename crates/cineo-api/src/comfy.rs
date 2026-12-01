@@ -227,10 +227,7 @@ pub fn label_of(origin: &str) -> Result<String, String> {
 }
 
 fn blocked(origin: &str) -> bool {
-    let no_probe = no_probe();
-    no_probe.as_deref() != Some("settings")
-        && no_probe.is_some()
-        && LOCAL_CANDIDATES.contains(&origin)
+    no_probe().is_some() && LOCAL_CANDIDATES.contains(&origin)
 }
 
 fn client() -> Result<reqwest::Client, ()> {
@@ -274,18 +271,22 @@ pub async fn ask(origin: &str, timeout: Duration) -> Value {
     let Ok(client) = client() else {
         return answer(json!(format!("No ComfyUI answers at {label}")));
     };
-    let Ok(response) = client
+    let response = match client
         .get(format!("{normalized}/system_stats"))
         .timeout(timeout)
         .send()
         .await
-    else {
-        return json!({
-            "ok": false,
-            "address": label,
-            "version": null,
-            "reason": format!("No answer from {label} within {} s", format_seconds(timeout))
-        });
+    {
+        Ok(response) => response,
+        Err(error) if error.is_timeout() => {
+            return json!({
+                "ok": false,
+                "address": label,
+                "version": null,
+                "reason": format!("No answer from {label} within {} s", format_seconds(timeout))
+            })
+        }
+        Err(_) => return answer(json!(format!("No ComfyUI answers at {label}"))),
     };
     let status = response.status();
     if status.is_redirection() {

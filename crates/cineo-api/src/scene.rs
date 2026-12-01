@@ -567,17 +567,29 @@ fn run_child(
         handle.write_all(input)?;
     }
     drop(child.stdin.take());
+    let stdout_handle = child.stdout.take().map(|mut stdout| {
+        std::thread::spawn(move || {
+            let mut output = Vec::new();
+            let _ = stdout.read_to_end(&mut output);
+            output
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|mut stderr| {
+        std::thread::spawn(move || {
+            let mut output = Vec::new();
+            let _ = stderr.read_to_end(&mut output);
+            output
+        })
+    });
     let started = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
-            let mut output = Vec::new();
-            let mut error = Vec::new();
-            if let Some(mut stdout) = child.stdout.take() {
-                let _ = stdout.read_to_end(&mut output);
-            }
-            if let Some(mut stderr) = child.stderr.take() {
-                let _ = stderr.read_to_end(&mut error);
-            }
+            let output = stdout_handle
+                .map(|handle| handle.join().unwrap_or_default())
+                .unwrap_or_default();
+            let error = stderr_handle
+                .map(|handle| handle.join().unwrap_or_default())
+                .unwrap_or_default();
             return Ok((status.code(), output, error));
         }
         if started.elapsed() > timeout {
@@ -765,11 +777,11 @@ fn run_engine(
     job["nvidia_smi_after_mb"] = json!(nvidia_memory());
     drop(lock);
     let text = String::from_utf8_lossy(&stdout);
-    let parsed = text
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-        .filter(|value| value.get("schema").and_then(Value::as_str) == Some(RESULT_SCHEMA));
+    let parsed = text.lines().rev().find_map(|line| {
+        serde_json::from_str::<Value>(line.trim())
+            .ok()
+            .filter(|value| value.get("schema").and_then(Value::as_str) == Some(RESULT_SCHEMA))
+    });
     if code != Some(0)
         || parsed
             .as_ref()
