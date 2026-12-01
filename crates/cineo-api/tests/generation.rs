@@ -283,6 +283,29 @@ async fn take_freeze_check_and_lineage_routes() {
         .oneshot(
             Request::builder()
                 .method("GET")
+                .uri("/api/image/upscale/capabilities")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["schema"], "studio.image-upscale-capabilities/1");
+    assert_eq!(value["factors"], json!([2, 4]));
+    assert_eq!(value["tile_size"]["options"][1], 512);
+    assert_eq!(value["color_correction"]["default"], "lab");
+    if value["available"] == false && value["health"]["state"] == "unreachable" {
+        assert_eq!(value["reason"], "The image engine is not running");
+    }
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
                 .uri("/api/image/export/options")
                 .header(header::HOST, "127.0.0.1:8765")
                 .header(header::COOKIE, &cookie)

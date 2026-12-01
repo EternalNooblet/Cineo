@@ -4,6 +4,20 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.54.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/image/upscale/capabilities`: SeedVR2 factors, long-edge bounds,
+  tile/overlap/colour choices and the live class/model readiness from ComfyUI
+  `/object_info`, with the unreachable engine as a state.
+- Test covers the static options and the down-engine answer.
+
+### Notes
+
+- The capability probe is not cached yet; each request checks the eleven
+  classes when the engine answers.
+
 ## [0.53.0] - 2026-12-01
 
 ### Added

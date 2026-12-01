@@ -35,6 +35,7 @@ mod image_catalog;
 mod image_loras;
 mod image_model_files;
 mod image_options;
+mod image_upscale_caps;
 mod lora_library;
 mod mcp;
 mod media_control;
@@ -353,6 +354,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/import", post(projects_script_import))
         .route("/projects/script/export", post(projects_script_export))
         .route("/image/export/options", get(image_options::export_options))
+        .route(
+            "/image/upscale/capabilities",
+            get(image_upscale_caps::capabilities),
+        )
         .route(
             "/projects/image-producer/session",
             post(image_producer_session),
