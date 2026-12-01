@@ -321,6 +321,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/previz/camera", post(projects_previz_camera))
         .route("/projects/previz/figure", post(projects_previz_figure))
         .route("/projects/previz/review", post(projects_previz_review))
+        .route("/projects/previz/clip", post(projects_previz_clip))
         .route("/projects/shot-plan/read", post(projects_shot_plan_read))
         .route("/projects/shot-plan/write", post(projects_shot_plan_write))
         .route("/projects/previz/read", post(projects_previz_read))
@@ -2416,12 +2417,35 @@ async fn projects_previz_block(
         Ok(document) => document,
         Err(code) => return planning_error(&code, "The plan is unavailable."),
     };
+    let mut elements = match load_planning(
+        &directory,
+        "elements.json",
+        cineo_plan::empty_elements(),
+        "studio.elements/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The elements are unavailable."),
+    };
+    let seeded = cineo_plan::seed_elements(
+        &mut elements,
+        &cineo_plan::script_characters(&script_state),
+        &cineo_plan::script_places(&script_state),
+    );
+    if seeded > 0 {
+        let revision = elements
+            .get("revision")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        elements["revision"] = Value::from(revision + 1);
+        let _ = save_planning(&directory, "elements.json", &elements);
+    }
     let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let cameras = match cineo_plan::block_scene(
         &mut previz,
         &mut plan,
         &body.scene,
         &script_state,
+        Some(&elements),
         "artist",
         &at,
     ) {
@@ -2976,6 +3000,104 @@ async fn projects_previz_review(
     );
     answer["restored"] = json!(restored);
     Json(answer).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrevizClipBody {
+    project_ref: ProjectReferenceBody,
+    shot: String,
+    width: u32,
+    height: u32,
+    fps_num: u32,
+    fps_den: u32,
+    frames: Vec<String>,
+    #[serde(default)]
+    sidecar: Option<Value>,
+}
+
+async fn projects_previz_clip(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<PrevizClipBody>,
+) -> Response {
+    if !(16..=4096).contains(&body.width) || !(16..=4096).contains(&body.height) {
+        return planning_error("size_invalid", "Width and height are 16 to 4096.");
+    }
+    if !body.width.is_multiple_of(2) || !body.height.is_multiple_of(2) {
+        return planning_error("size_invalid", "Width and height are even numbers.");
+    }
+    if !(1..=240_000).contains(&body.fps_num) || !(1..=1001).contains(&body.fps_den) {
+        return planning_error("fps_invalid", "The frame rate is invalid.");
+    }
+    if body.frames.is_empty() || body.frames.len() > 1201 {
+        return planning_error("frames_invalid", "1 to 1201 frames.");
+    }
+    let directory = match planning_directory(&state, &body.project_ref) {
+        Ok(directory) => directory,
+        Err(error) => return planning_error(&error.code, &error.message),
+    };
+    let plan = match load_planning(
+        &directory,
+        "shot-plan.json",
+        cineo_plan::empty_shot_plan(),
+        "studio.shot-plan/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The plan is unavailable."),
+    };
+    let previz = match load_planning(
+        &directory,
+        "previz.json",
+        cineo_plan::empty_previz(),
+        "studio.previz/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The previz set is unavailable."),
+    };
+    let mut sidecar = match body.sidecar {
+        Some(Value::Object(sidecar)) => sidecar,
+        Some(_) => return planning_error("sidecar_invalid", "sidecar is an object."),
+        None => Map::new(),
+    };
+    sidecar.insert(
+        "previz_revision".to_string(),
+        Value::from(previz.get("revision").and_then(Value::as_u64).unwrap_or(0)),
+    );
+    sidecar.insert(
+        "shot_plan_revision".to_string(),
+        Value::from(plan.get("revision").and_then(Value::as_u64).unwrap_or(0)),
+    );
+    let folder = directory.join("exports").join("previz");
+    let request = cineo_plan::PrevizClipRequest {
+        shot: body.shot,
+        width: body.width,
+        height: body.height,
+        fps_num: body.fps_num,
+        fps_den: body.fps_den,
+        frames: body.frames,
+        sidecar: Value::Object(sidecar),
+    };
+    match tokio::task::spawn_blocking(move || cineo_plan::encode_previz_clip(&folder, &request))
+        .await
+    {
+        Ok(Ok(out)) => {
+            let mut answer = json!({
+                "ok": true,
+                "reason_code": null,
+                "message": null
+            });
+            if let Some(object) = answer.as_object_mut() {
+                if let Some(out) = out.as_object() {
+                    for (key, value) in out {
+                        object.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+            Json(answer).into_response()
+        }
+        Ok(Err(error)) => planning_error(&error.code, &error.message),
+        Err(_) => planning_error("encode_failed", "The clip encoder did not finish."),
+    }
 }
 
 #[derive(Debug, Deserialize)]

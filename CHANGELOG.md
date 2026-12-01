@@ -4,6 +4,25 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.23.0] - 2026-12-01
+
+### Added
+
+- Rust previz guide clip route: validates base64 PNG frames and exact sizes,
+  encodes FFV1/RGB24 Matroska with ffmpeg, verifies width/height/frame count with
+  ffprobe, and writes the project-relative clip and sidecar.
+- Previz blocking now places action-derived props (suitcase, rope, crate, chair,
+  bench) and resolves figures to element ids/versions from the elements
+  catalogue.
+- Tests for the guide clip bytes, probe facts, sidecar revisions and a rejected
+  frame size.
+
+### Notes
+
+- The previz block still differs from Python on set-piece camera targeting and
+  the helm/console rules. Generation/ComfyUI submission, MCP and
+  audio/music/voice still proxy.
+
 ## [0.22.0] - 2026-12-01
 
 ### Added

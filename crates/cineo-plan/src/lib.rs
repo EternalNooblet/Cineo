@@ -1,3 +1,5 @@
+use base64::Engine as _;
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 #[derive(Debug, thiserror::Error)]
@@ -937,11 +939,118 @@ fn camera_for(details: &Value, figures: &[Value]) -> Value {
     })
 }
 
+fn block_figure_element(elements: Option<&Value>, name: &str) -> Option<(String, Option<String>)> {
+    let rows = elements?.get("elements")?.as_array()?;
+    let folded = name.to_lowercase();
+    let element = rows.iter().find(|element| {
+        element.get("kind").and_then(Value::as_str) == Some("character")
+            && (element
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|value| value.to_lowercase() == folded)
+                || element
+                    .get("aliases")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .any(|alias| alias == folded))
+    })?;
+    let id = element.get("id").and_then(Value::as_str)?.to_string();
+    let version = element
+        .get("versions")
+        .and_then(Value::as_array)
+        .and_then(|versions| versions.first())
+        .and_then(|version| version.get("id"))
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
+    Some((id, version))
+}
+
+fn action_prop(text: &str, name: &str) -> Option<(&'static str, [f64; 3], &'static str)> {
+    let lower_name = name.to_lowercase();
+    let lines: Vec<String> = text
+        .lines()
+        .filter(|line| line.to_lowercase().contains(&lower_name))
+        .map(|line| line.to_lowercase())
+        .collect();
+    for (key, size, label) in [
+        ("suitcase", [0.62, 0.45, 0.26], "Suitcase"),
+        ("bench", [1.4, 0.45, 0.42], "Bench"),
+        ("crate", [0.6, 0.45, 0.6], "Crate"),
+        ("chair", [0.46, 0.46, 0.46], "Chair"),
+        ("rope", [0.55, 0.12, 0.55], "Rope"),
+    ] {
+        if lines.iter().any(|line| line.contains(key)) {
+            return Some((key, size, label));
+        }
+    }
+    None
+}
+
+fn add_action_props(set: &mut Value, new_figures: &[Value], text: &str) {
+    for figure in new_figures {
+        let Some(name) = figure.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some((_key, size, label)) = action_prop(text, name) else {
+            continue;
+        };
+        let Some(pos) = figure.get("pos").and_then(Value::as_array) else {
+            continue;
+        };
+        let x = pos.first().and_then(Value::as_f64).unwrap_or(0.0);
+        let z = pos.get(1).and_then(Value::as_f64).unwrap_or(0.0);
+        let yaw = figure.get("yaw").and_then(Value::as_f64).unwrap_or(0.0);
+        let pose = figure
+            .get("pose")
+            .and_then(Value::as_str)
+            .unwrap_or("stand");
+        let near = set
+            .get("boxes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|box_row| {
+                box_row.get("name").and_then(Value::as_str) == Some(label)
+                    && box_row
+                        .get("pos")
+                        .and_then(Value::as_array)
+                        .is_some_and(|position| {
+                            let bx = position.first().and_then(Value::as_f64).unwrap_or(0.0);
+                            let bz = position.get(2).and_then(Value::as_f64).unwrap_or(0.0);
+                            ((bx - x).powi(2) + (bz - z).powi(2)).sqrt() < 0.6
+                        })
+            });
+        if near {
+            continue;
+        }
+        let seat = pose == "sit" && label != "Rope";
+        let angle = yaw.to_radians();
+        let (ox, oz) = if seat { (0.0, -0.08) } else { (0.45, 0.25) };
+        let px = x + ox * angle.cos() + oz * angle.sin();
+        let pz = z - ox * angle.sin() + oz * angle.cos();
+        if let Some(boxes) = set.get_mut("boxes").and_then(Value::as_array_mut) {
+            boxes.push(box_row(
+                label,
+                [
+                    (px * 1000.0).round() / 1000.0,
+                    (size[1] / 2.0 * 1000.0).round() / 1000.0,
+                    (pz * 1000.0).round() / 1000.0,
+                ],
+                size,
+                yaw,
+            ));
+        }
+    }
+}
+
 pub fn block_scene(
     previz: &mut Value,
     plan: &mut Value,
     scene: &str,
     script: &Value,
+    elements: Option<&Value>,
     by: &str,
     at: &str,
 ) -> Result<Vec<String>, PlanError> {
@@ -1004,9 +1113,17 @@ pub fn block_scene(
         .filter(|name| !have.contains(&name.to_lowercase()))
         .collect();
     let total = figures.len() + new.len();
+    let mut placed = Vec::new();
     for (offset, name) in new.iter().enumerate() {
-        figures.push(figure(name, figures.len() + offset, total, text));
+        let mut row = figure(name, figures.len() + offset, total, text);
+        if let Some((element, version)) = block_figure_element(elements, name) {
+            row["element"] = Value::String(element);
+            row["version"] = version.map(Value::String).unwrap_or(Value::Null);
+        }
+        placed.push(row.clone());
+        figures.push(row);
     }
+    add_action_props(&mut set, &placed, text);
     set["figures"] = Value::Array(figures.clone());
     let shots = scene_value
         .get("shots")
@@ -1775,9 +1892,10 @@ fn make_figure(raw: &Value, old: Option<&Value>) -> Result<Value, PlanError> {
             if value.is_null() {
                 figure[key] = Value::Null;
             } else if let Some(id) = value.as_str() {
-                if id.len() != 11
+                let expected = prefix.len() + 8;
+                if id.len() != expected
                     || !id.starts_with(prefix)
-                    || !id[3..].bytes().all(|b| b.is_ascii_hexdigit())
+                    || !id[prefix.len()..].bytes().all(|b| b.is_ascii_hexdigit())
                 {
                     return Err(PlanError::new(
                         "figure_invalid",
@@ -2171,4 +2289,228 @@ pub fn previz_review(
             .to_string(),
         restored,
     ))
+}
+
+// --- Previz guide clip --------------------------------------------------------------------------
+
+pub struct PrevizClipRequest {
+    pub shot: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps_num: u32,
+    pub fps_den: u32,
+    pub frames: Vec<String>,
+    pub sidecar: Value,
+}
+
+fn png_size(data: &[u8]) -> Result<(u32, u32), PlanError> {
+    if data.len() < 24 || &data[..8] != b"\x89PNG\r\n\x1a\n" || &data[12..16] != b"IHDR" {
+        return Err(PlanError::new("frame_invalid", "A frame is a PNG."));
+    }
+    let width = u32::from_be_bytes([data[16], data[17], data[18], data[19]]);
+    let height = u32::from_be_bytes([data[20], data[21], data[22], data[23]]);
+    Ok((width, height))
+}
+
+fn ffprobe_for(ffmpeg: &str) -> String {
+    let path = std::path::Path::new(ffmpeg);
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
+    let name = if extension.is_empty() {
+        "ffprobe".to_string()
+    } else {
+        format!("ffprobe.{extension}")
+    };
+    path.with_file_name(name).to_string_lossy().to_string()
+}
+
+fn trim_message(text: &str) -> String {
+    let text = text.trim();
+    if text.chars().count() <= 300 {
+        text.to_string()
+    } else {
+        text.chars()
+            .rev()
+            .take(300)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect()
+    }
+}
+
+pub fn encode_previz_clip(
+    folder: &std::path::Path,
+    request: &PrevizClipRequest,
+) -> Result<Value, PlanError> {
+    if request.shot.len() != 11
+        || !request.shot.starts_with("sh-")
+        || !request.shot[3..]
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(PlanError::new("shot_invalid", "A shot id is sh-<8 hex>."));
+    }
+    if request.frames.is_empty() || request.frames.len() > 1201 {
+        return Err(PlanError::new("frames_invalid", "1 to 1201 frames."));
+    }
+    if !request.width.is_multiple_of(2) || !request.height.is_multiple_of(2) {
+        return Err(PlanError::new(
+            "size_invalid",
+            "Width and height are even numbers.",
+        ));
+    }
+    std::fs::create_dir_all(folder)
+        .map_err(|_| PlanError::new("encode_failed", "The previz folder could not be made."))?;
+    let name = format!(
+        "{}-normal-{}x{}-{}f-{:08x}",
+        request.shot,
+        request.width,
+        request.height,
+        request.frames.len(),
+        rand::random::<u32>()
+    );
+    let target = folder.join(format!("{name}.mkv"));
+    let temporary = tempfile::tempdir()
+        .map_err(|_| PlanError::new("encode_failed", "The frame folder could not be made."))?;
+    for (index, raw) in request.frames.iter().enumerate() {
+        let raw = raw.strip_prefix("data:image/png;base64,").unwrap_or(raw);
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(raw)
+            .map_err(|_| PlanError::new("frame_invalid", "A frame is base64 PNG data."))?;
+        let (width, height) = png_size(&data)?;
+        if (width, height) != (request.width, request.height) {
+            return Err(PlanError::new(
+                "frame_size",
+                &format!(
+                    "Frame {index} is {width}x{height}, not {}x{}.",
+                    request.width, request.height
+                ),
+            ));
+        }
+        std::fs::write(temporary.path().join(format!("{index:05}.png")), data)
+            .map_err(|_| PlanError::new("encode_failed", "A frame could not be written."))?;
+    }
+    let ffmpeg = std::env::var("FFMPEG_PATH").unwrap_or_else(|_| "ffmpeg".to_string());
+    let rate = format!("{}/{}", request.fps_num, request.fps_den);
+    let output = std::process::Command::new(&ffmpeg)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-framerate",
+            &rate,
+            "-start_number",
+            "0",
+            "-i",
+        ])
+        .arg(temporary.path().join("%05d.png"))
+        .args([
+            "-frames:v",
+            &request.frames.len().to_string(),
+            "-c:v",
+            "ffv1",
+            "-level",
+            "3",
+            "-pix_fmt",
+            "rgb24",
+            "-r",
+            &rate,
+        ])
+        .arg(&target)
+        .output()
+        .map_err(|_| PlanError::new("encode_failed", "ffmpeg could not start."))?;
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&target);
+        return Err(PlanError::new(
+            "encode_failed",
+            &trim_message(&String::from_utf8_lossy(&output.stderr)),
+        ));
+    }
+    let probe_output = std::process::Command::new(ffprobe_for(&ffmpeg))
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-count_frames",
+            "-show_entries",
+            "stream=width,height,nb_read_frames,r_frame_rate,codec_name,pix_fmt",
+            "-of",
+            "json",
+        ])
+        .arg(&target)
+        .output()
+        .map_err(|_| PlanError::new("encode_failed", "ffprobe could not start."))?;
+    let probe: Value = serde_json::from_slice(&probe_output.stdout)
+        .map_err(|_| PlanError::new("encode_failed", "The clip could not be verified."))?;
+    let stream = probe
+        .get("streams")
+        .and_then(Value::as_array)
+        .and_then(|streams| streams.first())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let width = stream.get("width").and_then(Value::as_u64).unwrap_or(0);
+    let height = stream.get("height").and_then(Value::as_u64).unwrap_or(0);
+    let frames = stream
+        .get("nb_read_frames")
+        .and_then(Value::as_str)
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    if (width, height, frames)
+        != (
+            u64::from(request.width),
+            u64::from(request.height),
+            request.frames.len() as u64,
+        )
+    {
+        let _ = std::fs::remove_file(&target);
+        return Err(PlanError::new(
+            "encode_mismatch",
+            &format!("The clip came out {width}x{height}, {frames} frames; nothing kept."),
+        ));
+    }
+    let facts = json!({
+        "width": width,
+        "height": height,
+        "frames": frames,
+        "rate": stream.get("r_frame_rate").cloned().unwrap_or(Value::Null),
+        "codec": stream.get("codec_name").cloned().unwrap_or(Value::Null),
+        "pix_fmt": stream.get("pix_fmt").cloned().unwrap_or(Value::Null)
+    });
+    let mut meta = json!({
+        "schema": "studio.previz-guide/1",
+        "kind": "motion_guide",
+        "shot": request.shot,
+        "width": request.width,
+        "height": request.height,
+        "fps": {"num": request.fps_num, "den": request.fps_den},
+        "frames": request.frames.len(),
+        "sampling": "t = i / (frames - 1), end-inclusive",
+        "normal_convention": "view-space normals, +x right, +y up, +z toward the camera; rgb = n * 0.5 + 0.5 (three.js MeshNormalMaterial)",
+        "file": format!("{name}.mkv")
+    });
+    if let Some(sidecar) = request.sidecar.as_object() {
+        for (key, value) in sidecar {
+            if key != "kind" && key != "file" {
+                meta[key] = value.clone();
+            }
+        }
+    }
+    let mut bytes = Vec::new();
+    let formatter = serde_json::ser::PrettyFormatter::with_indent(b" ");
+    let mut serializer = serde_json::Serializer::with_formatter(&mut bytes, formatter);
+    meta.serialize(&mut serializer)
+        .map_err(|_| PlanError::new("encode_failed", "The sidecar could not be written."))?;
+    std::fs::write(folder.join(format!("{name}.json")), &bytes)
+        .map_err(|_| PlanError::new("encode_failed", "The sidecar could not be written."))?;
+    Ok(json!({
+        "kind": "motion_guide",
+        "file": format!("exports/previz/{name}.mkv"),
+        "sidecar": format!("exports/previz/{name}.json"),
+        "probe": facts
+    }))
 }

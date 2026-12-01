@@ -2516,3 +2516,131 @@ async fn elements_and_previz_mutations_round_trip() {
     assert!(reviewed["cameras"][&first_shot].is_null());
     assert_eq!(reviewed["shot_plan_revision"], 9);
 }
+
+#[tokio::test]
+async fn previz_clip_encodes_and_verifies_a_guide() {
+    let home = tempfile::tempdir().unwrap();
+    let parent = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let bootstrap = state.auth.new_bootstrap();
+    let app = build_app(state.clone());
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/auth/bootstrap?token={bootstrap}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/sample/open")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"parent": parent.path()}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let sample: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let project_id = sample["project"]["project_id"].as_str().unwrap();
+    let target = parent.path().join("Sample film");
+    let script: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(target.join("script/script.json")).unwrap()).unwrap();
+    let scene = script["state"]["order"][0].as_str().unwrap();
+    let shot = script["state"]["scenes"][scene]["shots"][0]
+        .as_str()
+        .unwrap();
+    let frame = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAI0lEQVR4nGPUCKhgIAUwkaSaYVQDcYCJSHVwMKqBGEByKAEAEQ0BECSnpt8AAAAASUVORK5CYII=";
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/previz/clip")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "shot": shot,
+                        "width": 16,
+                        "height": 16,
+                        "fps_num": 24,
+                        "fps_den": 1,
+                        "frames": [frame, frame],
+                        "sidecar": {"test": true}
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let clip: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(clip["ok"], true);
+    assert_eq!(clip["kind"], "motion_guide");
+    assert_eq!(clip["probe"]["width"], 16);
+    assert_eq!(clip["probe"]["height"], 16);
+    assert_eq!(clip["probe"]["frames"], 2);
+    assert_eq!(clip["probe"]["codec"], "ffv1");
+    let file = target.join(clip["file"].as_str().unwrap());
+    assert!(file.is_file());
+    let bytes = std::fs::read(&file).unwrap();
+    assert!(bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]));
+    let sidecar: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(target.join(clip["sidecar"].as_str().unwrap())).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sidecar["kind"], "motion_guide");
+    assert_eq!(sidecar["test"], true);
+    assert_eq!(sidecar["previz_revision"], 4);
+    assert_eq!(sidecar["shot_plan_revision"], 4);
+    assert_eq!(sidecar["frames"], 2);
+
+    let small = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGM8IafBwMDAxAAGAA1yARJBWiM1AAAAAElFTkSuQmCC";
+    let response = app
+        .oneshot(
+            request("POST", "/api/projects/previz/clip")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "shot": shot,
+                        "width": 16,
+                        "height": 16,
+                        "fps_num": 24,
+                        "fps_den": 1,
+                        "frames": [small]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let refused: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(refused["ok"], false);
+    assert_eq!(refused["reason_code"], "frame_size");
+}

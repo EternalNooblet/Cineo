@@ -1055,6 +1055,7 @@ fn build_sample(
             &mut plan,
             scene_id,
             &script_state,
+            Some(&elements),
             "artist",
             &at,
         )
