@@ -33,6 +33,22 @@ pub fn video_steps() -> serde_json::Value {
         .expect("the video steps contract is valid JSON")
 }
 
+/// The bundled Krea 2 builder catalog, generated from Python.
+pub fn image_builder_catalog() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../rust/contracts/image-builder-catalog.json"
+    ))
+    .expect("the image builder catalog is valid JSON")
+}
+
+/// The Krea 2 render-spec v2 limits and file choices, generated from Python.
+pub fn krea2_render_spec_v2() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../rust/contracts/krea2-render-spec-v2.json"
+    ))
+    .expect("the Krea 2 render-spec contract is valid JSON")
+}
+
 /// The 208 MCP tool contracts, embedded so the binary needs no checkout.
 pub fn tools() -> Vec<ToolContract> {
     serde_json::from_str(include_str!("../../../rust/contracts/tools.json"))

@@ -31,6 +31,7 @@ use subtle::ConstantTimeEq;
 use url::Url;
 
 mod folders;
+mod image_catalog;
 mod image_options;
 mod mcp;
 mod media_control;
@@ -349,6 +350,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route(
             "/projects/image-producer/session",
             post(image_producer_session),
+        )
+        .route(
+            "/projects/image-producer/catalog",
+            post(image_catalog::catalog),
         )
         .route("/image/edits/read", post(image_edits_read))
         .route("/image/edits/write", post(image_edits_write))

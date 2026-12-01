@@ -132,6 +132,24 @@ fn generation_catalog_matches_the_python_projection() {
 }
 
 #[test]
+fn image_catalog_contracts_match_the_python_projection() {
+    let catalog = cineo_contracts::image_builder_catalog();
+    assert_eq!(catalog["schema"], "studio.krea2-builder-catalog/1");
+    assert!(catalog["options"].is_array());
+    let spec = cineo_contracts::krea2_render_spec_v2();
+    assert_eq!(spec["schema"], "studio.krea2-render-spec/2");
+    assert_eq!(spec["batch"]["max"], 8);
+    assert_eq!(spec["size"]["step"], 16);
+    assert_eq!(spec["profiles"]["turbo"]["negative_allowed"], false);
+    assert_eq!(spec["profiles"]["raw"]["negative_allowed"], true);
+    assert!(spec["samplers"].as_array().unwrap().len() > 10);
+    assert_eq!(
+        spec["files"]["diffusion_model"].as_array().unwrap().len(),
+        2
+    );
+}
+
+#[test]
 fn video_steps_match_the_python_projection() {
     let steps = cineo_contracts::video_steps();
     let steps = steps.as_array().unwrap();

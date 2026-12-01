@@ -4,6 +4,23 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.48.0] - 2026-12-01
+
+### Added
+
+- Generated image contracts: the bundled Krea 2 builder catalog and the
+  render-spec v2 limits/file choices, checked in under `rust/contracts`.
+- Rust `/api/projects/image-producer/catalog`: the catalog plus sampling and
+  render-spec projections, with `installed` recomputed from the configured
+  ComfyUI models folders.
+- Tests cover the contracts and the catalog route.
+
+### Notes
+
+- `installed` does not yet read ComfyUI's live loader list or
+  `extra_model_paths.yaml`; model files outside the configured models folder
+  report not installed.
+
 ## [0.47.0] - 2026-12-01
 
 ### Added

@@ -177,6 +177,48 @@ async fn take_freeze_check_and_lineage_routes() {
         .clone()
         .oneshot(
             Request::builder()
+                .method("POST")
+                .uri("/api/projects/image-producer/catalog")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "schema": "studio.image-producer-operation/1",
+                        "kind": "image_producer_catalog"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["schema"], "studio.krea2-builder-catalog/1");
+    assert_eq!(value["sampling"]["batch_max"], 1);
+    assert_eq!(
+        value["render_spec_v2"]["schema"],
+        "studio.krea2-render-spec/2"
+    );
+    assert_eq!(value["render_spec_v2"]["batch"]["max"], 8);
+    assert_eq!(
+        value["render_spec_v2"]["files"]["diffusion_model"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        value["render_spec_v2"]["files"]["diffusion_model"][0]["installed"],
+        false
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
                 .method("GET")
                 .uri("/api/image/export/options")
                 .header(header::HOST, "127.0.0.1:8765")
