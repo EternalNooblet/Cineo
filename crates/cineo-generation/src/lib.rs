@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 
+pub mod mctx;
 pub mod take_facts;
 
 const IMAGE_SCHEMA: &str = "image-producer-jobs.sqlite3";
@@ -877,46 +878,12 @@ impl ComfyClient {
         data: &[u8],
         filename: &str,
     ) -> Result<String, GenerationError> {
-        let boundary = format!("----filmsuite{}", uuid::Uuid::new_v4().simple());
-        let filename = filename.replace(['"', '\r', '\n'], "_");
-        let mut body = Vec::with_capacity(data.len() + 512);
-        for (key, value) in [("type", "temp"), ("overwrite", "true")] {
-            body.extend_from_slice(
-                format!(
-                    "--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}\r\n"
-                )
-                .as_bytes(),
-            );
-        }
-        body.extend_from_slice(
-            format!(
-                "--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{filename}\"\r\nContent-Type: image/png\r\n\r\n"
-            )
-            .as_bytes(),
-        );
-        body.extend_from_slice(data);
-        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-        let response = self
-            .client
-            .post(format!("{}/upload/image", self.origin))
-            .header(
-                reqwest::header::CONTENT_TYPE,
-                format!("multipart/form-data; boundary={boundary}"),
-            )
-            .timeout(std::time::Duration::from_secs(30))
-            .body(body)
-            .send()
+        let answer = self
+            .upload_file(data, filename, "temp", "", "image/png")
             .await
-            .map_err(|_| GenerationError::new("unreachable", "ComfyUI is unreachable"))?;
-        if !response.status().is_success() {
-            return Err(GenerationError::new(
-                "mask_upload_failed",
-                "ComfyUI did not take the picture",
-            ));
-        }
-        let answer = response.json::<Value>().await.map_err(|_| {
-            GenerationError::new("mask_upload_failed", "ComfyUI did not take the picture")
-        })?;
+            .map_err(|_| {
+                GenerationError::new("mask_upload_failed", "ComfyUI did not take the picture")
+            })?;
         let stored = answer
             .get("name")
             .and_then(Value::as_str)
@@ -933,6 +900,62 @@ impl ComfyClient {
         } else {
             format!("{subfolder}/{stored} [temp]")
         })
+    }
+
+    /// Upload one file byte-exact under its own name; the caller checks the answer.
+    pub async fn upload_file(
+        &self,
+        data: &[u8],
+        filename: &str,
+        kind: &str,
+        subfolder: &str,
+        content_type: &str,
+    ) -> Result<Value, GenerationError> {
+        let boundary = format!("----filmsuite{}", uuid::Uuid::new_v4().simple());
+        let filename = filename.replace(['"', '\r', '\n'], "_");
+        let mut body = Vec::with_capacity(data.len() + 1024);
+        for (key, value) in [
+            ("type", kind),
+            ("subfolder", subfolder),
+            ("overwrite", "true"),
+        ] {
+            body.extend_from_slice(
+                format!(
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}\r\n"
+                )
+                .as_bytes(),
+            );
+        }
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(data);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let response = self
+            .client
+            .post(format!("{}/upload/image", self.origin))
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .timeout(std::time::Duration::from_secs(300))
+            .body(body)
+            .send()
+            .await
+            .map_err(|_| GenerationError::new("unreachable", "ComfyUI is unreachable"))?;
+        if !response.status().is_success() {
+            return Err(GenerationError::new(
+                "unreachable",
+                "ComfyUI did not keep the file",
+            ));
+        }
+        response
+            .json::<Value>()
+            .await
+            .map_err(|_| GenerationError::new("unreachable", "ComfyUI did not keep the file"))
     }
 
     pub async fn history(&self, prompt_id: &str) -> Result<Value, GenerationError> {
@@ -955,6 +978,41 @@ impl ComfyClient {
             None,
         )
         .await
+    }
+
+    /// `/object_info/<class>` where a class the engine does not have is `Ok(None)`.
+    pub async fn object_info_optional(
+        &self,
+        class_type: &str,
+    ) -> Result<Option<Value>, GenerationError> {
+        let response = self
+            .client
+            .get(format!(
+                "{}/object_info/{}",
+                self.origin,
+                urlencoding(class_type)
+            ))
+            .send()
+            .await
+            .map_err(|_| GenerationError::new("unreachable", "ComfyUI is unreachable"))?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !response.status().is_success() {
+            return Err(GenerationError::new(
+                "unreachable",
+                &format!("ComfyUI HTTP {}", response.status().as_u16()),
+            ));
+        }
+        response
+            .json::<Value>()
+            .await
+            .map(Some)
+            .map_err(|_| GenerationError::new("unreachable", "ComfyUI answered invalid JSON"))
+    }
+
+    pub async fn features(&self) -> Result<Value, GenerationError> {
+        self.json(reqwest::Method::GET, "/features", None).await
     }
 
     pub async fn queue(&self) -> Result<Value, GenerationError> {
@@ -1185,6 +1243,92 @@ pub fn insert_comfy_job(home: &Path, input: &ComfyJobInsert) -> Result<Value, Ge
         .ok_or_else(|| GenerationError::new("ledger_unavailable", "The job is unavailable"))
 }
 
+/// One request identity value for a fresh Contract-4 row, before any prompt id exists.
+pub struct PendingComfyJobInsert {
+    pub project_id: Option<String>,
+    pub target_id: String,
+    pub client_request_id: String,
+    pub requested_basename: String,
+    pub destination: PathBuf,
+    pub request: Value,
+}
+
+/// A canonical request hash, the same digest `create_or_get_v4` compares.
+pub fn request_hash(request: &Value) -> String {
+    hex::encode(Sha256::digest(canonical(request).as_bytes()))
+}
+
+/// Insert one Contract-4 row in `submitting` before the engine check and the
+/// `/prompt`, so a refused engine leaves the take in the ledger with its cause.
+pub fn insert_pending_comfy_job(
+    home: &Path,
+    input: &PendingComfyJobInsert,
+) -> Result<JobRow, GenerationError> {
+    ensure_job_ledger(home)?;
+    let path = generation_db(home, false)?;
+    let connection = open_write(&path).ok_or_else(|| {
+        GenerationError::new("ledger_unavailable", "The job ledger is unavailable")
+    })?;
+    let request_json = canonical(&input.request);
+    let request_hash = hex::encode(Sha256::digest(request_json.as_bytes()));
+    if let Ok(mut statement) =
+        connection.prepare("SELECT studio_job_id FROM studio_jobs WHERE client_request_id = ?1")
+    {
+        if let Ok(existing) =
+            statement.query_row([&input.client_request_id], |row| row.get::<_, String>(0))
+        {
+            return read_job(home, &existing).ok_or_else(|| {
+                GenerationError::new("ledger_unavailable", "The job is unavailable")
+            });
+        }
+    }
+    let job_id = studio_job_id();
+    let timestamp = now();
+    local_destination_text(&input.destination)?;
+    let dest_identity = destination_identity();
+    connection
+        .execute(
+            "INSERT INTO studio_jobs (
+                studio_job_id, client_request_id, provider_id, target_id,
+                provider_job_id, connection_id, request_json, request_hash,
+                project_id, row_contract, destination_identity, published_identity,
+                frozen_destination, requested_basename, state, created_at,
+                updated_at, queued_at, running_at, completed_at
+            ) VALUES (?1, ?2, 'comfyui-local', ?3, NULL, 'comfyui-local', ?4, ?5,
+                      ?6, 4, ?7, NULL, NULL, ?8, 'submitting', ?9, ?9, NULL, NULL, NULL)",
+            rusqlite::params![
+                job_id,
+                input.client_request_id,
+                input.target_id,
+                request_json,
+                request_hash,
+                input.project_id,
+                dest_identity,
+                local_basename(&input.requested_basename),
+                timestamp
+            ],
+        )
+        .map_err(|_| GenerationError::new("ledger_unavailable", "The job could not be recorded"))?;
+    read_job(home, &job_id)
+        .ok_or_else(|| GenerationError::new("ledger_unavailable", "The job is unavailable"))
+}
+
+/// Bind one accepted ComfyUI prompt id to its sending row and mark it queued.
+pub fn bind_comfy_job(home: &Path, job_id: &str, provider_job_id: &str) -> Option<JobRow> {
+    let path = generation_db(home, false).ok()?;
+    let connection = open_write(&path)?;
+    let timestamp = now();
+    connection
+        .execute(
+            "UPDATE studio_jobs SET provider_job_id = ?2, state = 'queued', updated_at = ?3, \
+             queued_at = COALESCE(queued_at, ?3) WHERE studio_job_id = ?1 \
+             AND (provider_job_id IS NULL OR provider_job_id = ?2)",
+            rusqlite::params![job_id, provider_job_id, timestamp],
+        )
+        .ok()?;
+    read_job(home, job_id)
+}
+
 // --- Contract-3 local take rows (voice recordings, re-cuts and spoken takes) --------------------
 
 /// A frozen destination row (`row_contract` 3): a take that is written by this
@@ -1386,6 +1530,7 @@ pub fn publish_local_take(
 #[derive(Debug, Clone)]
 pub struct JobRow {
     pub studio_job_id: String,
+    pub client_request_id: String,
     pub provider_job_id: Option<String>,
     pub provider_id: String,
     pub target_id: String,
@@ -1397,43 +1542,52 @@ pub struct JobRow {
     pub running_at: Option<f64>,
     pub completed_at: Option<f64>,
     pub request_json: Value,
+    pub request_hash: Option<String>,
+    pub row_contract: Option<i64>,
+    pub destination_identity: Option<String>,
     pub frozen_destination: Option<String>,
     pub project_id: Option<String>,
     pub published_path: Option<String>,
+}
+
+const JOB_COLUMNS: &str = "studio_job_id, client_request_id, provider_job_id, provider_id, target_id, requested_basename, \
+     state, reason_code, created_at, queued_at, running_at, completed_at, request_json, \
+     request_hash, row_contract, destination_identity, frozen_destination, project_id, published_path";
+
+fn job_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobRow> {
+    Ok(JobRow {
+        studio_job_id: row.get(0)?,
+        client_request_id: row.get(1)?,
+        provider_job_id: row.get(2)?,
+        provider_id: row.get(3)?,
+        target_id: row.get(4)?,
+        requested_basename: row.get(5)?,
+        state: row.get(6)?,
+        reason_code: row.get(7)?,
+        created_at: row.get(8)?,
+        queued_at: row.get(9)?,
+        running_at: row.get(10)?,
+        completed_at: row.get(11)?,
+        request_json: serde_json::from_str(&row.get::<_, String>(12)?)
+            .unwrap_or_else(|_| json!({})),
+        request_hash: row.get(13).ok(),
+        row_contract: row.get(14).ok(),
+        destination_identity: row.get(15).ok(),
+        frozen_destination: row.get(16)?,
+        project_id: row.get(17)?,
+        published_path: row.get(18)?,
+    })
 }
 
 pub fn read_job(home: &Path, job_id: &str) -> Option<JobRow> {
     let path = generation_db(home, false).ok()?;
     let connection = open(&path)?;
     let mut statement = connection
-        .prepare(
-            "SELECT studio_job_id, provider_job_id, provider_id, target_id, requested_basename, \
-             state, reason_code, created_at, queued_at, running_at, completed_at, request_json, \
-             frozen_destination, project_id, published_path FROM studio_jobs WHERE studio_job_id = ?1",
-        )
+        .prepare(&format!(
+            "SELECT {JOB_COLUMNS} FROM studio_jobs WHERE studio_job_id = ?1"
+        ))
         .ok()?;
-    statement
-        .query_row([job_id], |row| {
-            Ok(JobRow {
-                studio_job_id: row.get(0)?,
-                provider_job_id: row.get(1)?,
-                provider_id: row.get(2)?,
-                target_id: row.get(3)?,
-                requested_basename: row.get(4)?,
-                state: row.get(5)?,
-                reason_code: row.get(6)?,
-                created_at: row.get(7)?,
-                queued_at: row.get(8)?,
-                running_at: row.get(9)?,
-                completed_at: row.get(10)?,
-                request_json: serde_json::from_str(&row.get::<_, String>(11)?)
-                    .unwrap_or_else(|_| json!({})),
-                frozen_destination: row.get(12)?,
-                project_id: row.get(13)?,
-                published_path: row.get(14)?,
-            })
-        })
-        .ok()
+    statement.query_row([job_id], job_from_row).ok()
 }
 
 /// The one row a shoot's `client_request_id` names, if it already landed.
@@ -1441,34 +1595,11 @@ pub fn find_job_by_client_request_id(home: &Path, client_request_id: &str) -> Op
     let path = generation_db(home, false).ok()?;
     let connection = open(&path)?;
     let mut statement = connection
-        .prepare(
-            "SELECT studio_job_id, provider_job_id, provider_id, target_id, requested_basename, \
-             state, reason_code, created_at, queued_at, running_at, completed_at, request_json, \
-             frozen_destination, project_id, published_path FROM studio_jobs WHERE client_request_id = ?1",
-        )
+        .prepare(&format!(
+            "SELECT {JOB_COLUMNS} FROM studio_jobs WHERE client_request_id = ?1"
+        ))
         .ok()?;
-    statement
-        .query_row([client_request_id], |row| {
-            Ok(JobRow {
-                studio_job_id: row.get(0)?,
-                provider_job_id: row.get(1)?,
-                provider_id: row.get(2)?,
-                target_id: row.get(3)?,
-                requested_basename: row.get(4)?,
-                state: row.get(5)?,
-                reason_code: row.get(6)?,
-                created_at: row.get(7)?,
-                queued_at: row.get(8)?,
-                running_at: row.get(9)?,
-                completed_at: row.get(10)?,
-                request_json: serde_json::from_str(&row.get::<_, String>(11)?)
-                    .unwrap_or_else(|_| json!({})),
-                frozen_destination: row.get(12)?,
-                project_id: row.get(13)?,
-                published_path: row.get(14)?,
-            })
-        })
-        .ok()
+    statement.query_row([client_request_id], job_from_row).ok()
 }
 
 pub fn publish_job(

@@ -43,6 +43,56 @@ pub fn read_take_facts(root: &Path, job_id: &str) -> Option<Value> {
     Some(value)
 }
 
+/// Write-once merge of take facts: an existing key is never overwritten.
+/// The write is atomic and keeps the Python indentation the page reads.
+pub fn merge_take_facts(home: &Path, job_id: &str, update: &Value) -> Option<Value> {
+    let root = facts_root(home)?;
+    std::fs::create_dir_all(&root).ok()?;
+    let mut current = read_take_facts(&root, job_id)
+        .unwrap_or_else(|| json!({"schema": TAKE_FACTS_SCHEMA, "studio_job_id": job_id}));
+    let target = current.as_object_mut()?;
+    for (key, value) in update.as_object()? {
+        target.entry(key.clone()).or_insert_with(|| value.clone());
+    }
+    let text = cineo_store::naming::python_indent(&current, 1);
+    cineo_store::atomic_write(&facts_path(&root, job_id), text.as_bytes(), 0o600).ok()?;
+    Some(current)
+}
+
+/// Path-free projection for poll receipts and the jobs list.
+pub fn public_take_facts(home: &Path, job_id: &str) -> Option<Value> {
+    let root = facts_root(home)?;
+    let facts = read_take_facts(&root, job_id)?;
+    let mut out = serde_json::Map::new();
+    for key in [
+        "effective_frames",
+        "canvas",
+        "media",
+        "motion_activity",
+        "frozen",
+        "motion_state",
+        "prompt_sent",
+        "runtime",
+        "runtime_tested",
+        "runtime_check",
+        "mctx",
+        "mctx_state",
+        "continuation",
+        "motion_relative",
+        "barely_moves",
+        "freeze_check",
+        "finish",
+        "controls",
+        "batch",
+        "upscale",
+    ] {
+        if let Some(value) = facts.get(key) {
+            out.insert(key.to_string(), value.clone());
+        }
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
+}
+
 fn takes(home: &Path, project_id: Option<&str>) -> Result<Vec<TakeRow>, GenerationError> {
     let Some(path) = first_file(home, VIDEO_SCHEMA) else {
         return Ok(Vec::new());
