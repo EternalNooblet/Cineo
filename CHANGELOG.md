@@ -4,6 +4,30 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.68.0] - 2026-12-01
+
+### Added
+
+- Rust-vs-Python conformance runner (`scripts/conformance.py`) that starts
+  both services, bootstraps authenticated sessions and compares status/JSON
+  for a starter manifest of engine-independent routes, with volatile-field
+  normalization and a JSON report.
+- `tests/test_conformance.py` pins the one intentional difference (the Rust
+  shell advertises SSE) and fails on any other diff.
+
+### Fixed
+
+- `/api/generation/catalog` now derives `endpoint_label` from the configured
+  ComfyUI address instead of hard-coding `127.0.0.1:8188`.
+
+### Notes
+
+- The starter run is 14 PASS, 1 intentional DIFF. The engine-down
+  upscale/compose comparison is blocked on a shared published-image fixture;
+  the no-project `picture_unknown` envelopes do match.
+- The runner rebuilds the `cineo` binary before every run so a stale binary
+  cannot turn every route into a proxy 503.
+
 ## [0.67.0] - 2026-12-01
 
 ### Added

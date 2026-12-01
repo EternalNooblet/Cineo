@@ -19,3 +19,5 @@ config.json
 
 .uat/
 target/
+.conformance-tmp/
+rust/conformance/report.json

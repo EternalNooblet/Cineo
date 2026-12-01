@@ -1,7 +1,7 @@
 # Rust port plan
 
 Status: Phase 0, Phase 1 and the project lifecycle slice are implemented in
-Cineo 0.67.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
+Cineo 0.68.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
 runtime, approved folders, project create/open/state, recent projects, timeline
 reads/writes/apply, script reads/writes/revisions and scene operations, sample
 project copy, picture import, the image/take media feed, media marks, media
@@ -72,7 +72,8 @@ Implemented slices:
   upscale/compose/geometry submit and picture export; timeline peaks/QC,
   footage/audio placement, use-in-cut and export; project delivery uploads,
   exports and Wan; native MCP export/artifact_path composites; generation
-  health, H3 controls and take finish/upscale submission.
+  health, H3 controls and take finish/upscale submission; Rust-vs-Python
+  conformance runner with a starter 15-request manifest.
 - Music song IN-OUT marks (`music/range` read/write), music analysis/song
   map/evidence/bridge/generation and audio stems; engine settings, style
   browser, model catalog and scene analyse/camera/maps; recipe stamp/backfill;
@@ -84,8 +85,8 @@ Implemented slices:
 
 Ordered next work:
 
-1. Parity/browser conformance across the ported routes: close the engine-up and
-   live-engine gaps, run the reference comparison, and fix behavior differences.
+1. Extend the conformance runner to project/engine fixtures and close the
+   engine-up and live-engine gaps it exposes, starting with image upscale/compose.
 2. Remove the Python proxy and the Python dependency once conformance passes.
 
 Route surface: 246 of 252 contract entries are registered natively. The
@@ -116,6 +117,8 @@ Known gaps in shipped slices:
   settlement, no ASR child timeout, and no moved-footage relink.
 - Project delivery: Wan is untested against a live engine/weights and there
   is no live end-to-end encode test.
+- The conformance starter manifest is engine-independent; engine-down image
+  upscale/compose needs a shared published-image fixture.
 - Generation finish/upscale submission is tested against a mock engine, not a
   live ComfyUI; live inference and weights are unverified.
 - Timeline export lacks two-pass loudnorm, stems/music_dry, subtitle burn-in,

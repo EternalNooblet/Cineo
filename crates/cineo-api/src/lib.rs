@@ -5377,8 +5377,37 @@ async fn projects_timeline_revisions(
     }
 }
 
-async fn generation_catalog() -> Json<Value> {
-    Json(cineo_contracts::generation_catalog())
+fn endpoint_label_from_origin(origin: Option<&str>) -> String {
+    origin
+        .and_then(|value| comfy::label_of(value).ok())
+        .unwrap_or_else(|| {
+            comfy::label_of(comfy::DEFAULT_ORIGIN).unwrap_or_else(|_| "127.0.0.1:8188".to_string())
+        })
+}
+
+fn comfy_endpoint_label(config: &Config) -> String {
+    let origin = comfy::configured_origin(config).ok().flatten();
+    endpoint_label_from_origin(origin.as_deref())
+}
+
+fn apply_comfy_endpoint_label(catalog: &mut Value, label: &str) {
+    let Some(providers) = catalog.get_mut("providers").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for provider in providers {
+        let Some(object) = provider.as_object_mut() else {
+            continue;
+        };
+        if object.get("id").and_then(Value::as_str) == Some("comfyui-local") {
+            object.insert("endpoint_label".into(), Value::String(label.to_string()));
+        }
+    }
+}
+
+async fn generation_catalog(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let mut catalog = cineo_contracts::generation_catalog();
+    apply_comfy_endpoint_label(&mut catalog, &comfy_endpoint_label(&state.config));
+    Json(catalog)
 }
 
 async fn generation_video_steps() -> Json<Value> {
@@ -6244,4 +6273,28 @@ fn _path_without_root(path: &Path) -> PathBuf {
     path.components()
         .filter(|component| !matches!(component, Component::RootDir))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generation_catalog_endpoint_label_follows_the_configured_address() {
+        assert_eq!(
+            endpoint_label_from_origin(Some("http://127.0.0.1:54321")),
+            "127.0.0.1:54321"
+        );
+        assert_eq!(
+            endpoint_label_from_origin(None),
+            comfy::label_of(comfy::DEFAULT_ORIGIN).expect("default label")
+        );
+
+        let mut catalog = cineo_contracts::generation_catalog();
+        apply_comfy_endpoint_label(&mut catalog, "127.0.0.1:54321");
+        assert_eq!(
+            catalog["providers"][0]["endpoint_label"],
+            Value::String("127.0.0.1:54321".to_string())
+        );
+    }
 }
