@@ -4,6 +4,16 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.74.0] - 2026-12-01
+
+### Added
+
+- Image-job polling now walks history and queue, transitions `queued` to
+  `running`, publishes terminal output and quarantines unowned `job_lost`
+  prompts after the Python double-read.
+- Image submit timestamps (`submitted_at`) are stamped only when the provider
+  prompt binds, matching the Python ledger.
+
 ## [0.73.0] - 2026-12-01
 
 ### Added
