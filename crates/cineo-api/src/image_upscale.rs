@@ -1072,16 +1072,49 @@ pub async fn submit(State(state): State<Arc<AppState>>, Json(body): Json<Upscale
         );
     }
     let snapshot_sha = hex_digest(cineo_generation::canonical_snapshot(&snapshot).as_bytes());
-    let job_id = cineo_generation::image_job_id(
-        &key,
-        &snapshot,
-        capability_sha(),
-        if settings.mode == "factor" {
-            graph_sha()
-        } else {
-            graph_long_edge_sha()
+    let graph_sha = if settings.mode == "factor" {
+        graph_sha()
+    } else {
+        graph_long_edge_sha()
+    };
+    // Record the row before the provider boundary is crossed. A refused or
+    // ambiguous submit then keeps Python's snapshot in a quarantined row
+    // instead of leaving the caller with a bare 502 and no ledger evidence.
+    let (started, fresh) = match cineo_generation::begin_image_job(
+        &state.layout.home,
+        &cineo_generation::ImageJobStart {
+            owner_scope: &body.owner_scope,
+            idempotency_key: &key,
+            request_snapshot: &snapshot,
+            target_id: TARGET_ID,
+            capability_manifest_sha256: capability_sha(),
+            api_graph_sha256: graph_sha,
         },
-    );
+    ) {
+        Ok(pair) => pair,
+        Err(error) => {
+            return image_edit_source::failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &error.code,
+                &error.message,
+            )
+        }
+    };
+    if !fresh {
+        return Json(upscale_answer(
+            &body.owner_scope,
+            &body.operation_id,
+            &started,
+            &source.job_id,
+            true,
+        ))
+        .into_response();
+    }
+    let job_id = started
+        .get("image_producer_job_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     let graph = snapshot
         .pointer("/effective_input/graph")
         .cloned()
@@ -1093,43 +1126,51 @@ pub async fn submit(State(state): State<Arc<AppState>>, Json(body): Json<Upscale
         "target_id": TARGET_ID,
         "request_snapshot_sha256": snapshot_sha,
         "capability_manifest_sha256": capability_sha(),
-        "api_graph_sha256": if settings.mode == "factor" { graph_sha() } else { graph_long_edge_sha() }
+        "api_graph_sha256": graph_sha
     }});
     let prompt_id = match client.submit_extra(&graph, &key, extra).await {
         Ok(prompt_id) => prompt_id,
-        Err(error) if error.code == "unreachable" => return engine_unreachable(&state),
-        Err(error) => {
-            return image_edit_source::failure(
-                StatusCode::BAD_GATEWAY,
-                "upscale_submit_failed",
-                &error.message,
-            )
+        Err(_) => {
+            let Some(job) =
+                cineo_generation::mark_image_job_submit_unresolved(&state.layout.home, &job_id)
+            else {
+                return image_edit_source::failure(
+                    StatusCode::BAD_GATEWAY,
+                    "upscale_submit_failed",
+                    "The image engine did not take the prompt",
+                );
+            };
+            return Json(upscale_answer(
+                &body.owner_scope,
+                &body.operation_id,
+                &job,
+                &source.job_id,
+                false,
+            ))
+            .into_response();
         }
     };
-    let job = match cineo_generation::submit_image_upscale_job(
-        &state.layout.home,
-        &cineo_generation::ImageUpscaleSubmit {
-            owner_scope: &body.owner_scope,
-            idempotency_key: &key,
-            request_snapshot: &snapshot,
-            provider_prompt_id: &prompt_id,
-            target_id: TARGET_ID,
-            capability_manifest_sha256: capability_sha(),
-            api_graph_sha256: if settings.mode == "factor" {
-                graph_sha()
-            } else {
-                graph_long_edge_sha()
-            },
-        },
-    ) {
-        Ok(job) => job,
-        Err(error) => {
-            let _ = client.cancel(&prompt_id).await;
-            return image_edit_source::failure(
-                StatusCode::SERVICE_UNAVAILABLE,
-                &error.code,
-                &error.message,
-            );
+    let job = match cineo_generation::bind_image_job_prompt(&state.layout.home, &job_id, &prompt_id)
+    {
+        Some(job) => job,
+        None => {
+            let Some(job) =
+                cineo_generation::mark_image_job_submit_unresolved(&state.layout.home, &job_id)
+            else {
+                return image_edit_source::failure(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "ledger_unavailable",
+                    "The image job could not be recorded",
+                );
+            };
+            return Json(upscale_answer(
+                &body.owner_scope,
+                &body.operation_id,
+                &job,
+                &source.job_id,
+                false,
+            ))
+            .into_response();
         }
     };
     Json(upscale_answer(

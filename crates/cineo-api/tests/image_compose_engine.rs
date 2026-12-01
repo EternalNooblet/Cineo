@@ -16,7 +16,16 @@ use tower::ServiceExt;
 #[derive(Clone, Copy, PartialEq)]
 enum HistoryMode {
     Success,
-    Error,
+    ExecutionError,
+    OutOfMemory,
+    Missing,
+    AfterRunning,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum QueueMode {
+    Running,
+    Missing,
 }
 
 #[derive(Clone)]
@@ -24,6 +33,7 @@ struct Scenario {
     prompt_node_error: bool,
     upload_ok: bool,
     history: HistoryMode,
+    queue: QueueMode,
     output_png: Vec<u8>,
 }
 
@@ -33,6 +43,7 @@ impl Default for Scenario {
             prompt_node_error: false,
             upload_ok: true,
             history: HistoryMode::Success,
+            queue: QueueMode::Missing,
             output_png: Vec::new(),
         }
     }
@@ -43,6 +54,7 @@ struct Captured {
     prompts: Vec<Value>,
     uploads: Vec<String>,
     history_calls: usize,
+    queue_calls: usize,
     view_calls: usize,
 }
 
@@ -227,6 +239,7 @@ async fn start(scenario: Scenario) -> MockEngine {
                     }
                 } else if path.starts_with("/history/") {
                     captured.lock().unwrap().history_calls += 1;
+                    let history_calls = captured.lock().unwrap().history_calls;
                     let prompt_id = path.strip_prefix("/history/").unwrap_or_default();
                     let submitted = captured
                         .lock()
@@ -242,27 +255,60 @@ async fn start(scenario: Scenario) -> MockEngine {
                         submitted.get("extra_data").cloned().unwrap_or(Value::Null),
                         []
                     ]);
-                    let entry = match scenario.history {
-                        HistoryMode::Success => json!({
+                    let success = |prompt: &Value| {
+                        json!({
                             "prompt": prompt,
                             "status": {"status_str": "success", "completed": true},
                             "outputs": {"2": {"images": [
                                 {"filename": "composed.png", "subfolder": "", "type": "temp"}
                             ]}}
-                        }),
-                        HistoryMode::Error => json!({
+                        })
+                    };
+                    let entry = match scenario.history {
+                        HistoryMode::Success => Some(success(&prompt)),
+                        HistoryMode::AfterRunning => (history_calls > 1).then(|| success(&prompt)),
+                        HistoryMode::ExecutionError => Some(json!({
                             "prompt": prompt,
                             "status": {
                                 "status_str": "error",
                                 "completed": true,
                                 "messages": [["execution_error", {
                                     "exception_type": "RuntimeError",
-                                    "exception_message": "out of memory"
+                                    "exception_message": "node exploded"
                                 }]]
                             }
-                        }),
+                        })),
+                        HistoryMode::OutOfMemory => Some(json!({
+                            "prompt": prompt,
+                            "status": {
+                                "status_str": "error",
+                                "completed": true,
+                                "messages": [["execution_error", {
+                                    "exception_type": "torch.OutOfMemoryError",
+                                    "exception_message": "CUDA out of memory"
+                                }]]
+                            }
+                        })),
+                        HistoryMode::Missing => None,
                     };
-                    payload = json!({prompt_id: entry}).to_string().into_bytes();
+                    payload = match entry {
+                        Some(entry) => json!({prompt_id: entry}).to_string().into_bytes(),
+                        None => json!({}).to_string().into_bytes(),
+                    };
+                } else if path == "/queue" {
+                    captured.lock().unwrap().queue_calls += 1;
+                    let (running, pending) = match scenario.queue {
+                        QueueMode::Running => {
+                            (json!([[0, "prompt-compose-1", {}, {}, []]]), json!([]))
+                        }
+                        QueueMode::Missing => (json!([]), json!([])),
+                    };
+                    payload = json!({
+                        "queue_running": running,
+                        "queue_pending": pending
+                    })
+                    .to_string()
+                    .into_bytes();
                 } else if path == "/view" {
                     captured.lock().unwrap().view_calls += 1;
                     views.fetch_add(1, Ordering::SeqCst);
@@ -759,7 +805,7 @@ async fn compose_upload_failure_is_a_finite_answer() {
 }
 
 #[tokio::test]
-async fn compose_prompt_rejection_is_a_finite_answer() {
+async fn compose_prompt_rejection_records_a_quarantined_submit_row() {
     let engine = start(Scenario {
         prompt_node_error: true,
         ..Scenario::default()
@@ -780,19 +826,45 @@ async fn compose_prompt_rejection_is_a_finite_answer() {
         json!({}),
     );
 
-    let (status_code, answer) = post(&app, &cookie, "/api/image/compose", body).await;
-    assert_eq!(status_code, StatusCode::BAD_GATEWAY, "{answer}");
-    assert_eq!(answer["error"]["code"], "compose_submit_failed");
-    assert_eq!(answer["error"]["message"], "ComfyUI refused the prompt (2)");
-    assert!(
-        cineo_generation::find_image_job_by_idempotency_key(home.path(), operation_id).is_none()
+    let (status_code, answer) = post(&app, &cookie, "/api/image/compose", body.clone()).await;
+    assert_eq!(status_code, StatusCode::OK, "{answer}");
+    assert_eq!(answer["state"], "quarantined");
+    assert_eq!(
+        answer["error"],
+        "The image engine did not take the edit. Is ComfyUI running?"
     );
+    let job_id = answer["image_producer_job_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let row = cineo_generation::read_image_job(home.path(), &job_id).unwrap();
+    assert_eq!(row["state"], "quarantined");
+    assert_eq!(row["quarantine_reason"], "submit-reconciliation-required");
+    assert_eq!(row["provider"]["prompt_id"], Value::Null);
+    assert_eq!(row["submit_reconciliation"]["status"], "unresolved");
+    assert_eq!(row["request_snapshot"]["operation"], "compose");
+    assert_eq!(
+        row["request_snapshot"]["effective_input"]["compose"]["source_job_id"],
+        source_job_id
+    );
+    let record_ids = row["quarantine_record_ids"].as_array().unwrap();
+    assert_eq!(record_ids.len(), 1);
+    assert_eq!(row["last_quarantine_record_id"], record_ids[0]);
+    assert!(record_ids[0].as_str().unwrap().starts_with("imgq_"));
+    assert_eq!(engine.captured.lock().unwrap().prompts.len(), 1);
+    assert_eq!(engine.views.load(Ordering::SeqCst), 0);
+
+    let (status_code, replay) = post(&app, &cookie, "/api/image/compose", body).await;
+    assert_eq!(status_code, StatusCode::OK, "{replay}");
+    assert_eq!(replay["state"], "quarantined");
+    assert_eq!(replay["image_producer_job_id"], job_id);
+    assert_eq!(engine.captured.lock().unwrap().prompts.len(), 1);
 }
 
 #[tokio::test]
-async fn compose_execution_error_finishes_the_ledger_row_as_failed() {
+async fn compose_execution_memory_error_finishes_the_row_as_out_of_memory() {
     let engine = start(Scenario {
-        history: HistoryMode::Error,
+        history: HistoryMode::OutOfMemory,
         ..Scenario::default()
     })
     .await;
@@ -814,14 +886,133 @@ async fn compose_execution_error_finishes_the_ledger_row_as_failed() {
     let (status_code, answer) = post(&app, &cookie, "/api/image/compose", body).await;
     assert_eq!(status_code, StatusCode::OK, "{answer}");
     assert_eq!(answer["state"], "failed");
+    assert_eq!(answer["error"], "The image engine could not make this edit");
+    let job_id = answer["image_producer_job_id"].as_str().unwrap();
+    let row = cineo_generation::read_image_job(home.path(), job_id).unwrap();
+    assert_eq!(row["state"], "failed");
+    assert_eq!(row["failure_reason"], "out_of_memory");
+    assert_eq!(engine.views.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn compose_execution_error_stays_execution_failed() {
+    let engine = start(Scenario {
+        history: HistoryMode::ExecutionError,
+        ..Scenario::default()
+    })
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let (owner_scope, source_job_id) = setup(home.path());
+    let state = state(home.path(), &engine.origin);
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let operation_id = "imgop_fffffffffffffffffffffffffffffffe";
+    let body = compose_body(
+        &owner_scope,
+        operation_id,
+        &source_job_id,
+        "accept",
+        &encode_rgba(&alpha_picture(16, 16)),
+        json!({}),
+    );
+
+    let (status_code, answer) = post(&app, &cookie, "/api/image/compose", body).await;
+    assert_eq!(status_code, StatusCode::OK, "{answer}");
+    assert_eq!(answer["state"], "failed");
     assert_eq!(
         answer["error"],
         "The image engine stopped with an error on this edit"
     );
     let job_id = answer["image_producer_job_id"].as_str().unwrap();
     let row = cineo_generation::read_image_job(home.path(), job_id).unwrap();
-    assert_eq!(row["state"], "failed");
     assert_eq!(row["failure_reason"], "execution_failed");
+    assert_eq!(engine.views.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn compose_long_poll_reaches_terminal_through_running() {
+    let sent = encode_rgba(&alpha_picture(16, 16));
+    let engine = start(Scenario {
+        history: HistoryMode::AfterRunning,
+        queue: QueueMode::Running,
+        output_png: sent.clone(),
+        ..Scenario::default()
+    })
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let (owner_scope, source_job_id) = setup(home.path());
+    let state = state(home.path(), &engine.origin);
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let operation_id = "imgop_33333333333333333333333333333333";
+    let body = compose_body(
+        &owner_scope,
+        operation_id,
+        &source_job_id,
+        "accept",
+        &sent,
+        json!({}),
+    );
+
+    let (status_code, answer) = post(&app, &cookie, "/api/image/compose", body).await;
+    assert_eq!(status_code, StatusCode::OK, "{answer}");
+    assert_eq!(answer["state"], "published");
+    assert_eq!(answer["error"], Value::Null);
+    let job_id = answer["image_producer_job_id"].as_str().unwrap();
+    let row = cineo_generation::read_image_job(home.path(), job_id).unwrap();
+    assert_eq!(row["state"], "published");
+    assert_eq!(row["request_snapshot"]["operation"], "compose");
+    let captured = engine.captured.lock().unwrap();
+    assert!(
+        captured.history_calls >= 2,
+        "the first poll was queued, the second reached the output"
+    );
+    assert_eq!(captured.queue_calls, 1);
+    assert_eq!(captured.view_calls, 1);
+}
+
+#[tokio::test]
+async fn compose_long_poll_marks_a_missing_prompt_job_lost() {
+    let engine = start(Scenario {
+        history: HistoryMode::Missing,
+        queue: QueueMode::Missing,
+        ..Scenario::default()
+    })
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let (owner_scope, source_job_id) = setup(home.path());
+    let state = state(home.path(), &engine.origin);
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let operation_id = "imgop_44444444444444444444444444444444";
+    let body = compose_body(
+        &owner_scope,
+        operation_id,
+        &source_job_id,
+        "accept",
+        &encode_rgba(&alpha_picture(16, 16)),
+        json!({}),
+    );
+
+    let (status_code, answer) = post(&app, &cookie, "/api/image/compose", body).await;
+    assert_eq!(status_code, StatusCode::OK, "{answer}");
+    assert_eq!(answer["state"], "quarantined");
+    assert_eq!(
+        answer["error"],
+        "The image engine lost this edit. Was it restarted?"
+    );
+    let job_id = answer["image_producer_job_id"].as_str().unwrap();
+    let row = cineo_generation::read_image_job(home.path(), job_id).unwrap();
+    assert_eq!(row["state"], "quarantined");
+    assert_eq!(row["quarantine_reason"], "job_lost");
+    assert_eq!(row["provider"]["prompt_id"], "prompt-compose-1");
+    assert_eq!(row["request_snapshot"]["operation"], "compose");
+    assert_eq!(
+        engine.captured.lock().unwrap().history_calls,
+        2,
+        "the coordinator asks once more before calling the prompt lost"
+    );
+    assert_eq!(engine.captured.lock().unwrap().queue_calls, 2);
     assert_eq!(engine.views.load(Ordering::SeqCst), 0);
 }
 

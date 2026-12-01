@@ -14,7 +14,16 @@ use tower::ServiceExt;
 #[derive(Clone, Copy, PartialEq)]
 enum HistoryMode {
     Success,
-    Error,
+    ExecutionError,
+    OutOfMemory,
+    Missing,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum QueueMode {
+    Running,
+    Pending,
+    Missing,
 }
 
 #[derive(Clone)]
@@ -23,6 +32,7 @@ struct Scenario {
     prompt_node_error: bool,
     upload_ok: bool,
     history: HistoryMode,
+    queue: QueueMode,
     output_png: Vec<u8>,
 }
 
@@ -33,6 +43,7 @@ impl Default for Scenario {
             prompt_node_error: false,
             upload_ok: true,
             history: HistoryMode::Success,
+            queue: QueueMode::Missing,
             output_png: picture(64),
         }
     }
@@ -44,6 +55,7 @@ struct Captured {
     uploads: Vec<String>,
     object_info_calls: usize,
     history_calls: usize,
+    queue_calls: usize,
     view_calls: usize,
 }
 
@@ -213,24 +225,55 @@ async fn start(scenario: Scenario) -> MockEngine {
                     captured.lock().unwrap().history_calls += 1;
                     let prompt_id = path.strip_prefix("/history/").unwrap_or_default();
                     let entry = match scenario.history {
-                        HistoryMode::Success => json!({
+                        HistoryMode::Success => Some(json!({
                             "status": {"status_str": "success", "completed": true},
                             "outputs": {"11": {"images": [
                                 {"filename": "upscaled.png", "subfolder": "", "type": "temp"}
                             ]}}
-                        }),
-                        HistoryMode::Error => json!({
+                        })),
+                        HistoryMode::ExecutionError => Some(json!({
                             "status": {
                                 "status_str": "error",
                                 "completed": true,
                                 "messages": [["execution_error", {
                                     "exception_type": "RuntimeError",
-                                    "exception_message": "out of memory"
+                                    "exception_message": "node exploded"
                                 }]]
                             }
-                        }),
+                        })),
+                        HistoryMode::OutOfMemory => Some(json!({
+                            "status": {
+                                "status_str": "error",
+                                "completed": true,
+                                "messages": [["execution_error", {
+                                    "exception_type": "torch.OutOfMemoryError",
+                                    "exception_message": "CUDA out of memory"
+                                }]]
+                            }
+                        })),
+                        HistoryMode::Missing => None,
                     };
-                    payload = json!({prompt_id: entry}).to_string().into_bytes();
+                    payload = match entry {
+                        Some(entry) => json!({prompt_id: entry}).to_string().into_bytes(),
+                        None => json!({}).to_string().into_bytes(),
+                    };
+                } else if path == "/queue" {
+                    captured.lock().unwrap().queue_calls += 1;
+                    let (running, pending) = match scenario.queue {
+                        QueueMode::Running => {
+                            (json!([[0, "prompt-upscale-1", {}, {}, []]]), json!([]))
+                        }
+                        QueueMode::Pending => {
+                            (json!([]), json!([[0, "prompt-upscale-1", {}, {}, []]]))
+                        }
+                        QueueMode::Missing => (json!([]), json!([])),
+                    };
+                    payload = json!({
+                        "queue_running": running,
+                        "queue_pending": pending
+                    })
+                    .to_string()
+                    .into_bytes();
                 } else if path == "/view" {
                     captured.lock().unwrap().view_calls += 1;
                     views.fetch_add(1, Ordering::SeqCst);
@@ -807,9 +850,9 @@ async fn upscale_answers_missing_seedvr2_classes_before_any_upload() {
 }
 
 #[tokio::test]
-async fn upscale_execution_error_finishes_the_ledger_row_as_failed() {
+async fn upscale_execution_memory_error_finishes_the_ledger_row_as_out_of_memory() {
     let engine = start(Scenario {
-        history: HistoryMode::Error,
+        history: HistoryMode::OutOfMemory,
         ..Scenario::default()
     })
     .await;
@@ -841,11 +884,43 @@ async fn upscale_execution_error_finishes_the_ledger_row_as_failed() {
     let (status_code, answer) = status(&app, &cookie, &owner_scope, &job_id).await;
     assert_eq!(status_code, StatusCode::OK, "{answer}");
     assert_eq!(answer["state"], "failed");
-    assert_eq!(answer["failure_reason"], "execution_failed");
+    assert_eq!(answer["failure_reason"], "out_of_memory");
     assert_eq!(engine.views.load(Ordering::SeqCst), 0);
     let row = cineo_generation::read_image_job(home.path(), &job_id).unwrap();
     assert_eq!(row["state"], "failed");
-    assert_eq!(row["failure_reason"], "execution_failed");
+    assert_eq!(row["failure_reason"], "out_of_memory");
+}
+
+#[tokio::test]
+async fn upscale_execution_error_stays_execution_failed() {
+    let engine = start(Scenario {
+        history: HistoryMode::ExecutionError,
+        ..Scenario::default()
+    })
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let (owner_scope, source_job_id, _) = setup(home.path());
+    let state = state(home.path(), &engine.origin);
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+
+    let (_, answer) = post(
+        &app,
+        &cookie,
+        "/api/image/upscale",
+        upscale_body(
+            &owner_scope,
+            "imgop_cccccccccccccccccccccccccccccccd",
+            &source_job_id,
+            json!({"factor": 2}),
+        ),
+    )
+    .await;
+    let job_id = answer["image_producer_job_id"].as_str().unwrap();
+    let (status_code, answer) = status(&app, &cookie, &owner_scope, job_id).await;
+    assert_eq!(status_code, StatusCode::OK, "{answer}");
+    assert_eq!(answer["state"], "failed");
+    assert_eq!(answer["failure_reason"], "execution_failed");
 }
 
 #[tokio::test]
@@ -888,7 +963,7 @@ async fn upscale_upload_failure_is_a_finite_answer() {
 }
 
 #[tokio::test]
-async fn upscale_prompt_rejection_is_a_finite_answer() {
+async fn upscale_prompt_rejection_records_a_quarantined_submit_row() {
     let engine = start(Scenario {
         prompt_node_error: true,
         ..Scenario::default()
@@ -899,26 +974,199 @@ async fn upscale_prompt_rejection_is_a_finite_answer() {
     let state = state(home.path(), &engine.origin);
     let app = build_app(state.clone());
     let cookie = cookie(&app, &state).await;
+    let operation_id = "imgop_dddddddddddddddddddddddddddddddd";
+    let body = upscale_body(
+        &owner_scope,
+        operation_id,
+        &source_job_id,
+        json!({"factor": 2}),
+    );
 
-    let (status_code, answer) = post(
+    let (status_code, answer) = post(&app, &cookie, "/api/image/upscale", body.clone()).await;
+    assert_eq!(status_code, StatusCode::OK, "{answer}");
+    assert_eq!(answer["schema"], "studio.image-upscale-operation/1");
+    assert_eq!(answer["kind"], "image_upscale_status");
+    assert_eq!(answer["state"], "quarantined");
+    assert_eq!(
+        answer["quarantine_reason"],
+        "submit-reconciliation-required"
+    );
+    assert_eq!(answer["replayed"], false);
+    assert_eq!(answer["upscale"]["label"], "Upscale 2x");
+    let job_id = answer["image_producer_job_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let key = key_for(&owner_scope, operation_id);
+    let row = cineo_generation::read_image_job(home.path(), &job_id).unwrap();
+    assert_eq!(row["state"], "quarantined");
+    assert_eq!(row["quarantine_reason"], "submit-reconciliation-required");
+    assert_eq!(row["provider"]["prompt_id"], Value::Null);
+    assert_eq!(row["submit_reconciliation"]["status"], "unresolved");
+    assert_eq!(row["request_snapshot"]["operation"], "upscale");
+    assert_eq!(
+        row["request_snapshot"]["effective_input"]["upscale"]["source_job_id"],
+        source_job_id
+    );
+    let record_ids = row["quarantine_record_ids"].as_array().unwrap();
+    assert_eq!(record_ids.len(), 1);
+    assert_eq!(row["last_quarantine_record_id"], record_ids[0]);
+    assert!(record_ids[0].as_str().unwrap().starts_with("imgq_"));
+
+    let ledger = home
+        .path()
+        .join("plugin-data")
+        .join("film-suite")
+        .join("image-producer-jobs.sqlite3");
+    let connection = rusqlite::Connection::open(ledger).unwrap();
+    let (reason, original_state, recoverable): (String, String, i64) = connection
+        .query_row(
+            "SELECT reason, original_state, recoverable FROM image_producer_quarantine \
+             WHERE record_id = ?1",
+            [row["last_quarantine_record_id"].as_str().unwrap()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(reason, "submit-reconciliation-required");
+    assert_eq!(original_state, "submitting");
+    assert_eq!(recoverable, 1);
+
+    // The same operation replays the quarantined row; it never submits twice.
+    let (status_code, replay) = post(&app, &cookie, "/api/image/upscale", body).await;
+    assert_eq!(status_code, StatusCode::OK, "{replay}");
+    assert_eq!(replay["state"], "quarantined");
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["image_producer_job_id"], job_id);
+    assert_eq!(
+        replay["quarantine_reason"],
+        "submit-reconciliation-required"
+    );
+    assert_eq!(engine.captured.lock().unwrap().prompts.len(), 1);
+    assert_eq!(engine.captured.lock().unwrap().uploads.len(), 1);
+    assert_eq!(
+        cineo_generation::find_image_job_by_idempotency_key(home.path(), &key).unwrap()
+            ["image_producer_job_id"],
+        job_id
+    );
+}
+
+#[tokio::test]
+async fn upscale_long_poll_transitions_queued_to_running() {
+    let engine = start(Scenario {
+        history: HistoryMode::Missing,
+        queue: QueueMode::Running,
+        ..Scenario::default()
+    })
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let (owner_scope, source_job_id, _) = setup(home.path());
+    let state = state(home.path(), &engine.origin);
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+
+    let (_, answer) = post(
         &app,
         &cookie,
         "/api/image/upscale",
         upscale_body(
             &owner_scope,
-            "imgop_dddddddddddddddddddddddddddddddd",
+            "imgop_11111111111111111111111111111111",
             &source_job_id,
             json!({"factor": 2}),
         ),
     )
     .await;
-    assert_eq!(status_code, StatusCode::BAD_GATEWAY, "{answer}");
-    assert_eq!(answer["error"]["code"], "upscale_submit_failed");
-    assert_eq!(answer["error"]["message"], "ComfyUI refused the prompt (8)");
-    assert_eq!(engine.captured.lock().unwrap().prompts.len(), 1);
-    assert!(cineo_generation::find_image_job_by_idempotency_key(
-        home.path(),
-        &key_for(&owner_scope, "imgop_dddddddddddddddddddddddddddddddd")
+    assert_eq!(answer["state"], "queued");
+    let job_id = answer["image_producer_job_id"].as_str().unwrap();
+
+    let (status_code, answer) = status(&app, &cookie, &owner_scope, job_id).await;
+    assert_eq!(status_code, StatusCode::OK, "{answer}");
+    assert_eq!(answer["state"], "running");
+    let row = cineo_generation::read_image_job(home.path(), job_id).unwrap();
+    assert_eq!(row["state"], "running");
+    assert_eq!(row["request_snapshot"]["operation"], "upscale");
+    assert_eq!(engine.captured.lock().unwrap().queue_calls, 1);
+}
+
+#[tokio::test]
+async fn upscale_long_poll_keeps_a_pending_prompt_queued() {
+    let engine = start(Scenario {
+        history: HistoryMode::Missing,
+        queue: QueueMode::Pending,
+        ..Scenario::default()
+    })
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let (owner_scope, source_job_id, _) = setup(home.path());
+    let state = state(home.path(), &engine.origin);
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+
+    let (_, answer) = post(
+        &app,
+        &cookie,
+        "/api/image/upscale",
+        upscale_body(
+            &owner_scope,
+            "imgop_33333333333333333333333333333333",
+            &source_job_id,
+            json!({"factor": 2}),
+        ),
     )
-    .is_none());
+    .await;
+    let job_id = answer["image_producer_job_id"].as_str().unwrap();
+
+    let (status_code, answer) = status(&app, &cookie, &owner_scope, job_id).await;
+    assert_eq!(status_code, StatusCode::OK, "{answer}");
+    assert_eq!(answer["state"], "queued");
+    let row = cineo_generation::read_image_job(home.path(), job_id).unwrap();
+    assert_eq!(row["state"], "queued");
+    assert_eq!(engine.captured.lock().unwrap().queue_calls, 1);
+}
+
+#[tokio::test]
+async fn upscale_long_poll_marks_a_missing_prompt_job_lost() {
+    let engine = start(Scenario {
+        history: HistoryMode::Missing,
+        queue: QueueMode::Missing,
+        ..Scenario::default()
+    })
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let (owner_scope, source_job_id, _) = setup(home.path());
+    let state = state(home.path(), &engine.origin);
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+
+    let (_, answer) = post(
+        &app,
+        &cookie,
+        "/api/image/upscale",
+        upscale_body(
+            &owner_scope,
+            "imgop_22222222222222222222222222222222",
+            &source_job_id,
+            json!({"factor": 2}),
+        ),
+    )
+    .await;
+    let job_id = answer["image_producer_job_id"].as_str().unwrap();
+
+    let (status_code, answer) = status(&app, &cookie, &owner_scope, job_id).await;
+    assert_eq!(status_code, StatusCode::OK, "{answer}");
+    assert_eq!(answer["state"], "quarantined");
+    assert_eq!(answer["quarantine_reason"], "job_lost");
+    let row = cineo_generation::read_image_job(home.path(), job_id).unwrap();
+    assert_eq!(row["state"], "quarantined");
+    assert_eq!(row["quarantine_reason"], "job_lost");
+    assert_eq!(row["provider"]["prompt_id"], "prompt-upscale-1");
+    assert_eq!(row["request_snapshot"]["operation"], "upscale");
+    assert_eq!(row["quarantine_record_ids"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        engine.captured.lock().unwrap().history_calls,
+        2,
+        "the coordinator asks once more before calling the prompt lost"
+    );
+    assert_eq!(engine.captured.lock().unwrap().queue_calls, 2);
 }
