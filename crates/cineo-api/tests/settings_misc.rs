@@ -455,3 +455,229 @@ async fn style_categories_round_trip_and_conflicts() {
     let value = json_body(response).await;
     assert_eq!(value["error"]["code"], "style_unknown");
 }
+
+fn state_with_models(home: &std::path::Path, models: &std::path::Path) -> Arc<AppState> {
+    let mut config = Config::load(Some(home.to_path_buf()));
+    config.ensure_file().unwrap();
+    config
+        .set_setting("comfy_models", json!(models.to_string_lossy()))
+        .unwrap();
+    if let Some(root) = models.parent() {
+        config
+            .set_setting("comfy_root", json!(root.to_string_lossy()))
+            .unwrap();
+    }
+    let layout = Layout::new(home);
+    layout.create().unwrap();
+    let mut state = AppState::new(Config::load(Some(home.to_path_buf())), layout);
+    state.testing = true;
+    Arc::new(state)
+}
+
+#[tokio::test]
+async fn model_catalog_lists_the_families_and_local_files() {
+    let home = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let models = root.path().join("models");
+    let folder = models.join("diffusion_models");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("krea2_turbo_int8_convrot.safetensors"),
+        b"local",
+    )
+    .unwrap();
+    std::fs::create_dir_all(models.join("text_encoders")).unwrap();
+    std::fs::write(
+        models.join("text_encoders/qwen3vl_4b_fp8_scaled.safetensors"),
+        b"local",
+    )
+    .unwrap();
+    std::fs::create_dir_all(models.join("vae")).unwrap();
+    std::fs::write(models.join("vae/qwen_image_vae.safetensors"), b"local").unwrap();
+    let state = state_with_models(home.path(), &models);
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/models/catalog",
+            &json!({"check_classes": false}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json_body(response).await;
+    assert_eq!(value["schema"], "studio.model-catalog/1");
+    assert!(value.get("engine").is_none());
+    let families = value["families"].as_array().unwrap();
+    assert!(families
+        .iter()
+        .any(|family| family["id"] == "qwen_image_2_1"));
+    assert!(!families.iter().any(|family| family["kind"] == "voice"));
+    let krea2 = families
+        .iter()
+        .find(|family| family["id"] == "krea2")
+        .unwrap();
+    let turbo = krea2["variants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|variant| variant["id"] == "turbo")
+        .unwrap();
+    assert_eq!(turbo["files"]["diffusion_model"][0]["present"], true);
+    assert_eq!(turbo["files"]["text_encoder"][0]["present"], true);
+    assert_eq!(turbo["health"]["state"], "unchecked");
+    assert_eq!(
+        turbo["submit"]["tool"], "continuo_image_submit",
+        "Krea 2 rows carry a whole render spec"
+    );
+    assert_eq!(turbo["submit"]["render_spec"]["profile"], "turbo");
+    let qwen = families
+        .iter()
+        .find(|family| family["id"] == "qwen_image_2_1")
+        .unwrap();
+    let qwen_create = &qwen["variants"][0];
+    assert_eq!(qwen_create["workflow"]["run"]["batch"]["max"], 8);
+    assert_eq!(
+        qwen_create["submit"]["tool"],
+        "continuo_image_workflow_submit"
+    );
+
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/models/catalog",
+            &json!({"check_classes": false, "kinds": ["voice"]}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json_body(response).await;
+    let families = value["families"].as_array().unwrap();
+    assert!(!families.is_empty());
+    assert!(families.iter().all(|family| family["kind"] == "voice"));
+
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/models/catalog",
+            &json!({"check_classes": false, "kinds": []}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let value = json_body(response).await;
+    assert_eq!(value["error"]["code"], "invalid_model_catalog_request");
+
+    let response = app
+        .oneshot(post_request(
+            &cookie,
+            "/api/models/catalog",
+            &json!({"check_classes": false, "extra": true}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let value = json_body(response).await;
+    assert_eq!(value["error"]["code"], "invalid_model_catalog_request");
+}
+
+#[tokio::test]
+async fn models_missing_reports_absent_and_wrong_hash_files() {
+    let home = tempfile::tempdir().unwrap();
+    let models = tempfile::tempdir().unwrap();
+    let folder = models.path().join("frame_interpolation");
+    std::fs::create_dir_all(&folder).unwrap();
+    let rife = folder.join("rife_v4.26.safetensors");
+    let file = std::fs::File::create(&rife).unwrap();
+    file.set_len(22_674_688).unwrap();
+    drop(file);
+    let state = state_with_models(home.path(), models.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/models/missing?workflow=minimax-h3-finish-v1")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json_body(response).await;
+    assert_eq!(value["schema"], "studio.models-missing/1");
+    let rows = value["workflows"]["minimax-h3-finish-v1"]["missing"]
+        .as_array()
+        .unwrap();
+    let rife_row = rows
+        .iter()
+        .find(|row| row["name"] == "rife_v4.26.safetensors")
+        .unwrap();
+    assert_eq!(rife_row["state"], "wrong_hash");
+    assert_eq!(rife_row["folder"], "frame_interpolation");
+    assert!(value["engine"]["reachable"].is_boolean());
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/models/missing?workflow=minimax-h3-frames-v1")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json_body(response).await;
+    let rows = value["workflows"]["minimax-h3-frames-v1"]["missing"]
+        .as_array()
+        .unwrap();
+    assert!(!rows.is_empty());
+    assert!(rows.iter().all(|row| row["state"] == "absent"));
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/models/missing?workflow=no-such-workflow")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let value = json_body(response).await;
+    assert_eq!(value["error"]["code"], "unknown_workflow");
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/models/missing?workflow=Not-An-Id")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let value = json_body(response).await;
+    assert_eq!(value["error"]["code"], "invalid_request");
+}

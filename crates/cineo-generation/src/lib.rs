@@ -860,6 +860,10 @@ impl ComfyClient {
         .await
     }
 
+    pub async fn system_stats(&self) -> Result<Value, GenerationError> {
+        self.json(reqwest::Method::GET, "/system_stats", None).await
+    }
+
     pub async fn object_info(&self, class_type: &str) -> Result<Value, GenerationError> {
         self.json(
             reqwest::Method::GET,

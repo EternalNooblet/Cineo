@@ -50,6 +50,7 @@ mod media_probe;
 mod media_thumb;
 mod media_trim;
 mod misc;
+mod models;
 mod music;
 mod output_folder;
 mod recipe;
@@ -397,6 +398,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/styles/categories/read", post(styles::categories_read))
         .route("/styles/categories/write", post(styles::categories_write))
         .route("/settings/test", post(settings::test))
+        .route("/models/catalog", post(models::catalog))
+        .route("/models/missing", get(models::missing))
         .route("/music/range", post(music::write))
         .route("/music/range/read", post(music::read))
         .route("/generation/catalog", get(generation_catalog))
