@@ -4,6 +4,22 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-11-30
+
+### Added
+
+- Local Wan 2.2 TI2V 5B video target for the installed ComfyUI: text-to-video
+  at 640x384, 33 frames, ten steps, GGUF diffusion model.
+- `GET /api/wan/catalog`, project Wan submit/status/jobs routes, and browser
+  Generate integration with job polling.
+- Wan jobs appear on the Jobs page; finished clips are registered as project
+  footage and are playable from Media.
+
+### Notes
+
+- Wan 2.2 5B produces silent video. MiniMax H3 remains out of reach on this
+  host because the smallest upstream set is 41 GB of weights.
+
 ## [0.4.0] - 2026-11-30
 
 ### Added

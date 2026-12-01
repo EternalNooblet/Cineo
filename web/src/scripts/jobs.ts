@@ -62,20 +62,23 @@ async function load(): Promise<void> {
   empty?.classList.add("hidden");
   if (subtitle) subtitle.textContent = `Image, video and delivery work for ${pid}.`;
   try {
-    const data = await api<JobsData>("/api/jobs/list", {
-      method: "POST",
-      body: JSON.stringify({ schema: "studio.jobs-list/1", owner_scope: `film_owner:${pid}`, limit: 200 })
-    });
+    const [data, wan] = await Promise.all([
+      api<JobsData>("/api/jobs/list", {
+        method: "POST",
+        body: JSON.stringify({ schema: "studio.jobs-list/1", owner_scope: `film_owner:${pid}`, limit: 200 })
+      }),
+      api<JobsData>(`/api/projects/${pid}/wan/jobs`)
+    ]);
     if (!list) return;
     clear(list);
     if (counts) {
       counts.replaceChildren(
-        countChip("Running", data.counts?.running),
-        countChip("Waiting", data.counts?.waiting),
-        countChip("Failed", data.counts?.failed)
+        countChip("Running", (data.counts?.running ?? 0) + (wan.counts?.running ?? 0)),
+        countChip("Waiting", (data.counts?.waiting ?? 0) + (wan.counts?.waiting ?? 0)),
+        countChip("Failed", (data.counts?.failed ?? 0) + (wan.counts?.failed ?? 0))
       );
     }
-    const jobs = sortJobs(data.jobs ?? []);
+    const jobs = sortJobs([...(data.jobs ?? []), ...(wan.jobs ?? [])]);
     if (jobs.length === 0) {
       list.append(el("p", "p-4 text-sm text-muted", "No jobs yet."));
       return;

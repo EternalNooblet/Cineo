@@ -96,6 +96,7 @@ def test_phase3_browser_smoke(tmp_path):
             page.wait_for_function("document.querySelectorAll('#image-family option').length > 0")
             assert page.locator("#image-family option").count() >= 1
             assert page.locator("#video-target option").count() >= 1
+            assert any("Wan 2.2" in text for text in page.locator("#video-target option").all_inner_texts())
 
             page.goto(base + f"/deliver/?project={pid}", wait_until="networkidle")
             page.wait_for_selector("#export-form")

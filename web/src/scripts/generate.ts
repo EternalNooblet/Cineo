@@ -320,6 +320,32 @@ async function pollVideo(pid: string, jobId: string): Promise<void> {
   setStatus("video-status", "Still rendering · check Jobs", "error");
 }
 
+async function pollWan(pid: string, jobId: string): Promise<void> {
+  setStatus("video-status", "Rendering…");
+  for (let i = 0; i < 600; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    try {
+      const poll = await api<{ ok?: boolean; job?: { state?: string; progress?: number } }>(
+        `/api/projects/${pid}/wan/${jobId}`
+      );
+      const job = poll.job ?? {};
+      const state = (job.state ?? "").toLowerCase();
+      const percent = typeof job.progress === "number" ? ` · ${Math.round(Math.min(1, Math.max(0, job.progress)) * 100)}%` : "";
+      setStatus("video-status", state ? `${state}${percent} · ${jobId}` : "Rendering…");
+      if (state && ["published", "failed", "cancelled", "error"].includes(state)) {
+        setStatus("video-status", state === "published" ? "Published · open Media" : `Ended: ${state}`,
+          state === "published" ? "ok" : "error");
+        toast(state === "published" ? "Wan clip published" : `Wan ${state}`, state === "published" ? "ok" : "error");
+        return;
+      }
+    } catch (error) {
+      setStatus("video-status", errorMessage(error), "error");
+      return;
+    }
+  }
+  setStatus("video-status", "Still rendering · check Jobs", "error");
+}
+
 async function submitVideo(event: SubmitEvent): Promise<void> {
   event.preventDefault();
   const pid = projectId();
@@ -334,7 +360,24 @@ async function submitVideo(event: SubmitEvent): Promise<void> {
   const button = document.getElementById("video-submit") as HTMLButtonElement | null;
   if (button) button.disabled = true;
   try {
-    const args = { ...values(document.getElementById("video-controls")), prompt };
+    const controls = values(document.getElementById("video-controls"));
+    if (item.provider === "wan-local") {
+      const result = await api<{ ok?: boolean; job?: { id?: string }; job_id?: string }>(
+        `/api/projects/${pid}/wan`,
+        { method: "POST", body: JSON.stringify({ prompt, ...controls }) }
+      );
+      const jobId = result.job?.id ?? result.job_id ?? findId(result, ["job_id", "id"]);
+      if (!jobId) {
+        setStatus("video-status", "Submit refused", "error");
+        toast("The Wan submit was refused", "error");
+        return;
+      }
+      setStatus("video-status", `Queued · ${jobId}`, "ok");
+      toast("Wan clip queued", "ok");
+      void pollWan(pid, jobId);
+      return;
+    }
+    const args = { ...controls, prompt };
     const body = {
       schema: "studio.generation-request/1",
       provider_id: item.provider,
@@ -370,16 +413,20 @@ async function load(): Promise<void> {
     return;
   }
   try {
-    const [models, targets] = await Promise.all([
+    const [models, targets, wan] = await Promise.all([
       api<ImageCatalog>("/api/models/catalog", {
         method: "POST",
         body: JSON.stringify({ check_classes: false })
       }),
-      api<VideoCatalog>("/api/generation/catalog")
+      api<VideoCatalog>("/api/generation/catalog"),
+      api<VideoCatalog>("/api/wan/catalog")
     ]);
     imageFamilies = (models.data?.families ?? models.families ?? []).filter((family) => family.kind === "image");
     videoTargets = [];
-    for (const provider of targets.data?.providers ?? targets.providers ?? []) {
+    for (const provider of [
+      ...(targets.data?.providers ?? targets.providers ?? []),
+      ...(wan.data?.providers ?? wan.providers ?? [])
+    ]) {
       for (const target of provider.targets ?? []) {
         videoTargets.push({ provider: provider.id, target });
       }

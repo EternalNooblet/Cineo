@@ -15,7 +15,7 @@ function mediaCard(item: MediaItem): HTMLElement {
   const card = el("button", "group overflow-hidden rounded-lg border border-line bg-surface text-left hover:border-accent/60");
   card.type = "button";
   const frame = el("div", "relative aspect-video bg-black/40");
-  if (item.thumb_url && mediaKind(item) !== "audio") {
+  if (item.thumb_url && !["audio", "video"].includes(mediaKind(item))) {
     const image = el("img", "h-full w-full object-cover opacity-90 group-hover:opacity-100");
     image.src = item.thumb_url;
     image.alt = mediaLabel(item);

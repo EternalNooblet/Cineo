@@ -37,6 +37,7 @@ from .events import EventBus, install_core_events, sse_line
 from .folders import FolderError, add_folder, list_folders, path_allowed, project_folder_name, remove_folder, resolve_folder
 from .media import MediaRefs, enrich_feed, stream_media, thumb_media
 from .state import Layout, clear_runtime, write_runtime
+from .wan import DEFAULT_CFG, DEFAULT_FRAMES, DEFAULT_HEIGHT, DEFAULT_SEED, DEFAULT_STEPS, DEFAULT_WIDTH, WanService
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SHIMS_DIR = Path(__file__).resolve().with_name("shims")
@@ -75,6 +76,17 @@ class ExportRequest(BaseModel):
     folder: str | None = Field(default=None, max_length=4096)
     subtitles: str = Field(default="files", max_length=16)
     wait_ms: int = Field(default=20_000, ge=0, le=60_000)
+
+
+class WanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    prompt: str = Field(min_length=1, max_length=4000)
+    width: int = Field(default=DEFAULT_WIDTH, ge=256, le=1024)
+    height: int = Field(default=DEFAULT_HEIGHT, ge=256, le=1024)
+    frames: int = Field(default=DEFAULT_FRAMES, ge=17, le=161)
+    steps: int = Field(default=DEFAULT_STEPS, ge=4, le=40)
+    cfg: float = Field(default=DEFAULT_CFG, ge=1.0, le=20.0)
+    seed: int = Field(default=DEFAULT_SEED, ge=0, le=2**63 - 1)
 
 
 class CoreUnavailable(RuntimeError):
@@ -179,6 +191,14 @@ def create_app(
     media_refs = MediaRefs()
     install_core_events(getattr(core, "film_events", None), bus)
 
+    async def _wan_media(project_id: str, path: Path) -> None:
+        await mcp_runtime.call("timeline_footage_add", {
+            "project_ref": {"project_id": project_id},
+            "paths": [str(path)],
+        })
+
+    wan = WanService(cfg, bus, on_media=_wan_media)
+
     auth = Auth(layout)
     auth.token  # create the bearer token file at startup, mode 0600
     app = FastAPI(
@@ -196,6 +216,7 @@ def create_app(
         "mcp": mcp_runtime,
         "bus": bus,
         "media_refs": media_refs,
+        "wan": wan,
         "started_at": STARTED_AT,
         "testing": testing,
     }
@@ -404,8 +425,31 @@ def create_app(
     async def project_media(project_id: str, limit: int = 200, kind: str = "all") -> Any:
         if not re.fullmatch(r"prj_[0-9a-f]{32}", project_id):
             return _error("invalid_project", "Invalid project ID", 422)
-        return await enrich_feed(core, mcp_runtime, media_refs, project_id,
-                                 limit=max(1, min(limit, 500)), kind=kind)
+        result = await enrich_feed(core, mcp_runtime, media_refs, project_id,
+                                   limit=max(1, min(limit, 500)), kind=kind)
+        folder = await _project_folder(project_id)
+        if result.get("ok") and folder is not None and kind in ("all", "video"):
+            data = result.get("data")
+            items = data.get("items") if isinstance(data, dict) else None
+            if isinstance(items, list):
+                known = {item.get("name") for item in items if isinstance(item, dict)}
+                uploads = folder / "media" / "uploads"
+                if uploads.is_dir():
+                    for path in sorted(uploads.glob("wan-*.mp4"), key=lambda item: item.stat().st_mtime,
+                                       reverse=True):
+                        if path.name in known or not path.is_file():
+                            continue
+                        ref = media_refs.put({"kind": "file", "path": str(path), "media_kind": "video",
+                                              "roots": [str(folder)]})
+                        items.append({
+                            "kind": "video",
+                            "name": path.name,
+                            "label": path.stem,
+                            "size": path.stat().st_size,
+                            "stream_url": f"/media/stream?ref={ref}",
+                            "thumb_url": f"/media/thumb?ref={ref}",
+                        })
+        return result
 
     async def _project_folder(project_id: str) -> Path | None:
         state = await mcp_runtime.call("project_state", {"project_ref": {"project_id": project_id}})
@@ -528,6 +572,113 @@ def create_app(
                     "thumb_url": f"/media/thumb?ref={ref}",
                 })
         return {"ok": True, "items": items}
+
+    def _wan_payload(job: dict[str, Any], folder: Path | None) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "id": job.get("id"),
+            "job_id": job.get("id"),
+            "kind": "video",
+            "module": "wan",
+            "label": job.get("prompt") or "Wan clip",
+            "prompt": job.get("prompt"),
+            "state": job.get("state"),
+            "progress": job.get("progress"),
+            "by": "artist",
+            "created_at": job.get("created_at"),
+            "updated_at": job.get("updated_at"),
+            "reason_text": job.get("reason"),
+            "width": job.get("width"),
+            "height": job.get("height"),
+            "frames": job.get("frames"),
+            "steps": job.get("steps"),
+            "cfg": job.get("cfg"),
+            "seed": job.get("seed"),
+            "duration_seconds": job.get("duration_seconds"),
+        }
+        name = job.get("media_name")
+        if folder is not None and isinstance(name, str) and name:
+            path = folder / "media" / "uploads" / name
+            if path.is_file():
+                ref = media_refs.put({"kind": "file", "path": str(path), "media_kind": "video",
+                                      "roots": [str(folder)]})
+                payload["media_name"] = name
+                payload["stream_url"] = f"/media/stream?ref={ref}"
+                payload["thumb_url"] = f"/media/thumb?ref={ref}"
+        return payload
+
+    @app.get("/api/wan/catalog")
+    async def wan_catalog() -> dict[str, Any]:
+        comfy = _comfy_status(cfg)
+        health = "ready" if comfy.get("reachable") else "offline"
+        return {
+            "ok": True,
+            "providers": [{
+                "id": "wan-local",
+                "label": "Local ComfyUI",
+                "targets": [{
+                    "id": "wan-2.2-ti2v-5b",
+                    "label": "Wan 2.2 TI2V 5B (silent)",
+                    "input_kind": "text",
+                    "health": {"state": health},
+                    "controls": [
+                        {"id": "width", "label": "Width", "kind": "integer", "min": 256, "max": 1024,
+                         "step": 16, "default": DEFAULT_WIDTH},
+                        {"id": "height", "label": "Height", "kind": "integer", "min": 256, "max": 1024,
+                         "step": 16, "default": DEFAULT_HEIGHT},
+                        {"id": "frames", "label": "Frames", "kind": "integer", "min": 17, "max": 161,
+                         "step": 4, "default": DEFAULT_FRAMES},
+                        {"id": "steps", "label": "Steps", "kind": "integer", "min": 4, "max": 40,
+                         "default": DEFAULT_STEPS},
+                        {"id": "cfg", "label": "CFG", "kind": "number", "min": 1.0, "max": 20.0,
+                         "step": 0.5, "default": DEFAULT_CFG},
+                        {"id": "seed", "label": "Seed", "kind": "integer", "min": 0,
+                         "max": 2**63 - 1, "default": DEFAULT_SEED},
+                    ],
+                }],
+            }],
+        }
+
+    @app.post("/api/projects/{project_id}/wan")
+    async def wan_submit(request: Request, project_id: str, body: WanRequest) -> Any:
+        if getattr(request.state, "cineo_auth", None) != "cookie":
+            return _error("artist_only", "Generation is a browser action", 403)
+        if not re.fullmatch(r"prj_[0-9a-f]{32}", project_id):
+            return _error("invalid_project", "Invalid project ID", 422)
+        folder = await _project_folder(project_id)
+        if folder is None:
+            return _error("project_unavailable", "The project folder is unavailable", 404)
+        job = wan.create(project_id, body.prompt, width=body.width, height=body.height,
+                         frames=body.frames, steps=body.steps, cfg=body.cfg, seed=body.seed)
+        wan.start(job, folder)
+        return {"ok": True, "job": _wan_payload(job, folder), "job_id": job["id"]}
+
+    @app.get("/api/projects/{project_id}/wan/jobs")
+    async def wan_jobs(project_id: str) -> Any:
+        if not re.fullmatch(r"prj_[0-9a-f]{32}", project_id):
+            return _error("invalid_project", "Invalid project ID", 422)
+        folder = await _project_folder(project_id)
+        jobs = wan.store.list(project_id, limit=200)
+        counts = {"running": 0, "waiting": 0, "failed": 0}
+        for job in jobs:
+            state = job.get("state")
+            if state in ("queued", "waiting"):
+                counts["waiting"] += 1
+            elif state in ("running", "submitted"):
+                counts["running"] += 1
+            elif state in ("failed", "cancelled", "error"):
+                counts["failed"] += 1
+        return {"ok": True, "jobs": [_wan_payload(job, folder) for job in jobs], "counts": counts}
+
+    @app.get("/api/projects/{project_id}/wan/{job_id}")
+    async def wan_job(project_id: str, job_id: str) -> Any:
+        if not re.fullmatch(r"prj_[0-9a-f]{32}", project_id) or not re.fullmatch(r"wan_[0-9a-f]{32}", job_id):
+            return _error("invalid_job", "Invalid job", 422)
+        job = wan.store.get(job_id)
+        if not job or job.get("project_id") != project_id:
+            return _error("job_not_found", "That Wan job was not found", 404)
+        folder = await _project_folder(project_id)
+        return {"ok": True, "job": _wan_payload(job, folder)}
+
 
     async def _export_detail(project_id: str, job_id: str) -> dict[str, Any] | None:
         answer = await mcp_runtime.call("timeline_export_status", {"job_id": job_id, "wait_ms": 0})

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -137,3 +138,61 @@ def test_standalone_caller_scope_and_image_sources(signed_in, app, tmp_path):
     assert answer.status_code == 200
     error = answer.json().get("error") or {}
     assert error.get("code") != "caller_identity_unavailable"
+
+
+def test_wan_catalog_graph_and_jobs(signed_in, app, tmp_path, monkeypatch):
+    pid = _sample(signed_in, tmp_path)
+    wan = app.state.cineo["wan"]
+
+    catalog = signed_in.get("/api/wan/catalog")
+    assert catalog.status_code == 200
+    provider = catalog.json()["providers"][0]
+    assert provider["id"] == "wan-local"
+    target = provider["targets"][0]
+    assert target["id"] == "wan-2.2-ti2v-5b"
+    control_ids = {control["id"] for control in target["controls"]}
+    assert {"width", "height", "frames", "steps", "cfg", "seed"} <= control_ids
+
+    graph = wan._graph(
+        {"id": "wan_" + "1" * 32, "width": 640, "height": 384, "frames": 33,
+         "steps": 10, "cfg": 5.0, "seed": 42},
+        "A lighthouse at dusk.",
+    )
+    assert graph["1"]["class_type"] == "UnetLoaderGGUF"
+    assert graph["1"]["inputs"]["unet_name"] == "Wan2.2-TI2V-5B-Q8_0.gguf"
+    assert graph["2"]["inputs"]["clip_name"] == "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+    assert graph["3"]["inputs"]["vae_name"] == "Wan2.2_VAE.safetensors"
+    assert graph["11"]["class_type"] == "SaveVideo"
+
+    async def idle(job, folder):
+        return None
+
+    monkeypatch.setattr(wan, "_run", idle)
+    created = signed_in.post(
+        f"/api/projects/{pid}/wan",
+        json={"prompt": "A lighthouse at dusk.", "frames": 33, "steps": 10},
+        headers={"X-Cineo-CSRF": "1", "Origin": "http://testserver"},
+    )
+    assert created.status_code == 200, created.text
+    job_id = created.json()["job_id"]
+    assert re.fullmatch(r"wan_[0-9a-f]{32}", job_id)
+
+    polled = signed_in.get(f"/api/projects/{pid}/wan/{job_id}")
+    assert polled.status_code == 200
+    assert polled.json()["job"]["state"] == "queued"
+
+    jobs = signed_in.get(f"/api/projects/{pid}/wan/jobs")
+    assert jobs.status_code == 200
+    assert job_id in {job["id"] for job in jobs.json()["jobs"]}
+
+    uploads = next(path for path in tmp_path.iterdir() if path.is_dir()) / "media" / "uploads"
+    uploads.mkdir(parents=True, exist_ok=True)
+    clip = uploads / f"wan-{job_id}.mp4"
+    clip.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    feed = signed_in.get(f"/api/projects/{pid}/media?kind=video")
+    assert feed.status_code == 200, feed.text
+    names = [item.get("name") for item in feed.json()["data"]["items"]]
+    assert clip.name in names
+
+    missing = signed_in.get(f"/api/projects/{pid}/wan/wan_" + "0" * 32)
+    assert missing.status_code == 404

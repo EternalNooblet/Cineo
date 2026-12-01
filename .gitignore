@@ -16,3 +16,5 @@ config.json
 *.sqlite3-shm
 .env
 .DS_Store
+
+.uat/
