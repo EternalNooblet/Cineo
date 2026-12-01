@@ -31,6 +31,7 @@ use subtle::ConstantTimeEq;
 use url::Url;
 
 mod chain;
+mod film_image;
 mod folders;
 mod image_catalog;
 mod image_loras;
@@ -351,6 +352,15 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/chain/plan", post(chain::plan))
         .route("/projects/chain/shoot", post(chain::shoot))
         .route("/projects/chain/measure", post(chain::measure))
+        .route("/projects/film-image/inspect", post(film_image::inspect))
+        .route("/projects/film-image/preview", post(film_image::preview))
+        .route(
+            "/projects/film-image/preview/cancel",
+            post(film_image::cancel),
+        )
+        .route("/projects/film-image/prepare", post(film_image::prepare))
+        .route("/projects/film-image/execute", post(film_image::execute))
+        .route("/projects/film-image/status", post(film_image::status))
         .route("/projects/script/read", post(projects_script_read))
         .route("/projects/script/write", post(projects_script_write))
         .route("/projects/script/scene/add", post(script_scene_add))
