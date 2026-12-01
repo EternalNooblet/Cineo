@@ -551,6 +551,58 @@ pub fn extract_frame(path: &Path, frame: i64, fps: f64, width: u32) -> Result<Ve
 }
 
 /// Extract one JPEG frame at an already computed media time.
+/// One poster frame scaled to fit `size` x `size` (the media tile).
+pub fn extract_poster(path: &Path, media_time: f64, size: u32) -> Result<Vec<u8>, ProbeError> {
+    let temporary = tempfile::Builder::new()
+        .prefix("cineo-poster-")
+        .suffix(".jpg")
+        .tempfile()
+        .map_err(|_| ProbeError::new("temp", "The frame could not be written."))?;
+    let output = Command::new(locate("ffmpeg"))
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &format!("{media_time:.3}"),
+            "-i",
+            &path.to_string_lossy(),
+            "-frames:v",
+            "1",
+            "-vf",
+            &format!("scale={size}:{size}:force_original_aspect_ratio=decrease"),
+            "-q:v",
+            "4",
+            "-f",
+            "image2",
+            "-vcodec",
+            "mjpeg",
+            "-pix_fmt",
+            "yuvj420p",
+            "-y",
+            &temporary.path().to_string_lossy(),
+        ])
+        .output()
+        .map_err(|_| {
+            ProbeError::new(
+                "unavailable",
+                "ffmpeg/ffprobe is not available at the configured path.",
+            )
+        })?;
+    if !output.status.success() {
+        return Err(ProbeError::new("frame", "No frame at that position."));
+    }
+    let bytes = std::fs::read(temporary.path())
+        .map_err(|_| ProbeError::new("frame", "No frame at that position."))?;
+    if bytes.is_empty() || !bytes.starts_with(&[0xff, 0xd8]) {
+        return Err(ProbeError::new(
+            "frame",
+            "ffmpeg produced an empty or invalid JPEG frame.",
+        ));
+    }
+    Ok(bytes)
+}
+
 pub fn extract_frame_at(path: &Path, media_time: f64, width: u32) -> Result<Vec<u8>, ProbeError> {
     if !media_time.is_finite() || media_time < 0.0 {
         return Err(ProbeError::new(

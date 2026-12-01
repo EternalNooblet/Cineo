@@ -4,6 +4,21 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.46.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/media/thumb`: approved-path confinement, picture thumbnails with
+  white alpha compositing, clip posters at ten percent of the duration with a
+  disk cache, data URLs or raw JPEG, and the reference cache headers.
+- `extract_poster` in `cineo-media`; tests cover picture and clip thumbs and
+  the unavailable sound answer.
+
+### Notes
+
+- Sound waveforms and cut refs still return the placeholder; they need the
+  peaks cache and private footage index.
+
 ## [0.45.0] - 2026-12-01
 
 ### Added

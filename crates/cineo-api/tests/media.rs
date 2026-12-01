@@ -121,6 +121,24 @@ async fn media_probe_and_frame_routes_over_generated_media() {
             .unwrap()
     };
 
+    let still = media.join("still.png");
+    assert!(Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:size=64x48",
+            "-frames:v",
+            "1",
+            "-y",
+            still.to_str().unwrap(),
+        ])
+        .status()
+        .unwrap()
+        .success());
     std::fs::create_dir_all(media.join("sub")).unwrap();
     std::fs::write(media.join("sub/picture.png"), b"not really a png").unwrap();
     std::fs::create_dir_all(media.join(".hidden")).unwrap();
@@ -283,6 +301,62 @@ async fn media_probe_and_frame_routes_over_generated_media() {
         .unwrap();
     let comment = String::from_utf8_lossy(&comment.stdout);
     assert!(comment.contains("studio.derivation/1"));
+
+    let response = app
+        .clone()
+        .oneshot(post(
+            "/api/media/thumb",
+            json!({
+                "path": still.to_string_lossy(),
+                "size": 32,
+                "format": "data_url",
+                "project_ref": {"project_id": project_id}
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(value["data_url"]
+        .as_str()
+        .unwrap()
+        .starts_with("data:image/jpeg;base64,"));
+
+    let response = app
+        .clone()
+        .oneshot(post(
+            "/api/media/thumb",
+            json!({
+                "path": video.to_string_lossy(),
+                "size": 32,
+                "format": "data_url",
+                "project_ref": {"project_id": project_id}
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(value["data_url"]
+        .as_str()
+        .unwrap()
+        .starts_with("data:image/jpeg;base64,"));
+
+    let response = app
+        .clone()
+        .oneshot(post(
+            "/api/media/thumb",
+            json!({
+                "path": sound.to_string_lossy(),
+                "size": 32,
+                "project_ref": {"project_id": project_id}
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     std::fs::write(
         media.join("clip.flux3.json"),

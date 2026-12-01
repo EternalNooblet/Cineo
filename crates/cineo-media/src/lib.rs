@@ -400,6 +400,40 @@ pub fn read_picture(home: &Path, job_id: &str) -> Option<Vec<u8>> {
     fs::read(picture.path).ok()
 }
 
+/// A JPEG no larger than `size` on its long edge, alpha composited on white.
+pub fn thumbnail_file(path: &Path, size: u32, quality: u8) -> Option<Vec<u8>> {
+    let image = image::open(path).ok()?;
+    let thumb = image.thumbnail(size.max(1), size.max(1));
+    let rgb = if thumb.color().has_alpha() {
+        let rgba = thumb.to_rgba8();
+        let mut white =
+            image::RgbImage::from_pixel(rgba.width(), rgba.height(), image::Rgb([255, 255, 255]));
+        for (x, y, pixel) in rgba.enumerate_pixels() {
+            let alpha = pixel[3] as u32;
+            let blend = |channel: u8| ((channel as u32 * alpha + 255 * (255 - alpha)) / 255) as u8;
+            white.put_pixel(
+                x,
+                y,
+                image::Rgb([blend(pixel[0]), blend(pixel[1]), blend(pixel[2])]),
+            );
+        }
+        white
+    } else {
+        thumb.to_rgb8()
+    };
+    let mut out = Vec::new();
+    let mut encoder = JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100));
+    encoder
+        .encode(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            ExtendedColorType::Rgb8,
+        )
+        .ok()?;
+    Some(out)
+}
+
 pub fn thumbnail(home: &Path, job_id: &str, size: u32, quality: u8) -> Option<Vec<u8>> {
     let bytes = read_picture(home, job_id)?;
     let image = image::load_from_memory_with_format(&bytes, ImageFormat::Png).ok()?;
