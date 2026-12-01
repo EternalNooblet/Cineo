@@ -4,6 +4,27 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0] - 2026-12-01
+
+### Added
+
+- Rust media feed reads the existing Python image ledger
+  (`image-producer-jobs.sqlite3`, context owners and `image-materials`) and the
+  video/audio take ledger (`generation-jobs.sqlite3`), including Contract-4
+  takes whose file is recorded in `v4-private/records`.
+- `/api/media/feed` and `/api/projects/{id}/media` now list generated pictures,
+  video takes and sound takes together with imported pictures.
+- `/media/stream` serves ledger pictures and takes with Range/HEAD support;
+  `/media/thumb` renders ledger pictures and ffmpeg video posters.
+- `/api/projects/image-producer/picture` reads generated jobs too.
+- Tests build synthetic image/take ledgers and cover counts, generated-picture
+  streaming, take Range streaming and a Contract-4 private-record take.
+
+### Notes
+
+- Media marks, generated-job extras and audio waveform thumbnails still proxy.
+  Generation submission, shot plan, previz and audio/music/voice remain Python.
+
 ## [0.18.0] - 2026-12-01
 
 ### Added

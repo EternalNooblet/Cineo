@@ -1,6 +1,9 @@
 //! Imported pictures: decode once, store the PNG by content, keep a small index
 //! for the Media feed and the picture/picture-stream routes.
 
+mod ledger;
+
+use std::collections::HashSet;
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -11,6 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ExtendedColorType, ImageFormat};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 const INDEX_SCHEMA: &str = "cineo.image-jobs/1";
@@ -50,6 +54,35 @@ pub struct ImageJob {
     pub alpha: bool,
     pub created_at: f64,
     pub target_id: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Picture {
+    pub image_producer_job_id: String,
+    pub owner_scope: String,
+    pub prompt: String,
+    pub width: u32,
+    pub height: u32,
+    pub target_id: String,
+    pub source_sha256: Option<String>,
+    pub finished_at: Option<f64>,
+    pub mime_type: String,
+    pub sha256: String,
+    pub path: PathBuf,
+    pub imported: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Take {
+    pub studio_job_id: String,
+    pub kind: String,
+    pub prompt: String,
+    pub label: String,
+    pub settings: Value,
+    pub target_id: String,
+    pub finished_at: Option<f64>,
+    pub has_file: bool,
+    pub path: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -273,6 +306,65 @@ pub fn import_image(
     Ok((job, false))
 }
 
+fn image_job_picture(home: &Path, job: &ImageJob) -> Picture {
+    Picture {
+        image_producer_job_id: job.image_producer_job_id.clone(),
+        owner_scope: job.owner_scope.clone(),
+        prompt: job.file_name.clone(),
+        width: job.width,
+        height: job.height,
+        target_id: job.target_id.clone(),
+        source_sha256: Some(job.source_sha256.clone()),
+        finished_at: Some(job.created_at),
+        mime_type: "image/png".to_string(),
+        sha256: job.picture_sha256.clone(),
+        path: picture_path(home, &job.picture_sha256),
+        imported: true,
+    }
+}
+
+pub fn list_pictures(home: &Path, owner_scope: &str) -> Vec<Picture> {
+    let mut out = ledger::images(home, owner_scope);
+    let mut seen: HashSet<String> = out
+        .iter()
+        .filter_map(|picture| picture.source_sha256.clone())
+        .collect();
+    let _guard = lock();
+    for job in read_index(home)
+        .jobs
+        .iter()
+        .filter(|job| job.owner_scope == owner_scope)
+    {
+        if !seen.insert(job.source_sha256.clone()) {
+            continue;
+        }
+        out.push(image_job_picture(home, job));
+    }
+    out.sort_by(|left, right| {
+        right
+            .finished_at
+            .unwrap_or(0.0)
+            .partial_cmp(&left.finished_at.unwrap_or(0.0))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    out
+}
+
+pub fn picture(home: &Path, job_id: &str) -> Option<Picture> {
+    if let Some(job) = get_job(home, job_id) {
+        return Some(image_job_picture(home, &job));
+    }
+    ledger::image(home, job_id)
+}
+
+pub fn list_takes(home: &Path, project_id: &str) -> Vec<Take> {
+    ledger::takes(home, project_id)
+}
+
+pub fn take(home: &Path, job_id: &str) -> Option<Take> {
+    ledger::take(home, job_id)
+}
+
 pub fn list_images(home: &Path, owner_scope: &str) -> Vec<ImageJob> {
     let _guard = lock();
     let mut jobs: Vec<ImageJob> = read_index(home)
@@ -299,8 +391,8 @@ pub fn get_job(home: &Path, job_id: &str) -> Option<ImageJob> {
 }
 
 pub fn read_picture(home: &Path, job_id: &str) -> Option<Vec<u8>> {
-    let job = get_job(home, job_id)?;
-    fs::read(picture_path(home, &job.picture_sha256)).ok()
+    let picture = picture(home, job_id)?;
+    fs::read(picture.path).ok()
 }
 
 pub fn thumbnail(home: &Path, job_id: &str, size: u32, quality: u8) -> Option<Vec<u8>> {

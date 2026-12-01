@@ -304,6 +304,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/import", post(projects_script_import))
         .route("/projects/script/export", post(projects_script_export))
         .route("/projects/{project_id}/media", get(projects_media))
+        .route("/media/feed", post(media_feed))
         .route(
             "/projects/image-producer/import",
             post(projects_image_import).layer(DefaultBodyLimit::max(90 * 1024 * 1024)),
@@ -680,6 +681,23 @@ fn valid_job_id(value: &str) -> bool {
         && value[7..].bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn valid_take_id(value: &str) -> bool {
+    let Some(body) = value.strip_prefix("studio:") else {
+        return false;
+    };
+    if body.len() == 32 {
+        return body.bytes().all(|byte| byte.is_ascii_hexdigit());
+    }
+    body.len() == 36
+        && body.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
 fn project_roots(directory: &Path) -> Vec<PathBuf> {
     let directory = std::fs::canonicalize(directory).unwrap_or_else(|_| directory.to_path_buf());
     let mut roots = vec![directory.clone()];
@@ -942,7 +960,7 @@ async fn projects_image_picture(
             "The picture request is invalid",
         );
     }
-    let Some(job) = cineo_media::get_job(&state.layout.home, &body.image_producer_job_id) else {
+    let Some(job) = cineo_media::picture(&state.layout.home, &body.image_producer_job_id) else {
         return json_error(
             StatusCode::NOT_FOUND,
             "job_unknown",
@@ -956,8 +974,7 @@ async fn projects_image_picture(
             "Generation job is unknown",
         );
     }
-    let Some(bytes) = cineo_media::read_picture(&state.layout.home, &job.image_producer_job_id)
-    else {
+    let Some(bytes) = std::fs::read(&job.path).ok() else {
         return json_error(
             StatusCode::NOT_FOUND,
             "job_unknown",
@@ -969,10 +986,10 @@ async fn projects_image_picture(
         "kind": "image_producer_picture_result",
         "owner_scope": body.owner_scope,
         "image_producer_job_id": body.image_producer_job_id,
-        "mime_type": "image/png",
+        "mime_type": job.mime_type,
         "width": job.width,
         "height": job.height,
-        "sha256": job.picture_sha256,
+        "sha256": job.sha256,
         "data_base64": base64::engine::general_purpose::STANDARD.encode(bytes)
     }))
     .into_response()
@@ -985,6 +1002,217 @@ struct MediaListQuery {
     limit: Option<usize>,
     #[serde(default)]
     kind: Option<String>,
+}
+
+fn job_label(text: &str) -> String {
+    let value = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if value.chars().count() > 120 {
+        let mut out: String = value.chars().take(119).collect();
+        out.push('\u{2026}');
+        out
+    } else {
+        value
+    }
+}
+
+fn media_items(home: &Path, owner_scope: &str, project_id: &str) -> Vec<Value> {
+    let mut items = Vec::new();
+    for picture in cineo_media::list_pictures(home, owner_scope) {
+        let fallback = if picture.prompt.trim().is_empty() {
+            picture.image_producer_job_id.clone()
+        } else {
+            picture.prompt.clone()
+        };
+        let mut item = json!({
+            "kind": "image",
+            "module": "image",
+            "item_id": picture.image_producer_job_id,
+            "label": job_label(&fallback),
+            "prompt": picture.prompt,
+            "render_spec": null,
+            "width": picture.width,
+            "height": picture.height,
+            "target_id": picture.target_id,
+            "finished_at": picture.finished_at,
+            "kept": false,
+            "kept_name": null,
+            "kept_at": null,
+            "rating": 0,
+            "rejected": false,
+            "tags": [],
+            "bin": if picture.imported { Value::String("imported".to_string()) } else { Value::Null },
+            "by": "artist"
+        });
+        if let Some(source) = picture.source_sha256 {
+            item["source_sha256"] = Value::String(source);
+        }
+        items.push(item);
+    }
+    for take in cineo_media::list_takes(home, project_id) {
+        let mut item = json!({
+            "kind": take.kind,
+            "module": "shoot",
+            "item_id": take.studio_job_id,
+            "label": take.label,
+            "prompt": take.prompt,
+            "settings": take.settings,
+            "target_id": take.target_id,
+            "finished_at": take.finished_at,
+            "has_file": take.has_file,
+            "kept": false,
+            "kept_name": null,
+            "kept_at": null,
+            "rating": 0,
+            "rejected": false,
+            "tags": [],
+            "bin": null,
+            "by": "artist"
+        });
+        if let Some(path) = take.path {
+            if let Some(name) = path.file_name().and_then(|value| value.to_str()) {
+                item["name"] = Value::String(name.to_string());
+            }
+        }
+        items.push(item);
+    }
+    items.sort_by(|left, right| {
+        let left = left
+            .get("finished_at")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let right = right
+            .get("finished_at")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        right
+            .partial_cmp(&left)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    items
+}
+
+fn media_counts(items: &[Value]) -> Value {
+    let kind_count = |kind: &str| {
+        items
+            .iter()
+            .filter(|item| item.get("kind").and_then(Value::as_str) == Some(kind))
+            .count()
+    };
+    let all = items.len();
+    let imported = items
+        .iter()
+        .filter(|item| item.get("bin").and_then(Value::as_str) == Some("imported"))
+        .count();
+    json!({
+        "all": all,
+        "image": kind_count("image"),
+        "video": kind_count("video"),
+        "audio": kind_count("audio"),
+        "mark_any": all,
+        "mark_kept": 0,
+        "mark_rated": 0,
+        "mark_rejected": 0,
+        "everything": all,
+        "bins": {"all": all, "kept": 0, "imported": imported, "rejected": 0, "running": 0, "failed": 0}
+    })
+}
+
+fn media_filter(items: Vec<Value>, kind: &str, query: &str, mark: &str) -> Vec<Value> {
+    if matches!(mark, "kept" | "rated" | "rejected") {
+        return Vec::new();
+    }
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .map(|term| term.to_lowercase())
+        .collect();
+    items
+        .into_iter()
+        .filter(|item| {
+            let item_kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+            if kind != "all" && item_kind != kind {
+                return false;
+            }
+            if terms.is_empty() {
+                return true;
+            }
+            let mut text = String::new();
+            for key in ["prompt", "label", "name"] {
+                if let Some(value) = item.get(key).and_then(Value::as_str) {
+                    text.push_str(value);
+                    text.push(' ');
+                }
+            }
+            let text = text.to_lowercase();
+            terms.iter().all(|term| text.contains(term))
+        })
+        .collect()
+}
+
+fn media_sort(items: &mut [Value], sort: &str) {
+    match sort {
+        "oldest" => items.sort_by(|left, right| {
+            let left = left
+                .get("finished_at")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let right = right
+                .get("finished_at")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            left.partial_cmp(&right)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }),
+        "name" => items.sort_by(|left, right| {
+            let left = left.get("label").and_then(Value::as_str).unwrap_or("");
+            let right = right.get("label").and_then(Value::as_str).unwrap_or("");
+            left.to_lowercase().cmp(&right.to_lowercase())
+        }),
+        _ => items.sort_by(|left, right| {
+            let left = left
+                .get("finished_at")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let right = right
+                .get("finished_at")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            right
+                .partial_cmp(&left)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }),
+    }
+}
+
+fn with_media_refs(mut item: Value) -> Value {
+    let kind = item
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let has_file = item
+        .get("has_file")
+        .and_then(Value::as_bool)
+        .unwrap_or(kind == "image");
+    if !has_file {
+        return item;
+    }
+    let Some(id) = item.get("item_id").and_then(Value::as_str) else {
+        return item;
+    };
+    let id = id.to_string();
+    item["stream_ref"] = Value::String(id.clone());
+    item["thumb_ref"] = Value::String(id.clone());
+    item["stream_url"] = Value::String(format!("/media/stream?ref={id}"));
+    item["thumb_url"] = Value::String(format!("/media/thumb?ref={id}"));
+    if kind == "image" && item.get("name").is_none() {
+        let name = item
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or(&id)
+            .to_string();
+        item["name"] = Value::String(name);
+    }
+    item
 }
 
 async fn projects_media(
@@ -1015,46 +1243,17 @@ async fn projects_media(
         .into_response();
     }
     let owner_scope = format!("film_owner:{project_id}");
-    let jobs = cineo_media::list_images(&state.layout.home, &owner_scope);
-    let limit = query.limit.unwrap_or(200).clamp(1, 500);
+    let items = media_items(&state.layout.home, &owner_scope, &project_id);
+    let counts = media_counts(&items);
     let kind = query.kind.as_deref().unwrap_or("all");
-    let mut items = Vec::new();
-    for job in &jobs {
-        let id = &job.image_producer_job_id;
-        items.push(json!({
-            "kind": "image",
-            "module": "image",
-            "item_id": id,
-            "label": job.file_name,
-            "prompt": job.file_name,
-            "render_spec": null,
-            "width": job.width,
-            "height": job.height,
-            "target_id": job.target_id,
-            "finished_at": job.created_at,
-            "kept": false,
-            "kept_name": null,
-            "kept_at": null,
-            "source_sha256": job.source_sha256,
-            "rating": 0,
-            "rejected": false,
-            "tags": [],
-            "bin": "imported",
-            "by": "artist",
-            "name": job.file_name,
-            "stream_ref": id,
-            "thumb_ref": id,
-            "stream_url": format!("/media/stream?ref={id}"),
-            "thumb_url": format!("/media/thumb?ref={id}")
-        }));
-    }
-    let all = items.len();
-    let page: Vec<Value> = items
+    let limit = query.limit.unwrap_or(200).clamp(1, 500);
+    let filtered = media_filter(items.clone(), kind, "", "any");
+    let total = filtered.len();
+    let page: Vec<Value> = filtered
         .into_iter()
-        .filter(|_| kind == "all" || kind == "image")
         .take(limit)
+        .map(with_media_refs)
         .collect();
-    let total = page.len();
     Json(json!({
         "ok": true,
         "data": {
@@ -1064,23 +1263,152 @@ async fn projects_media(
             "items": page,
             "total": total,
             "counts": {
-                "all": all,
-                "image": all,
-                "video": 0,
-                "audio": 0,
-                "mark_any": all,
-                "mark_kept": 0,
-                "mark_rated": 0,
-                "mark_rejected": 0,
-                "everything": all
+                "all": counts["all"],
+                "image": counts["image"],
+                "video": counts["video"],
+                "audio": counts["audio"],
+                "mark_any": counts["mark_any"],
+                "mark_kept": counts["mark_kept"],
+                "mark_rated": counts["mark_rated"],
+                "mark_rejected": counts["mark_rejected"],
+                "everything": counts["everything"]
             },
-            "has_more": false,
+            "has_more": total > limit,
             "next_before": null,
-            "bin_counts": {"all": all, "kept": 0, "imported": all, "rejected": 0, "running": 0, "failed": 0},
+            "bin_counts": counts["bins"],
             "marks": "ok",
             "window_limited": false,
             "project_id": project_id
         }
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MediaFeedBody {
+    #[serde(rename = "schema")]
+    schema: Option<String>,
+    owner_scope: String,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    mark: Option<String>,
+    #[serde(default)]
+    min_rating: Option<u8>,
+    #[serde(default)]
+    include_rejected: bool,
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    sort: Option<String>,
+    #[serde(default)]
+    before: Option<String>,
+}
+
+fn media_cursor(item: &Value, sort: &str) -> Option<String> {
+    let id = item.get("item_id").and_then(Value::as_str)?;
+    let raw = json!({"id": id, "sort": sort}).to_string();
+    Some(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw))
+}
+
+fn media_start(items: &[Value], before: Option<&str>) -> usize {
+    let Some(before) = before else {
+        return 0;
+    };
+    let Ok(raw) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(before) else {
+        return 0;
+    };
+    let Ok(value) = serde_json::from_slice::<Value>(&raw) else {
+        return 0;
+    };
+    let Some(id) = value.get("id").and_then(Value::as_str) else {
+        return 0;
+    };
+    items
+        .iter()
+        .position(|item| item.get("item_id").and_then(Value::as_str) == Some(id))
+        .map(|index| index + 1)
+        .unwrap_or(0)
+}
+
+async fn media_feed(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MediaFeedBody>,
+) -> Response {
+    let _ = (body.min_rating, body.include_rejected);
+    if body
+        .schema
+        .as_deref()
+        .is_some_and(|schema| schema != "studio.media-feed/1")
+    {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The media request is invalid",
+        );
+    }
+    let Some(project_id) = body.owner_scope.strip_prefix("film_owner:") else {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The media owner is invalid",
+        );
+    };
+    if project_id != "scratch" && !valid_project_id(project_id) {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The media owner is invalid",
+        );
+    }
+    let items = media_items(&state.layout.home, &body.owner_scope, project_id);
+    let counts = media_counts(&items);
+    let mut filtered = media_filter(
+        items,
+        body.kind.as_deref().unwrap_or("all"),
+        body.query.as_deref().unwrap_or(""),
+        body.mark.as_deref().unwrap_or("any"),
+    );
+    let sort = body.sort.as_deref().unwrap_or("newest");
+    media_sort(&mut filtered, sort);
+    let limit = body.limit.unwrap_or(120).clamp(1, 500);
+    let total = filtered.len();
+    let start = media_start(&filtered, body.before.as_deref());
+    let page: Vec<Value> = filtered.iter().skip(start).take(limit).cloned().collect();
+    let more = start + page.len() < total;
+    let next_before = if more {
+        page.last()
+            .and_then(|item| media_cursor(item, sort))
+            .map(Value::String)
+            .unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    };
+    Json(json!({
+        "schema": "studio.media-feed/1",
+        "owner_scope": body.owner_scope,
+        "sources": {"image": "ok", "shoot": "ok"},
+        "items": page,
+        "total": total,
+        "counts": {
+            "all": counts["all"],
+            "image": counts["image"],
+            "video": counts["video"],
+            "audio": counts["audio"],
+            "mark_any": counts["mark_any"],
+            "mark_kept": counts["mark_kept"],
+            "mark_rated": counts["mark_rated"],
+            "mark_rejected": counts["mark_rejected"],
+            "everything": counts["everything"]
+        },
+        "has_more": more,
+        "next_before": next_before,
+        "bin_counts": counts["bins"],
+        "marks": "ok",
+        "window_limited": false
     }))
     .into_response()
 }
@@ -1091,10 +1419,14 @@ struct MediaRefQuery {
     reference: String,
 }
 
-fn media_bytes(body: Vec<u8>, content_type: &'static str, head: bool) -> Response {
+fn media_bytes(body: Vec<u8>, content_type: &str, head: bool) -> Response {
     let length = body.len();
     let mut headers = HeaderMap::new();
-    headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_str(content_type)
+            .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+    );
     headers.insert(
         CONTENT_LENGTH,
         HeaderValue::from_str(&length.to_string()).unwrap_or(HeaderValue::from_static("0")),
@@ -1119,6 +1451,187 @@ fn media_bytes(body: Vec<u8>, content_type: &'static str, head: bool) -> Respons
         .into_response()
 }
 
+enum RangeRequest {
+    None,
+    Valid(u64, u64),
+    Invalid,
+}
+
+fn parse_range(value: Option<&str>, size: u64) -> RangeRequest {
+    let Some(value) = value else {
+        return RangeRequest::None;
+    };
+    if !value.starts_with("bytes=") {
+        return RangeRequest::None;
+    }
+    let spec = value[6..].split(',').next().unwrap_or("").trim();
+    let Some((start_text, end_text)) = spec.split_once('-') else {
+        return RangeRequest::Invalid;
+    };
+    let parsed = (|| {
+        if start_text.is_empty() {
+            let length = end_text.parse::<u64>().ok()?;
+            if length == 0 || size == 0 {
+                return None;
+            }
+            Some((size.saturating_sub(length), size - 1))
+        } else {
+            let start = start_text.parse::<u64>().ok()?;
+            if start >= size {
+                return None;
+            }
+            let end = if end_text.is_empty() {
+                size - 1
+            } else {
+                end_text.parse::<u64>().ok()?.min(size - 1)
+            };
+            if end < start {
+                return None;
+            }
+            Some((start, end))
+        }
+    })();
+    match parsed {
+        Some((start, end)) => RangeRequest::Valid(start, end),
+        None => RangeRequest::Invalid,
+    }
+}
+
+fn video_poster(path: &Path) -> Option<Vec<u8>> {
+    let ffmpeg = std::env::var("FFMPEG_PATH").unwrap_or_else(|_| "ffmpeg".to_string());
+    let output = std::process::Command::new(ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-ss", "0.1", "-i"])
+        .arg(path)
+        .args([
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=480:-2",
+            "-q:v",
+            "4",
+            "-f",
+            "image2",
+            "-vcodec",
+            "mjpeg",
+            "-pix_fmt",
+            "yuvj420p",
+            "-",
+        ])
+        .output()
+        .ok()?;
+    if output.status.success() && output.stdout.starts_with(&[0xff, 0xd8]) {
+        Some(output.stdout)
+    } else {
+        None
+    }
+}
+
+async fn serve_file(path: PathBuf, request: Request) -> Response {
+    use std::io::SeekFrom;
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+    let size = match tokio::fs::metadata(&path).await {
+        Ok(metadata) if metadata.is_file() => metadata.len(),
+        _ => {
+            return json_error(
+                StatusCode::NOT_FOUND,
+                "media_not_found",
+                "That media reference is not available",
+            )
+        }
+    };
+    let range = parse_range(
+        request
+            .headers()
+            .get(axum::http::header::RANGE)
+            .and_then(|value| value.to_str().ok()),
+        size,
+    );
+    let (status, start, length) = match range {
+        RangeRequest::Invalid => {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                axum::http::header::CONTENT_RANGE,
+                HeaderValue::from_str(&format!("bytes */{size}"))
+                    .unwrap_or(HeaderValue::from_static("bytes */0")),
+            );
+            return (StatusCode::RANGE_NOT_SATISFIABLE, headers).into_response();
+        }
+        RangeRequest::Valid(start, end) => (StatusCode::PARTIAL_CONTENT, start, end - start + 1),
+        RangeRequest::None => (StatusCode::OK, 0, size),
+    };
+    let content_type = mime_guess::from_path(&path)
+        .first_or_octet_stream()
+        .to_string();
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_str(&content_type)
+            .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+    );
+    headers.insert(
+        CONTENT_LENGTH,
+        HeaderValue::from_str(&length.to_string()).unwrap_or(HeaderValue::from_static("0")),
+    );
+    headers.insert(
+        axum::http::header::ACCEPT_RANGES,
+        HeaderValue::from_static("bytes"),
+    );
+    headers.insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=60"),
+    );
+    if status == StatusCode::PARTIAL_CONTENT {
+        headers.insert(
+            axum::http::header::CONTENT_RANGE,
+            HeaderValue::from_str(&format!("bytes {start}-{}/{}", start + length - 1, size))
+                .unwrap_or(HeaderValue::from_static("bytes */0")),
+        );
+    }
+    if request.method() == Method::HEAD {
+        return (status, headers, Body::empty()).into_response();
+    }
+    let mut file = match tokio::fs::File::open(&path).await {
+        Ok(file) => file,
+        Err(_) => {
+            return json_error(
+                StatusCode::NOT_FOUND,
+                "media_not_found",
+                "That media reference is not available",
+            )
+        }
+    };
+    if start > 0 && file.seek(SeekFrom::Start(start)).await.is_err() {
+        return json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "media_unavailable",
+            "That media file could not be read",
+        );
+    }
+    let body = Body::from_stream(stream::unfold(
+        (file, length),
+        |(mut file, remaining)| async move {
+            if remaining == 0 {
+                return None;
+            }
+            let size = remaining.min(256 * 1024);
+            let mut buffer = vec![0_u8; size as usize];
+            match file.read(&mut buffer).await {
+                Ok(0) => None,
+                Ok(read) => {
+                    buffer.truncate(read);
+                    Some((
+                        Ok::<_, std::io::Error>(Bytes::from(buffer)),
+                        (file, remaining - read as u64),
+                    ))
+                }
+                Err(error) => Some((Err(error), (file, 0))),
+            }
+        },
+    ));
+    (status, headers, body).into_response()
+}
+
 async fn media_stream(
     State(state): State<Arc<AppState>>,
     OriginalUri(uri): OriginalUri,
@@ -1126,8 +1639,29 @@ async fn media_stream(
     request: Request,
 ) -> Response {
     if valid_job_id(&query.reference) {
-        return match cineo_media::read_picture(&state.layout.home, &query.reference) {
-            Some(bytes) => media_bytes(bytes, "image/png", request.method() == Method::HEAD),
+        return match cineo_media::picture(&state.layout.home, &query.reference) {
+            Some(picture) => match std::fs::read(&picture.path) {
+                Ok(bytes) => {
+                    media_bytes(bytes, &picture.mime_type, request.method() == Method::HEAD)
+                }
+                Err(_) => json_error(
+                    StatusCode::NOT_FOUND,
+                    "media_not_found",
+                    "That media reference is not available",
+                ),
+            },
+            None => json_error(
+                StatusCode::NOT_FOUND,
+                "media_not_found",
+                "That media reference is not available",
+            ),
+        };
+    }
+    if valid_take_id(&query.reference) {
+        return match cineo_media::take(&state.layout.home, &query.reference)
+            .and_then(|take| take.path)
+        {
+            Some(path) => serve_file(path, request).await,
             None => json_error(
                 StatusCode::NOT_FOUND,
                 "media_not_found",
@@ -1155,6 +1689,25 @@ async fn media_thumb(
         return match cineo_media::thumbnail(&state.layout.home, &query.reference, 480, 82) {
             Some(bytes) => media_bytes(bytes, "image/jpeg", false),
             None => json_error(
+                StatusCode::NOT_FOUND,
+                "media_not_found",
+                "That thumbnail is not available",
+            ),
+        };
+    }
+    if valid_take_id(&query.reference) {
+        return match cineo_media::take(&state.layout.home, &query.reference) {
+            Some(take) if take.kind == "video" => {
+                match take.path.and_then(|path| video_poster(&path)) {
+                    Some(bytes) => media_bytes(bytes, "image/jpeg", false),
+                    None => json_error(
+                        StatusCode::NOT_FOUND,
+                        "media_not_found",
+                        "That thumbnail is not available",
+                    ),
+                }
+            }
+            _ => json_error(
                 StatusCode::NOT_FOUND,
                 "media_not_found",
                 "That thumbnail is not available",

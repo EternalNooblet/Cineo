@@ -1254,3 +1254,364 @@ async fn sample_open_builds_a_project_with_script_timeline_and_music() {
     assert_eq!(value["project"]["name"], "Sample film 2");
     assert!(parent.path().join("Sample film 2").is_dir());
 }
+
+#[tokio::test]
+async fn media_feed_lists_generated_images_and_take_ledgers() {
+    use base64::Engine as _;
+    use sha2::{Digest, Sha256};
+
+    let home = tempfile::tempdir().unwrap();
+    let parent = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let bootstrap = state.auth.new_bootstrap();
+    let app = build_app(state.clone());
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/auth/bootstrap?token={bootstrap}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/sample/open")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"parent": parent.path()}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let project_id = value["project"]["project_id"].as_str().unwrap();
+
+    let film = home.path().join("plugin-data/film-suite");
+    std::fs::create_dir_all(film.join("image-materials/materials")).unwrap();
+    let png = base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGM8IafBwMDAxAAGAA1yARJBWiM1AAAAAElFTkSuQmCC")
+        .unwrap();
+    let sha = hex::encode(Sha256::digest(&png));
+    std::fs::write(
+        film.join("image-materials/materials")
+            .join(format!("{sha}.png")),
+        &png,
+    )
+    .unwrap();
+    let generated_job = serde_json::json!({
+        "image_producer_job_id": "imgjob_11111111111111111111111111111111",
+        "state": "published",
+        "client_request_id": format!("generate:film_owner:{project_id}:one"),
+        "request_snapshot": {
+            "operation": "generate",
+            "artist_input": {"prompt": "A generated still", "width": 2, "height": 2, "seed": 1},
+            "effective_input": {},
+            "context_basis": {"context_id": "imgctx_test"}
+        },
+        "artifact": {
+            "artifact_sha256": sha,
+            "width": 2,
+            "height": 2,
+            "format": "png",
+            "mime_type": "image/png"
+        },
+        "provider": {"target_id": "qwen-image-2.1"},
+        "publication_path": format!("materials/{sha}.png")
+    });
+    let image_db = rusqlite::Connection::open(film.join("image-producer-jobs.sqlite3")).unwrap();
+    image_db
+        .execute_batch(
+            "CREATE TABLE image_producer_jobs (
+                image_producer_job_id TEXT PRIMARY KEY,
+                job_json TEXT NOT NULL
+            );",
+        )
+        .unwrap();
+    image_db
+        .execute(
+            "INSERT INTO image_producer_jobs (image_producer_job_id, job_json) VALUES (?1, ?2)",
+            rusqlite::params![
+                "imgjob_11111111111111111111111111111111",
+                generated_job.to_string()
+            ],
+        )
+        .unwrap();
+    let owners_db = rusqlite::Connection::open(film.join("image-context-owners.sqlite3")).unwrap();
+    owners_db
+        .execute_batch(
+            "CREATE TABLE image_context_owners (context_id TEXT PRIMARY KEY, owner_scope TEXT NOT NULL);",
+        )
+        .unwrap();
+    owners_db
+        .execute(
+            "INSERT INTO image_context_owners (context_id, owner_scope) VALUES (?1, ?2)",
+            rusqlite::params!["imgctx_test", format!("film_owner:{project_id}")],
+        )
+        .unwrap();
+
+    let video = parent.path().join("take.mp4");
+    std::fs::write(&video, b"0123456789").unwrap();
+    let audio = parent.path().join("take.mp3");
+    std::fs::write(&audio, b"abcdefghij").unwrap();
+    let v4_video = parent.path().join("v4.mp4");
+    std::fs::write(&v4_video, b"V4TAKE").unwrap();
+    let v4_records = film.join("v4-private/records");
+    std::fs::create_dir_all(&v4_records).unwrap();
+    std::fs::write(
+        v4_records.join("record.json"),
+        serde_json::json!({
+            "studio_job_id": "studio:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "destination": v4_video,
+            "phase": "ready"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let jobs_db = rusqlite::Connection::open(film.join("generation-jobs.sqlite3")).unwrap();
+    jobs_db
+        .execute_batch(
+            "CREATE TABLE studio_jobs (
+                studio_job_id TEXT PRIMARY KEY,
+                project_id TEXT,
+                state TEXT,
+                target_id TEXT,
+                provider_id TEXT,
+                requested_basename TEXT,
+                published_path TEXT,
+                completed_at REAL,
+                request_json TEXT,
+                created_at REAL,
+                frozen_destination TEXT
+            );",
+        )
+        .unwrap();
+    for (job_id, basename, prompt, created, published) in [
+        (
+            "studio:0123456789abcdef0123456789abcdef",
+            "take.mp4",
+            "A ferry leaves",
+            1.0_f64,
+            Some(&video),
+        ),
+        (
+            "studio:fedcba9876543210fedcba9876543210",
+            "take.mp3",
+            "A harbour pad",
+            2.0_f64,
+            Some(&audio),
+        ),
+        (
+            "studio:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "v4.mp4",
+            "A V4 take",
+            0.5_f64,
+            None,
+        ),
+    ] {
+        jobs_db
+            .execute(
+                "INSERT INTO studio_jobs (studio_job_id, project_id, state, target_id, provider_id, \
+                 requested_basename, published_path, completed_at, request_json, created_at) \
+                 VALUES (?1, ?2, 'ready', 'wan-2.2-ti2v-5b', 'wan-local', ?3, ?4, 1234.5, ?5, ?6)",
+                rusqlite::params![
+                    job_id,
+                    project_id,
+                    basename,
+                    published.map(|path| path.to_string_lossy().to_string()),
+                    serde_json::json!({"args": {"prompt": prompt, "duration_seconds": 4, "seed": 7, "fps": 24}})
+                        .to_string(),
+                    created
+                ],
+            )
+            .unwrap();
+    }
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/api/projects/{project_id}/media?limit=20"))
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let media: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(media["data"]["counts"]["image"], 7);
+    assert_eq!(media["data"]["counts"]["video"], 2);
+    assert_eq!(media["data"]["counts"]["audio"], 1);
+    let items = media["data"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 10);
+    let generated = items
+        .iter()
+        .find(|item| item["item_id"] == "imgjob_11111111111111111111111111111111")
+        .unwrap();
+    assert_eq!(generated["label"], "A generated still");
+    assert_eq!(generated["width"], 2);
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", generated["stream_url"].as_str().unwrap())
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get(header::CONTENT_TYPE).unwrap(),
+        "image/png"
+    );
+
+    let video_item = items.iter().find(|item| item["kind"] == "video").unwrap();
+    assert_eq!(
+        video_item["item_id"],
+        "studio:0123456789abcdef0123456789abcdef"
+    );
+    assert_eq!(video_item["has_file"], true);
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", video_item["stream_url"].as_str().unwrap())
+                .header(header::COOKIE, &cookie)
+                .header(header::RANGE, "bytes=2-5")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        response.headers().get(header::CONTENT_RANGE).unwrap(),
+        "bytes 2-5/10"
+    );
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&body[..], b"2345");
+
+    let v4_item = items
+        .iter()
+        .find(|item| item["item_id"] == "studio:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        .unwrap();
+    assert_eq!(v4_item["has_file"], true);
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", v4_item["stream_url"].as_str().unwrap())
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&body[..], b"V4TAKE");
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/media/feed")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.media-feed/1",
+                        "owner_scope": format!("film_owner:{project_id}"),
+                        "limit": 20
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let feed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(feed["total"], 10);
+    assert_eq!(feed["counts"]["image"], 7);
+    assert_eq!(feed["counts"]["video"], 2);
+    assert_eq!(feed["counts"]["audio"], 1);
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/media/feed")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.media-feed/1",
+                        "owner_scope": format!("film_owner:{project_id}"),
+                        "limit": 4
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let first: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(first["items"].as_array().unwrap().len(), 4);
+    assert_eq!(first["has_more"], true);
+    let next = first["next_before"].as_str().unwrap();
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/media/feed")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.media-feed/1",
+                        "owner_scope": format!("film_owner:{project_id}"),
+                        "limit": 4,
+                        "before": next
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let second: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let first_ids: Vec<&str> = first["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["item_id"].as_str())
+        .collect();
+    let second_ids: Vec<&str> = second["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["item_id"].as_str())
+        .collect();
+    assert_eq!(second_ids.len(), 4);
+    assert!(second_ids.iter().all(|id| !first_ids.contains(id)));
+}
