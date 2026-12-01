@@ -3348,6 +3348,26 @@ async fn generation_submit(
     }
 }
 
+fn comfy_output(history: &Value, prompt_id: &str) -> Option<Value> {
+    let outputs = history
+        .get(prompt_id)
+        .and_then(|entry| entry.get("outputs"))
+        .and_then(Value::as_object)?;
+    for node in outputs.values() {
+        for key in ["images", "videos", "gifs"] {
+            if let Some(output) = node
+                .get(key)
+                .and_then(Value::as_array)
+                .and_then(|rows| rows.first())
+                .filter(|row| row.get("filename").and_then(Value::as_str).is_some())
+            {
+                return Some(output.clone());
+            }
+        }
+    }
+    None
+}
+
 async fn generation_poll(
     State(state): State<Arc<AppState>>,
     Json(body): Json<GenerationIdBody>,
@@ -3395,7 +3415,42 @@ async fn generation_poll(
                 state_now = "failed".to_string();
                 reason = Some("execution_failed".to_string());
             } else if completed {
-                state_now = "ready".to_string();
+                if let Some(output) = comfy_output(&history, prompt_id) {
+                    match client.view(&output).await {
+                        Ok(bytes) => {
+                            let directory = row
+                                .request_json
+                                .get("save_to")
+                                .and_then(Value::as_str)
+                                .filter(|value| Path::new(value).is_absolute())
+                                .map(PathBuf::from)
+                                .unwrap_or_else(|| state.layout.scratch());
+                            let destination = directory.join(&row.requested_basename);
+                            match cineo_generation::publish_job(
+                                &state.layout.home,
+                                id,
+                                &bytes,
+                                &destination,
+                            ) {
+                                Ok(updated) => {
+                                    return Json(cineo_generation::receipt(&updated))
+                                        .into_response()
+                                }
+                                Err(error) => {
+                                    state_now = "failed".to_string();
+                                    reason = Some(error.code);
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            state_now = "failed".to_string();
+                            reason = Some(error.code);
+                        }
+                    }
+                } else {
+                    state_now = "failed".to_string();
+                    reason = Some("output_invalid".to_string());
+                }
             } else {
                 state_now = "running".to_string();
             }

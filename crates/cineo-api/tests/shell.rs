@@ -2756,31 +2756,41 @@ fn fake_comfy() -> String {
                 .next()
                 .and_then(|line| line.split_whitespace().nth(1))
                 .unwrap_or("/");
-            let (status, body) = if request.starts_with("POST /prompt ") {
-                ("200 OK", r#"{"prompt_id":"prompt-1"}"#.to_string())
-            } else if path.starts_with("/history/prompt-1") {
+            let (status, content_type, body): (&str, &str, Vec<u8>) = if request
+                .starts_with("POST /prompt ")
+            {
                 (
                     "200 OK",
-                    r#"{"prompt-1":{"status":{"completed":true,"status_str":"success"},"outputs":{}}}"#
-                        .to_string(),
+                    "application/json",
+                    br#"{"prompt_id":"prompt-1"}"#.to_vec(),
                 )
+            } else if path.starts_with("/view") {
+                ("200 OK", "video/mp4", b"FAKE-MP4-OUTPUT".to_vec())
+            } else if path.starts_with("/history/prompt-1") {
+                (
+                        "200 OK",
+                        "application/json",
+                        br#"{"prompt-1":{"status":{"completed":true,"status_str":"success"},"outputs":{"93":{"images":[{"filename":"take.mp4","subfolder":"studio-h3","type":"output"}]}}}}"#.to_vec(),
+                    )
             } else if path.starts_with("/api/jobs/") {
-                ("200 OK", "{}".to_string())
+                ("200 OK", "application/json", b"{}".to_vec())
             } else if path.starts_with("/queue") {
                 (
                     "200 OK",
-                    r#"{"queue_running":[],"queue_pending":[]}"#.to_string(),
+                    "application/json",
+                    br#"{"queue_running":[],"queue_pending":[]}"#.to_vec(),
                 )
             } else if path.starts_with("/history") {
-                ("200 OK", "{}".to_string())
+                ("200 OK", "application/json", b"{}".to_vec())
             } else {
-                ("404 Not Found", "{}".to_string())
+                ("404 Not Found", "application/json", b"{}".to_vec())
             };
             let response = format!(
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             );
             let _ = stream.write_all(response.as_bytes());
+            let _ = stream.write_all(&body);
         }
     });
     origin
@@ -2866,7 +2876,12 @@ async fn comfy_submit_poll_and_cancel_write_the_job_ledger() {
                 queued_at REAL,
                 running_at REAL,
                 completed_at REAL,
-                reason_code TEXT
+                reason_code TEXT,
+                published_path TEXT,
+                publication_state TEXT DEFAULT 'unpublished',
+                source_media_sha256 TEXT,
+                published_file_sha256 TEXT,
+                provider_output_identity_json TEXT
             );",
         )
         .unwrap();
@@ -2943,8 +2958,60 @@ async fn comfy_submit_poll_and_cancel_write_the_job_ledger() {
         .unwrap();
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let polled: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    println!("POLLED {}", polled);
     assert_eq!(polled["details"]["status"], "ready");
     assert!(polled["details"]["completed_at"].is_number());
+    assert_eq!(polled["details"]["saved_bytes"], 15);
+    let saved = PathBuf::from(polled["details"]["saved_path"].as_str().unwrap());
+    assert!(saved.is_file());
+    assert_eq!(std::fs::read(&saved).unwrap(), b"FAKE-MP4-OUTPUT");
+    assert!(saved.to_string_lossy().ends_with("harbour.mp4"));
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    let published: (String, String, String, String) = connection
+        .query_row(
+            "SELECT state, publication_state, published_path, published_file_sha256 FROM studio_jobs WHERE studio_job_id = ?1",
+            [&job_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(published.0, "ready");
+    assert_eq!(published.1, "published");
+    assert_eq!(PathBuf::from(published.2), saved);
+    assert_eq!(published.3.len(), 64);
+    drop(connection);
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/api/projects/{project_id}/media?limit=20"))
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let media: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let video = media["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["item_id"] == job_id)
+        .unwrap();
+    assert_eq!(video["has_file"], true);
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", video["stream_url"].as_str().unwrap())
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&body[..], b"FAKE-MP4-OUTPUT");
 
     let response = app
         .clone()

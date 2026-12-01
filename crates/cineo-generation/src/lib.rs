@@ -656,6 +656,46 @@ impl ComfyClient {
         self.json(reqwest::Method::GET, "/queue", None).await
     }
 
+    pub async fn view(&self, output: &Value) -> Result<Vec<u8>, GenerationError> {
+        let filename = output
+            .get("filename")
+            .and_then(Value::as_str)
+            .ok_or_else(|| GenerationError::new("output_invalid", "The output has no file."))?;
+        let subfolder = output
+            .get("subfolder")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let kind = output
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("output");
+        let response = self
+            .client
+            .get(format!(
+                "{}/view?filename={}&subfolder={}&type={}",
+                self.origin,
+                urlencoding(filename),
+                urlencoding(subfolder),
+                urlencoding(kind)
+            ))
+            .send()
+            .await
+            .map_err(|_| GenerationError::new("unreachable", "ComfyUI is unreachable"))?;
+        if !response.status().is_success() {
+            return Err(GenerationError::new(
+                "output_invalid",
+                "The output could not be downloaded.",
+            ));
+        }
+        response
+            .bytes()
+            .await
+            .map(|bytes| bytes.to_vec())
+            .map_err(|_| {
+                GenerationError::new("output_invalid", "The output could not be downloaded.")
+            })
+    }
+
     pub async fn cancel(&self, prompt_id: &str) -> Result<(), GenerationError> {
         let id = urlencoding(prompt_id);
         if self
@@ -845,6 +885,7 @@ pub struct JobRow {
     pub request_json: Value,
     pub frozen_destination: Option<String>,
     pub project_id: Option<String>,
+    pub published_path: Option<String>,
 }
 
 pub fn read_job(home: &Path, job_id: &str) -> Option<JobRow> {
@@ -854,7 +895,7 @@ pub fn read_job(home: &Path, job_id: &str) -> Option<JobRow> {
         .prepare(
             "SELECT studio_job_id, provider_job_id, provider_id, target_id, requested_basename, \
              state, reason_code, queued_at, running_at, completed_at, request_json, \
-             frozen_destination, project_id FROM studio_jobs WHERE studio_job_id = ?1",
+             frozen_destination, project_id, published_path FROM studio_jobs WHERE studio_job_id = ?1",
         )
         .ok()?;
     statement
@@ -874,9 +915,69 @@ pub fn read_job(home: &Path, job_id: &str) -> Option<JobRow> {
                     .unwrap_or_else(|_| json!({})),
                 frozen_destination: row.get(11)?,
                 project_id: row.get(12)?,
+                published_path: row.get(13)?,
             })
         })
         .ok()
+}
+
+pub fn publish_job(
+    home: &Path,
+    job_id: &str,
+    output: &[u8],
+    destination: &Path,
+) -> Result<JobRow, GenerationError> {
+    use sha2::{Digest, Sha256};
+    let path = generation_db(home, false)
+        .map_err(|_| GenerationError::new("ledger_unavailable", "The job ledger is unavailable"))?;
+    let connection = open_write(&path).ok_or_else(|| {
+        GenerationError::new("ledger_unavailable", "The job ledger is unavailable")
+    })?;
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent).map_err(|_| {
+            GenerationError::new("save_failed", "The output folder is unavailable.")
+        })?;
+    }
+    let temporary = destination.with_extension(format!(
+        "{}.tmp",
+        destination
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("out")
+    ));
+    std::fs::write(&temporary, output)
+        .map_err(|_| GenerationError::new("save_failed", "The output could not be written."))?;
+    std::fs::rename(&temporary, destination)
+        .map_err(|_| GenerationError::new("save_failed", "The output could not be written."))?;
+    let sha = hex::encode(Sha256::digest(output));
+    let path_text = destination.to_string_lossy().to_string();
+    let published_identity = hex::encode(Sha256::digest(format!("{path_text}|{sha}").as_bytes()));
+    let identity = json!({
+        "bytes": output.len(),
+        "published_identity": published_identity,
+        "sha256": sha
+    });
+    let identity_text = serde_json::to_string(&identity)
+        .map_err(|_| GenerationError::new("ledger_unavailable", "The job could not be updated"))?;
+    let timestamp = now();
+    connection
+        .execute(
+            "UPDATE studio_jobs SET state = 'ready', updated_at = ?2, completed_at = ?2, \
+             publication_state = 'published', published_path = ?3, source_media_sha256 = ?4, \
+             published_file_sha256 = ?4, published_identity = ?5, provider_output_identity_json = ?6 \
+             WHERE studio_job_id = ?1",
+            rusqlite::params![
+                job_id,
+                timestamp,
+                path_text,
+                sha,
+                published_identity,
+                identity_text
+            ],
+        )
+        .map_err(|_| GenerationError::new("ledger_unavailable", "The job could not be updated"))?;
+    read_job(home, job_id)
+        .ok_or_else(|| GenerationError::new("ledger_unavailable", "The job is unavailable"))
 }
 
 pub fn transition_job(
@@ -925,8 +1026,8 @@ pub fn receipt(row: &JobRow) -> Value {
             "queued_at": row.queued_at,
             "running_at": row.running_at,
             "completed_at": row.completed_at,
-            "saved_path": null,
-            "saved_bytes": null,
+            "saved_path": row.published_path,
+            "saved_bytes": row.published_path.as_ref().and_then(|path| std::fs::metadata(path).ok()).map(|meta| meta.len()),
             "requested": row.request_json.get("args").cloned().unwrap_or_else(|| json!({})),
             "effective": null
         },

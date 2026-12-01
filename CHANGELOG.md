@@ -4,6 +4,24 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.26.0] - 2026-12-01
+
+### Added
+
+- ComfyUI ready-output publication: poll downloads the output through `/view`,
+  writes it atomically to the requested destination, records byte count and
+  SHA-256, sets the V4 publication fields and returns `saved_path`/`saved_bytes`.
+- The published take appears in the media feed and streams through
+  `/media/stream` like other takes.
+- API test covers submit, completed history, downloaded output, publication
+  columns, media listing and byte-identical streaming from a fake ComfyUI.
+
+### Notes
+
+- Reconciliation/collection of jobs already `ready` when the Rust process starts
+  is not ported. Image producer submission, other providers, Deliver/refusal
+  jobs, dismiss, MCP and audio/music/voice still proxy.
+
 ## [0.25.0] - 2026-12-01
 
 ### Added
