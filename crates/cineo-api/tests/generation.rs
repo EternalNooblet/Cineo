@@ -306,6 +306,30 @@ async fn take_freeze_check_and_lineage_routes() {
         .oneshot(
             Request::builder()
                 .method("GET")
+                .uri("/api/image/mask-capabilities")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        response.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["schema"], "studio.image-mask-capabilities/1");
+    if value["engine"] == "off" {
+        assert_eq!(value["kinds"], json!({}));
+    }
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
                 .uri("/api/image/export/options")
                 .header(header::HOST, "127.0.0.1:8765")
                 .header(header::COOKIE, &cookie)

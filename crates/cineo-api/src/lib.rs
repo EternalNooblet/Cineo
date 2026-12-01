@@ -33,6 +33,7 @@ use url::Url;
 mod folders;
 mod image_catalog;
 mod image_loras;
+mod image_mask_caps;
 mod image_model_files;
 mod image_options;
 mod image_upscale_caps;
@@ -357,6 +358,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route(
             "/image/upscale/capabilities",
             get(image_upscale_caps::capabilities),
+        )
+        .route(
+            "/image/mask-capabilities",
+            get(image_mask_caps::capabilities),
         )
         .route(
             "/projects/image-producer/session",

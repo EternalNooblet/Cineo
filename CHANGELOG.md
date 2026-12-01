@@ -4,6 +4,19 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.55.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/image/mask-capabilities`: engine-off and per-family readiness for
+  subject/background (BiRefNet), object (SAM3 points/box) and words/sky (SAM3
+  text), naming the first missing class or model file, with `no-store`.
+- Test covers the schema, cache header and the engine-off answer.
+
+### Notes
+
+- The mask extract job and its picture pipeline remain proxied.
+
 ## [0.54.0] - 2026-12-01
 
 ### Added
