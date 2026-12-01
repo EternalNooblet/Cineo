@@ -271,6 +271,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/folders", get(folders_list).post(folders_add))
         .route("/folders/{folder_id}", delete(folders_remove))
         .route("/projects/create", post(projects_create))
+        .route("/projects/sample/open", post(projects_sample_open))
         .route("/projects/recent", get(projects_recent))
         .route("/projects/open", post(projects_open))
         .route("/projects/open-recent", post(projects_open_recent))
@@ -618,6 +619,32 @@ async fn projects_recent(State(state): State<Arc<AppState>>) -> Json<Value> {
 #[serde(deny_unknown_fields)]
 struct ProjectDirectoryBody {
     directory: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SampleOpenBody {
+    #[serde(default)]
+    parent: Option<String>,
+}
+
+async fn projects_sample_open(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SampleOpenBody>,
+) -> Response {
+    let source = state.config.sample_dir();
+    match cineo_store::project::open_sample(&state.layout.home, &source, body.parent.as_deref()) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => Json(json!({
+            "error": {
+                "code": error.code,
+                "message": error.message,
+                "retryable": false,
+                "next": Value::Null
+            }
+        }))
+        .into_response(),
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -674,6 +674,7 @@ async fn project_recent_open_and_state_read_the_reference_files() {
     assert_eq!(value["imported"]["scenes"], 1);
 
     let response = app
+        .clone()
         .oneshot(
             request("POST", "/api/projects/script/export")
                 .header(header::COOKIE, &cookie)
@@ -695,6 +696,69 @@ async fn project_recent_open_and_state_read_the_reference_files() {
     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(value["revision"], 10);
     assert!(project_dir.join(value["file"].as_str().unwrap()).is_file());
+
+    let fdx = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><FinalDraft><Content>\
+        <Paragraph Type=\"Scene Heading\"><Text>INT. FDX ROOM - DAY</Text></Paragraph>\
+        <Paragraph Type=\"Action\"><Text>An imported line.</Text></Paragraph>\
+        </Content></FinalDraft>";
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/script/import")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "expected_revision": 10,
+                        "format": "fdx",
+                        "text": fdx,
+                        "name": "import.fdx"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["revision"], 11);
+    assert_eq!(value["imported"]["scenes"], 1);
+
+    for format in ["fdx", "pdf"] {
+        let response = app
+            .clone()
+            .oneshot(
+                request("POST", "/api/projects/script/export")
+                    .header(header::COOKIE, &cookie)
+                    .header("x-cineo-csrf", "1")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "project_ref": {"project_id": project_id},
+                            "format": format,
+                            "name": "test"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["revision"], 11);
+        assert_eq!(value["format"], format);
+        let bytes = std::fs::read(project_dir.join(value["file"].as_str().unwrap())).unwrap();
+        assert_eq!(value["bytes"], bytes.len());
+        if format == "fdx" {
+            assert!(String::from_utf8_lossy(&bytes).contains("<FinalDraft"));
+        } else {
+            assert!(bytes.starts_with(b"%PDF-1.4"));
+        }
+    }
 }
 
 #[tokio::test]
@@ -856,4 +920,172 @@ async fn token_file_is_restricted() {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     }
+}
+
+#[tokio::test]
+async fn sample_open_builds_a_project_with_script_timeline_and_music() {
+    let home = tempfile::tempdir().unwrap();
+    let parent = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let bootstrap = state.auth.new_bootstrap();
+    let app = build_app(state.clone());
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/auth/bootstrap?token={bootstrap}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/sample/open")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"parent": parent.path()}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["project"]["name"], "Sample film");
+    assert_eq!(value["sample"]["scenes"], 3);
+    assert_eq!(value["sample"]["clips"], 6);
+    assert_eq!(value["sample"]["music"], 1);
+    assert_eq!(value["sample"]["timeline_revision"], 2);
+    let project_id = value["project"]["project_id"].as_str().unwrap();
+
+    let target = parent.path().join("Sample film");
+    assert_eq!(std::fs::read_dir(target.join("clips")).unwrap().count(), 6);
+    assert!(target.join("sound/harbour-pad.mp3").is_file());
+    assert_eq!(
+        std::fs::read_dir(target.join("pictures")).unwrap().count(),
+        6
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(target.join("project.json")).unwrap()).unwrap();
+    assert_eq!(manifest["approved_roots"], serde_json::json!(["."]));
+    let shoot: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(target.join("state/shoot.json")).unwrap()).unwrap();
+    assert_eq!(shoot["state"]["musicTrack"], "sound/harbour-pad.mp3");
+    assert_eq!(
+        shoot["state"]["approvedRoots"][0],
+        std::fs::canonicalize(&target)
+            .unwrap()
+            .to_string_lossy()
+            .to_string()
+    );
+    assert_eq!(
+        std::fs::read_to_string(target.join("state/sample-landing.json")).unwrap(),
+        "{\"page\": \"timeline\"}"
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/script/read")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "view": "both"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let script: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(script["exists"], true);
+    assert_eq!(script["revision"], 1);
+    assert!(script["fountain"]
+        .as_str()
+        .unwrap()
+        .contains("EXT. HARBOUR"));
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/timeline/read")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "detail": "full"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let timeline: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(timeline["revision"], 2);
+    assert_eq!(timeline["label"], "Add 1 sound to A1");
+    assert_eq!(timeline["state"]["timelines"][0]["format"]["width"], 1280);
+    assert_eq!(timeline["state"]["timelines"][0]["format"]["height"], 720);
+    assert_eq!(
+        timeline["state"]["timelines"][0]["tracks"][0]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        6
+    );
+    assert_eq!(timeline["state"]["timelines"][0]["tracks"][3]["id"], "A1");
+    assert_eq!(
+        timeline["state"]["timelines"][0]["tracks"][3]["items"][0]["duration_frames"],
+        576
+    );
+
+    let response = app
+        .oneshot(
+            request("POST", "/api/projects/sample/open")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"parent": parent.path()}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    println!("SECOND {}", value);
+    println!(
+        "DIRS {:?}",
+        std::fs::read_dir(parent.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(value["project"]["name"], "Sample film 2");
+    assert!(parent.path().join("Sample film 2").is_dir());
 }

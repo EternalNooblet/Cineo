@@ -148,6 +148,36 @@ impl Config {
             })
     }
 
+    pub fn sample_dir(&self) -> PathBuf {
+        if let Some(path) = std::env::var_os("CINEO_SAMPLE_DIR") {
+            return PathBuf::from(path);
+        }
+        let cwd = std::env::current_dir().unwrap_or_else(|_| self.home.clone());
+        let mut candidates = vec![
+            cwd.join("core/dashboard/samples/sample_film"),
+            cwd.join("dashboard/samples/sample_film"),
+            cwd.join("samples/sample_film"),
+        ];
+        if let Ok(executable) = std::env::current_exe() {
+            for ancestor in executable.ancestors().skip(1).take(4) {
+                candidates.push(ancestor.join("core/dashboard/samples/sample_film"));
+                candidates.push(ancestor.join("dashboard/samples/sample_film"));
+                candidates.push(ancestor.join("samples/sample_film"));
+            }
+        }
+        candidates.push(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../core/dashboard/samples/sample_film"),
+        );
+        candidates
+            .into_iter()
+            .find(|candidate| candidate.is_dir())
+            .unwrap_or_else(|| {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../core/dashboard/samples/sample_film")
+            })
+    }
+
     pub fn folders(&self) -> Vec<String> {
         self.raw
             .get("folders")

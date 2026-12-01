@@ -104,11 +104,15 @@ pub fn read_project(
         .ok_or_else(|| {
             ProjectError::new("project_invalid", "The project state revision is invalid")
         })?;
-    let state_value = state
+    let mut state_value = state
         .get("state")
         .filter(|value| value.is_object())
         .cloned()
         .ok_or_else(|| ProjectError::new("project_invalid", "The project state is invalid"))?;
+    if let Some(track) = state_value.get("musicTrack").and_then(Value::as_str) {
+        let resolved = state_path_from_disk(track, &directory);
+        state_value["musicTrack"] = Value::String(resolved);
+    }
     Ok(ProjectSnapshot {
         project_id: project_id.to_string(),
         name: name.to_string(),
@@ -283,7 +287,17 @@ pub fn write_state(
             "The project state changed meanwhile",
         ));
     }
-    if current.state == state {
+    let mut state = state;
+    if let Some(track) = state.get("musicTrack").and_then(Value::as_str) {
+        let stored = state_path_to_disk(track, &directory);
+        state["musicTrack"] = Value::String(stored);
+    }
+    let mut current_on_disk = current.state.clone();
+    if let Some(track) = current_on_disk.get("musicTrack").and_then(Value::as_str) {
+        let stored = state_path_to_disk(track, &directory);
+        current_on_disk["musicTrack"] = Value::String(stored);
+    }
+    if current_on_disk == state {
         return Ok(current);
     }
     let next_revision = expected_revision + 1;
@@ -328,10 +342,63 @@ fn next_timestamp(previous: &str) -> String {
         .unwrap_or_else(|_| Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true))
 }
 
+fn state_path_from_disk(value: &str, directory: &Path) -> String {
+    if value.is_empty() || Path::new(value).is_absolute() {
+        return value.to_string();
+    }
+    let normalized = value.replace('\\', "/");
+    let parts: Vec<&str> = normalized
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    if parts.is_empty() || parts.contains(&"..") {
+        return value.to_string();
+    }
+    directory
+        .join(parts.iter().collect::<PathBuf>())
+        .to_string_lossy()
+        .to_string()
+}
+
+fn state_path_to_disk(value: &str, directory: &Path) -> String {
+    if value.is_empty() || !Path::new(value).is_absolute() {
+        return value.to_string();
+    }
+    let stored = root_to_disk(Path::new(value), directory);
+    if stored == "." {
+        value.to_string()
+    } else {
+        stored
+    }
+}
+
+fn root_to_disk(root: &Path, directory: &Path) -> String {
+    let base = fs::canonicalize(directory).unwrap_or_else(|_| directory.to_path_buf());
+    let target = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    if let Ok(relative) = target.strip_prefix(&base) {
+        if relative.as_os_str().is_empty() {
+            ".".to_string()
+        } else {
+            relative.to_string_lossy().replace('\\', "/")
+        }
+    } else {
+        target.to_string_lossy().to_string()
+    }
+}
+
 pub fn create_project(
     home: &Path,
     target: &Path,
     name: &str,
+) -> Result<ProjectSnapshot, ProjectError> {
+    create_project_with_roots(home, target, name, &[])
+}
+
+pub fn create_project_with_roots(
+    home: &Path,
+    target: &Path,
+    name: &str,
+    approved_roots: &[String],
 ) -> Result<ProjectSnapshot, ProjectError> {
     let name = clean_name(name)?;
     let target = target.canonicalize().map_err(|_| {
@@ -353,6 +420,19 @@ pub fn create_project(
             "project directory is not empty",
         ));
     }
+    let roots: Vec<String> = approved_roots
+        .iter()
+        .map(|root| {
+            fs::canonicalize(root)
+                .unwrap_or_else(|_| PathBuf::from(root))
+                .to_string_lossy()
+                .to_string()
+        })
+        .collect();
+    let stored_roots: Vec<String> = roots
+        .iter()
+        .map(|root| root_to_disk(Path::new(root), &target))
+        .collect();
     let project_id = format!("prj_{}", random_hex(16));
     let timestamp = now_timestamp();
     let manifest = json!({
@@ -362,9 +442,9 @@ pub fn create_project(
         "revision": 1,
         "created_at": timestamp,
         "updated_at": timestamp,
-        "approved_roots": []
+        "approved_roots": stored_roots
     });
-    let state = default_state();
+    let state = default_state_with_roots(&roots);
     let state_envelope = json!({
         "schema": STATE_SCHEMA,
         "project_id": project_id,
@@ -490,7 +570,7 @@ fn now_timestamp() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-fn default_state() -> Value {
+fn default_state_with_roots(roots: &[String]) -> Value {
     json!({
         "mode": "text_to_video",
         "aspectRatio": "auto",
@@ -505,7 +585,7 @@ fn default_state() -> Value {
         "image": "",
         "video": "",
         "parent": null,
-        "approvedRoots": [],
+        "approvedRoots": roots,
         "mediaAudit": [],
         "musicTrack": "",
         "musicSelection": null,
@@ -614,6 +694,370 @@ pub fn read_script(
         answer["state"] = state;
     }
     Ok(answer)
+}
+
+fn sample_audio_facts(path: &Path, rate: &Value) -> (u64, u64, u64) {
+    let num = rate.get("num").and_then(Value::as_u64).unwrap_or(24);
+    let den = rate.get("den").and_then(Value::as_u64).unwrap_or(1);
+    let probe = std::env::var("FFPROBE_PATH").unwrap_or_else(|_| "ffprobe".to_string());
+    let output = std::process::Command::new(probe)
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=sample_rate,channels,duration",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output();
+    if let Ok(output) = output {
+        if output.status.success() {
+            if let Ok(value) = serde_json::from_slice::<Value>(&output.stdout) {
+                let stream = value
+                    .get("streams")
+                    .and_then(Value::as_array)
+                    .and_then(|items| items.first());
+                if let Some(stream) = stream {
+                    let sample_rate = stream
+                        .get("sample_rate")
+                        .and_then(Value::as_str)
+                        .and_then(|text| text.parse::<u64>().ok());
+                    let channels = stream.get("channels").and_then(Value::as_u64);
+                    let duration = stream
+                        .get("duration")
+                        .and_then(Value::as_str)
+                        .and_then(|text| text.parse::<f64>().ok());
+                    if let (Some(sample_rate), Some(channels), Some(duration)) =
+                        (sample_rate, channels, duration)
+                    {
+                        let samples = (duration * sample_rate as f64).round() as u64;
+                        let frames = samples * num / (sample_rate * den);
+                        if frames >= 1 {
+                            return (frames, sample_rate, channels);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (576, 44100, 1)
+}
+
+fn copy_sample_file(source: &Path, target: &Path, rel: &str) -> Result<PathBuf, ProjectError> {
+    let destination = target.join(rel);
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent).map_err(|_| {
+            ProjectError::new(
+                "sample_folder_unavailable",
+                "The sample media could not be copied.",
+            )
+        })?;
+    }
+    fs::copy(source.join(rel), &destination).map_err(|_| {
+        ProjectError::new(
+            "sample_folder_unavailable",
+            "The sample media could not be copied.",
+        )
+    })?;
+    Ok(destination)
+}
+
+fn remove_sample_recent(home: &Path, project_id: &str) {
+    let Some(path) = recent_registry(home) else {
+        return;
+    };
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(&raw) else {
+        return;
+    };
+    let kept: Vec<Value> = entries
+        .into_iter()
+        .filter(|entry| entry.get("project_id").and_then(Value::as_str) != Some(project_id))
+        .collect();
+    if let Ok(bytes) = serde_json::to_vec(&Value::Array(kept)) {
+        let _ = crate::atomic_write(&path, &bytes, 0o600);
+    }
+}
+
+fn sample_folder_is_ours(target: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(target) else {
+        return false;
+    };
+    entries.flatten().all(|entry| {
+        matches!(
+            entry.file_name().to_str(),
+            Some("project.json" | "state" | "script" | "clips" | "sound" | "pictures")
+        )
+    })
+}
+
+fn rollback_sample(home: &Path, target: &Path, project_id: &str) {
+    remove_sample_recent(home, project_id);
+    if sample_folder_is_ours(target) {
+        let _ = fs::remove_dir_all(target);
+    }
+}
+
+fn build_sample(
+    home: &Path,
+    source: &Path,
+    target: &Path,
+    manifest: &Value,
+    created_id: &mut Option<String>,
+) -> Result<Value, ProjectError> {
+    use sha2::{Digest, Sha256};
+    let name = target
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("Sample film");
+    let roots = vec![target.to_string_lossy().to_string()];
+    let project = create_project_with_roots(home, target, name, &roots)?;
+    let project_id = project.project_id.clone();
+    *created_id = Some(project_id.clone());
+    let directory = target.to_str().ok_or_else(|| {
+        ProjectError::new(
+            "sample_folder_unavailable",
+            "The sample folder could not be made.",
+        )
+    })?;
+    let script_rel = manifest
+        .get("script")
+        .and_then(Value::as_str)
+        .unwrap_or("script.fountain");
+    let script_text = fs::read_to_string(source.join(script_rel)).map_err(|_| {
+        ProjectError::new(
+            "sample_unavailable",
+            "The sample script is not part of this install.",
+        )
+    })?;
+    let imported = import_script(
+        home,
+        &project_id,
+        Some(directory),
+        0,
+        "fountain",
+        &script_text,
+        script_rel,
+        "artist",
+    )?;
+    let scenes = imported
+        .get("order")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+    let rate = manifest
+        .get("rate")
+        .cloned()
+        .unwrap_or_else(|| json!({"num": 24, "den": 1}));
+    let format = manifest
+        .get("format")
+        .cloned()
+        .unwrap_or_else(|| json!({"width": 1280, "height": 720}));
+    let shots = manifest
+        .get("shots")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut items = Vec::new();
+    for (index, shot) in shots.iter().enumerate() {
+        let rel = shot.get("clip").and_then(Value::as_str).unwrap_or("");
+        if rel.is_empty() {
+            continue;
+        }
+        let destination = copy_sample_file(source, target, rel)?;
+        let digest = hex::encode(Sha256::digest(fs::read(&destination).unwrap_or_default()));
+        items.push(json!({
+            "id": format!("c{}", index + 1),
+            "type": "clip",
+            "duration_frames": shot.get("duration_frames").and_then(Value::as_u64).unwrap_or(96),
+            "source": {"kind": "media", "ref": format!("file:{digest}")},
+            "source_in_frame": 0,
+            "source_rate": rate,
+            "media_info": {
+                "frames": shot.get("duration_frames").and_then(Value::as_u64).unwrap_or(96),
+                "width": format.get("width").and_then(Value::as_u64).unwrap_or(1280),
+                "height": format.get("height").and_then(Value::as_u64).unwrap_or(720),
+                "has_audio": false
+            },
+            "audio": "off",
+            "enabled": true,
+            "label": shot.get("label").and_then(Value::as_str).unwrap_or(rel),
+            "note": "",
+            "anchors": {"in": null, "out": null}
+        }));
+    }
+    let music_rel = manifest.get("music").and_then(Value::as_str).unwrap_or("");
+    let mut music = None;
+    if !music_rel.is_empty() {
+        let destination = copy_sample_file(source, target, music_rel)?;
+        let (frames, sample_rate, channels) = sample_audio_facts(&destination, &rate);
+        let digest = hex::encode(Sha256::digest(fs::read(&destination).unwrap_or_default()));
+        music = Some((frames, sample_rate, channels, digest));
+    }
+    for shot in &shots {
+        let rel = shot.get("picture").and_then(Value::as_str).unwrap_or("");
+        if !rel.is_empty() {
+            let _ = copy_sample_file(source, target, rel);
+        }
+    }
+    let mut state = cineo_timeline::default_state();
+    state["timelines"][0]["format"]["width"] =
+        format.get("width").cloned().unwrap_or(Value::from(1280));
+    state["timelines"][0]["format"]["height"] =
+        format.get("height").cloned().unwrap_or(Value::from(720));
+    state["timelines"][0]["rate"] = rate.clone();
+    state["timelines"][0]["tracks"][0]["items"] = Value::Array(items);
+    let mut written = write_timeline(
+        home,
+        &project_id,
+        Some(directory),
+        0,
+        state.clone(),
+        "Sample film opened",
+        "artist",
+        "",
+    )?;
+    let mut revision = written.get("revision").and_then(Value::as_u64).unwrap_or(1);
+    if let Some((frames, sample_rate, channels, digest)) = music {
+        let tracks = state["timelines"][0]["tracks"]
+            .as_array_mut()
+            .expect("tracks");
+        tracks.push(json!({
+            "id": "A1", "kind": "audio", "role": "music", "gain_db": 0, "mute": false, "solo": false,
+            "locked": false,
+            "items": [{
+                "id": "a1", "type": "clip", "duration_frames": frames,
+                "source": {"kind": "media", "ref": format!("file:{digest}")},
+                "source_in_frame": 0, "source_rate": rate,
+                "media_info": {"frames": frames, "sample_rate": sample_rate, "channels": channels},
+                "record_start_frame": 0, "gain_db": 0, "fade_in_frames": 0, "fade_out_frames": 0,
+                "enabled": true, "label": Path::new(music_rel).file_name().and_then(|name| name.to_str()).unwrap_or(music_rel), "note": ""
+            }]
+        }));
+        written = write_timeline(
+            home,
+            &project_id,
+            Some(directory),
+            revision,
+            state,
+            "Add 1 sound to A1",
+            "artist",
+            "",
+        )?;
+        revision = written
+            .get("revision")
+            .and_then(Value::as_u64)
+            .unwrap_or(revision + 1);
+    }
+    let current = read_project(target, Some(&project_id))?;
+    let mut shoot = current.state;
+    shoot["musicTrack"] = Value::String(music_rel.to_string());
+    shoot["approvedRoots"] = json!(roots);
+    let shoot = write_state(
+        home,
+        &project_id,
+        Some(directory),
+        current.state_revision,
+        shoot,
+    )?;
+    fs::write(
+        target.join("state/sample-landing.json"),
+        br#"{"page": "timeline"}"#,
+    )
+    .map_err(|_| {
+        ProjectError::new(
+            "sample_folder_unavailable",
+            "The sample landing marker could not be written.",
+        )
+    })?;
+    let final_project = read_project(target, Some(&project_id))?;
+    Ok(json!({
+        "project": {
+            "project_id": project_id,
+            "name": final_project.name,
+            "revision": project.project_revision
+        },
+        "shoot": {"revision": shoot.state_revision, "state": shoot.state},
+        "sample": {
+            "scenes": scenes,
+            "clips": shots.len(),
+            "music": if music_rel.is_empty() { 0 } else { 1 },
+            "timeline_revision": revision
+        }
+    }))
+}
+
+pub fn open_sample(
+    home: &Path,
+    source: &Path,
+    parent: Option<&str>,
+) -> Result<Value, ProjectError> {
+    let manifest: Value = serde_json::from_str(
+        &fs::read_to_string(source.join("sample.json")).map_err(|_| {
+            ProjectError::new(
+                "sample_unavailable",
+                "The sample film is not part of this install.",
+            )
+        })?,
+    )
+    .map_err(|_| {
+        ProjectError::new(
+            "sample_unavailable",
+            "The sample film is not part of this install.",
+        )
+    })?;
+    let name = manifest
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("Sample film");
+    let base = parent
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join("Documents/Continuo"));
+    fs::create_dir_all(&base).map_err(|_| {
+        ProjectError::new(
+            "sample_folder_unavailable",
+            "The sample folder could not be made.",
+        )
+    })?;
+    let mut target = None;
+    for number in 1..=99 {
+        let candidate = base.join(if number == 1 {
+            name.to_string()
+        } else {
+            format!("{name} {number}")
+        });
+        if !candidate.exists() {
+            target = Some(candidate);
+            break;
+        }
+    }
+    let target = target.ok_or_else(|| {
+        ProjectError::new("project_not_empty", "every sample folder name is taken")
+    })?;
+    fs::create_dir_all(&target).map_err(|_| {
+        ProjectError::new(
+            "sample_folder_unavailable",
+            "The sample folder could not be made.",
+        )
+    })?;
+    let mut created_id = None;
+    match build_sample(home, source, &target, &manifest, &mut created_id) {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            if let Some(project_id) = created_id {
+                rollback_sample(home, &target, &project_id);
+            } else if sample_folder_is_ours(&target) {
+                let _ = fs::remove_dir_all(&target);
+            }
+            Err(error)
+        }
+    }
 }
 
 pub fn write_script(
@@ -1193,12 +1637,6 @@ pub fn import_script(
     name: &str,
     by: &str,
 ) -> Result<Value, ProjectError> {
-    if format != "fountain" {
-        return Err(ProjectError::new(
-            "invalid_import",
-            "Only Fountain import is ported yet",
-        ));
-    }
     let current = read_script(home, project_id, directory, "structured")?;
     let revision = current.get("revision").and_then(Value::as_u64).unwrap_or(0);
     if expected_revision != revision {
@@ -1226,7 +1664,7 @@ pub fn import_script(
             .unwrap_or(""),
     );
     let label = format!(
-        "{}import fountain{}",
+        "{}import {format}{}",
         if by == "hermes" { "Hermes: " } else { "" },
         if name.is_empty() {
             String::new()
@@ -1293,14 +1731,10 @@ pub fn export_script(
     }
     let state = current.get("state").cloned().unwrap_or(Value::Null);
     let revision = current.get("revision").and_then(Value::as_u64).unwrap_or(0);
-    let text = match format {
-        "fountain" => cineo_script::write_fountain(&state, false),
-        "fdx" | "pdf" => {
-            return Err(ProjectError::new(
-                "invalid_export",
-                &format!("{format} export is not ported yet"),
-            ))
-        }
+    let data: Vec<u8> = match format {
+        "fountain" => cineo_script::write_fountain(&state, false).into_bytes(),
+        "fdx" => cineo_script::write_fdx(&state).into_bytes(),
+        "pdf" => cineo_script::write_pdf(&state),
         _ => {
             return Err(ProjectError::new(
                 "invalid_import",
@@ -1334,14 +1768,14 @@ pub fn export_script(
     fs::create_dir_all(&folder).map_err(|_| {
         ProjectError::new("script_unavailable", "export folder could not be created")
     })?;
-    crate::atomic_write(&folder.join(&filename), text.as_bytes(), 0o600).map_err(|_| {
+    crate::atomic_write(&folder.join(&filename), &data, 0o600).map_err(|_| {
         ProjectError::new("script_unavailable", "script export could not be written")
     })?;
     Ok(json!({
         "revision": revision,
         "format": format,
         "file": format!("exports/script/{filename}"),
-        "bytes": text.len(),
+        "bytes": data.len(),
         "not_exported": {}
     }))
 }

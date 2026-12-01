@@ -4,6 +4,25 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.0] - 2026-12-01
+
+### Added
+
+- Rust sample-project open: copies the shipped sample into a new folder, creates
+  the project with that folder approved, imports the script, copies the clips,
+  sound and pictures, writes the cut in two revisions (six clips, then the music
+  track), sets `musicTrack`, writes the first-open marker and rolls the folder and
+  Recent entry back when the build fails.
+- Store and API tests for sample open, second sample naming and failed-build
+  rollback.
+- FDX import and FDX/PDF export now call the Rust writers end to end; the previous
+  slice still rejected them after routing.
+
+### Notes
+
+- The sample's shot plan, storyboard import and previz blocking are not seeded
+  yet; those routes still proxy to Python. Media, generation and MCP also proxy.
+
 ## [0.16.0] - 2026-12-01
 
 ### Added
