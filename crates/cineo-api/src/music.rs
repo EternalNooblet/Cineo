@@ -605,6 +605,13 @@ fn music_gen_error(error: &music_gen::MusicGenError) -> Response {
 }
 
 pub async fn music_gen_targets(Json(body): Json<MusicGenTargetsBody>) -> Response {
+    if !valid_project_id(&body.project_ref.project_id) {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": {"code": "invalid_request", "message": "The music request is invalid"}})),
+        )
+            .into_response();
+    }
     let mut targets = Vec::new();
     for target_id in music_gen::TARGET_IDS {
         let Some(manifest) = music_gen::manifest(target_id) else {
