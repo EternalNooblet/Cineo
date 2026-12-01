@@ -911,3 +911,95 @@ async fn audio_stems_read_start_sound_and_to_media() {
         .unwrap()
         .starts_with("file:"));
 }
+
+#[tokio::test]
+async fn song_map_read_names_every_track_without_the_engine() {
+    let home = tempfile::tempdir().unwrap();
+    let (_projects, project_id, folder) = project(home.path(), "Song map film");
+    let media = folder.join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    let song = media.join("song.wav");
+    if !sine(&song, 0.5) {
+        return;
+    }
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let encoded: String = url::form_urlencoded::byte_serialize(song.to_string_lossy().as_bytes())
+        .collect();
+    let uri = format!("/api/music/song-map?song={encoded}&project_id={project_id}");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(uri)
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["schema"], "studio.song-map/1");
+    assert_eq!(value["engine"]["installed"], false);
+    assert_eq!(value["job"], Value::Null);
+    let tracks = value["map"]["tracks"].as_array().unwrap();
+    assert_eq!(tracks.len(), 12);
+    assert!(tracks
+        .iter()
+        .all(|track| track["status"] == "not_installed"
+            && track["status_label"] == "Not installed"));
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/song-map/start",
+        json!({"song": song.to_string_lossy(), "project_ref": {"project_id": project_id}}),
+    )
+    .await;
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["status"], "running");
+    let job_id = value["job_id"].as_str().unwrap().to_string();
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    let uri = format!("/api/music/song-map/status?job_id={job_id}");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(uri)
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["status"], "error");
+    assert_eq!(value["error"]["code"], "song_map_failed");
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/music/song-map/status?job_id=smap_00000000000000000000000000000000")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["reason_code"], "song_map_job_unknown");
+}

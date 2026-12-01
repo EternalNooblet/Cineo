@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use axum::extract::State;
+use axum::extract::{OriginalUri, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -18,6 +18,7 @@ use crate::music_cache;
 use crate::music_contracts;
 use crate::music_evidence;
 use crate::music_resolver;
+use crate::song_map;
 use crate::{valid_project_id, AppState, ProjectReferenceBody};
 
 const SCHEMA: &str = "studio.music-ranges/1";
@@ -526,6 +527,196 @@ pub async fn interpretation_write(
         }
     }
     Json(out).into_response()
+}
+
+// --- Song map read, start and status ----------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SongMapStartBody {
+    song: String,
+    #[serde(default)]
+    approved_roots: Vec<String>,
+    #[serde(default)]
+    project_ref: Option<MusicProjectRef>,
+}
+
+fn song_map_refused(message: &str) -> Response {
+    Json(json!({
+        "ok": false,
+        "reason_code": "song_map_refused",
+        "message": message
+    }))
+    .into_response()
+}
+
+fn song_map_confined(
+    state: &AppState,
+    song: &str,
+    approved_roots: &[String],
+    project_ref: Option<&ProjectReferenceBody>,
+) -> Result<(PathBuf, String), Box<Response>> {
+    let reference = project_ref.map(|reference| {
+        (
+            reference.project_id.as_str(),
+            reference.directory.as_deref(),
+        )
+    });
+    let roots = cineo_store::roots::resolve_roots(
+        &state.layout.home,
+        reference,
+        approved_roots,
+        std::slice::from_ref(&song.to_string()),
+        true,
+        cineo_store::roots::Caller::Artist,
+    )
+    .map_err(|error| Box::new(folder_refusal(error)))?;
+    let Ok(candidate) = std::fs::canonicalize(song) else {
+        return Err(Box::new(song_map_refused(
+            &music_cache::music_error("The local video file does not exist."),
+        )));
+    };
+    let allowed = roots.iter().any(|root| {
+        cineo_store::roots::canonical(root)
+            .map(|root| candidate.starts_with(root))
+            .unwrap_or(false)
+    });
+    if !allowed || !candidate.is_file() {
+        return Err(Box::new(song_map_refused(
+            &music_cache::music_error("The local video file does not exist."),
+        )));
+    }
+    let digest = song_map::sha256_file(&candidate)
+        .map_err(|error| Box::new(song_map_refused(&music_cache::music_error(&error))))?;
+    Ok((candidate, digest))
+}
+
+fn song_map_query(uri: &axum::http::Uri) -> Vec<(String, String)> {
+    url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())
+        .into_owned()
+        .collect()
+}
+
+pub async fn song_map_read(
+    State(state): State<Arc<AppState>>,
+    OriginalUri(uri): OriginalUri,
+) -> Response {
+    let pairs = song_map_query(&uri);
+    let song = pairs
+        .iter()
+        .find(|(key, _)| key == "song")
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default();
+    let approved_roots: Vec<String> = pairs
+        .iter()
+        .filter(|(key, _)| key == "approved_roots")
+        .map(|(_, value)| value.clone())
+        .collect();
+    let project_id = pairs
+        .iter()
+        .find(|(key, _)| key == "project_id")
+        .map(|(_, value)| value.clone());
+    if song.is_empty()
+        || song.chars().count() > 4096
+        || approved_roots.len() > 32
+        || project_id
+            .as_deref()
+            .is_some_and(|value| !valid_project_id(value))
+    {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": {"code": "invalid_request", "message": "song is a sound file path"}})),
+        )
+            .into_response();
+    }
+    let project_ref = project_id.map(|project_id| ProjectReferenceBody {
+        project_id,
+        directory: None,
+    });
+    let (_source, digest) =
+        match song_map_confined(&state, &song, &approved_roots, project_ref.as_ref()) {
+            Ok(value) => value,
+            Err(response) => return *response,
+        };
+    let home = state.layout.home.clone();
+    let track = digest.clone();
+    let stored = tokio::task::spawn_blocking(move || song_map::read_cached(&home, &track))
+        .await
+        .ok()
+        .flatten();
+    let installed = song_map::locate().1.is_some();
+    let map = if stored.is_none() && !installed {
+        song_map::not_installed(&digest)
+    } else {
+        stored.unwrap_or(Value::Null)
+    };
+    Json(song_map::map_with_meta(&digest, Some(map))).into_response()
+}
+
+pub async fn song_map_start(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SongMapStartBody>,
+) -> Response {
+    if body.song.is_empty() || body.song.chars().count() > 4096 || body.approved_roots.len() > 32 {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": {"code": "invalid_request", "message": "song is a sound file path"}})),
+        )
+            .into_response();
+    }
+    if let Some(reference) = &body.project_ref {
+        if !valid_project_id(&reference.project_id) {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"error": {"code": "invalid_request", "message": "song is a sound file path"}})),
+            )
+                .into_response();
+        }
+    }
+    let project_ref = body.project_ref.as_ref().map(|reference| ProjectReferenceBody {
+        project_id: reference.project_id.clone(),
+        directory: None,
+    });
+    let (_source, digest) = match song_map_confined(
+        &state,
+        &body.song,
+        &body.approved_roots,
+        project_ref.as_ref(),
+    ) {
+        Ok(value) => value,
+        Err(response) => return *response,
+    };
+    Json(song_map::start_job(&digest)).into_response()
+}
+
+pub async fn song_map_status(OriginalUri(uri): OriginalUri) -> Response {
+    let pairs = song_map_query(&uri);
+    let job_id = pairs
+        .iter()
+        .find(|(key, _)| key == "job_id")
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default();
+    let valid = job_id.len() == 37
+        && job_id.starts_with("smap_")
+        && job_id[5..]
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    if !valid {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": {"code": "invalid_request", "message": "job_id is smap_ + 32 hex"}})),
+        )
+            .into_response();
+    }
+    match song_map::job_by_id(&job_id) {
+        Some(job) => Json(job).into_response(),
+        None => Json(json!({
+            "ok": false,
+            "reason_code": "song_map_job_unknown",
+            "message": "No such song map job (it ended long ago or the backend restarted)."
+        }))
+        .into_response(),
+    }
 }
 
 // --- Audio stems -------------------------------------------------------------

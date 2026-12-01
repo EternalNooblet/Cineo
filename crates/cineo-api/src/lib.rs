@@ -59,6 +59,7 @@ mod music_resolver;
 mod output_folder;
 mod recipe;
 mod review;
+mod song_map;
 mod sound_check;
 mod suite_bridge;
 mod timeline_refs;
@@ -417,6 +418,9 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/audio/stems/read", post(music::stems_read))
         .route("/audio/stems/sound", post(music::stems_sound))
         .route("/audio/stems/to-media", post(music::stems_to_media))
+        .route("/music/song-map/start", post(music::song_map_start))
+        .route("/music/song-map/status", get(music::song_map_status))
+        .route("/music/song-map", get(music::song_map_read))
         .route("/generation/catalog", get(generation_catalog))
         .route("/generation/video-steps", get(generation_video_steps))
         .route(
