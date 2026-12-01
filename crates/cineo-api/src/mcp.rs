@@ -293,8 +293,8 @@ fn composite_specs() -> Value {
             "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
         },
         {
-            "name": "export", "title": "Export Film",
-            "description": "Start a timeline export and wait for its job state.",
+            "name": "export", "title": "Export Cut",
+            "description": "Check and export the cut; optionally wait up to 60 s for the package.",
             "inputSchema": {"type": "object", "properties": {
                 "project_id": {"type": "string", "pattern": "^prj_[0-9a-f]{32}$"},
                 "kind": {"type": "string", "enum": ["film", "fcpxml", "fcp7", "edl", "otio"], "default": "film"},
