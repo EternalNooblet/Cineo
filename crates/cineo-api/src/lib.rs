@@ -54,6 +54,7 @@ mod review;
 mod suite_bridge;
 mod timeline_refs;
 mod video_support;
+mod video_upscale;
 
 pub const COOKIE_NAME: &str = "cineo_session";
 pub const CSRF_HEADER: &str = "x-cineo-csrf";
@@ -385,6 +386,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         )
         .route("/generation/take/freeze-check", post(take_freeze_check))
         .route("/generation/take/lineage", post(take_lineage))
+        .route(
+            "/generation/take/upscale/settings",
+            post(video_upscale::settings),
+        )
         .route("/jobs/list", post(jobs_list))
         .route("/jobs/dismiss", post(jobs_dismiss))
         .route("/submit", post(generation_submit))

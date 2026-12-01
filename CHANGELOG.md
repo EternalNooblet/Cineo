@@ -4,6 +4,21 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.52.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/generation/take/upscale/settings`: RelayVSR options, defaults,
+  remembered project settings, strict setting normalization, take probing with
+  packet counts, model/size/frame planning and the memory-need projection.
+- Tests cover defaults, remembering, a concrete 64×48 take plan and a custom
+  odd-size refusal.
+
+### Notes
+
+- Live free-RAM memory fitting stays null until the ComfyUI system-stats probe
+  is ported; `/api/generation/sound/check` and the upscale submit still proxy.
+
 ## [0.51.0] - 2026-12-01
 
 ### Added
