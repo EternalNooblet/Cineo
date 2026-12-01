@@ -1,11 +1,43 @@
 # Cineo
 
-Cineo is the standalone local build of Continuo: one process serves the existing
-Python core, the MCP surface, and the browser control room.
+<p align="center">
+  <a href="previews/lighthouse-dusk.mp4">
+    <img src="previews/lighthouse-dusk.png" width="640" alt="A lighthouse on a rocky shore at dusk under an orange sky" />
+  </a>
+</p>
+<p align="center">
+  <a href="previews/lighthouse-dusk.mp4">Watch the local Wan 2.2 test clip</a> · silent · 1.4 s
+</p>
+
+Cineo is the standalone local build of [Continuo](https://github.com/realartsbro/continuo):
+one process serves the existing Python core, the MCP surface, and the browser
+control room.
 
 This repository is a hard fork. The upstream core lives in `core/` as a
-documented snapshot; see `UPSTREAM.md` for the exact mapping. It is a derivative
-work under the upstream MIT license.
+documented snapshot; see [UPSTREAM.md](UPSTREAM.md) for the exact mapping. It is
+a derivative work under the upstream MIT license.
+
+## Thank you, Continuo
+
+Cineo exists because of [Continuo](https://github.com/realartsbro/continuo),
+created by [Arts Bro](https://github.com/realartsbro). The screenplay model, the
+timeline algebra, the audio engine, the previz rules, the generation workflows
+and most of what makes this app useful were designed and built there first.
+Thank you for making it and for releasing it under the MIT license. Any bugs
+here are Cineo's; the good ideas are Continuo's.
+
+- [Original Continuo repository](https://github.com/realartsbro/continuo)
+- [Upstream provenance and pinned commit](UPSTREAM.md)
+- [Upstream MIT license](core/LICENSE)
+
+<p align="center">
+  <a href="previews/lighthouse-dusk.mp4">
+    <img src="previews/lighthouse-dusk.png" width="640" alt="A lighthouse on a rocky shore at dusk under an orange sky" />
+  </a>
+</p>
+<p align="center">
+  <a href="previews/lighthouse-dusk.mp4">Lighthouse at dusk — Wan 2.2 test clip (MP4, silent)</a>
+</p>
 
 ## Phase 4 status
 
