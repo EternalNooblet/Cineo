@@ -45,6 +45,18 @@ fn valid_operation_id(value: &str) -> bool {
         && value[6..].bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn valid_context_id(value: &str) -> bool {
+    value.len() == 39
+        && value.starts_with("imgctx_")
+        && value[7..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn valid_work_id(value: &str) -> bool {
+    value.len() == 40
+        && value.starts_with("imgwork_")
+        && value[8..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 fn valid_job_id(value: &str) -> bool {
     value.len() == 39
         && value.starts_with("imgjob_")
@@ -362,6 +374,13 @@ pub async fn keep(State(state): State<Arc<AppState>>, Json(body): Json<KeepBody>
     let (Some(context_id), Some(work_id)) = (context_id, work_id) else {
         return image_error("invalid_project", "Project request is invalid");
     };
+    if !valid_context_id(context_id) || !valid_work_id(work_id) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": {"code": "job_not_found", "message": "Job not found"}})),
+        )
+            .into_response();
+    }
     if image_state::require_owned(&state.layout.home, context_id, &owner_scope).is_err() {
         // An imported picture of this Rust build carries a working context
         // whose state was never published; create it for the owner first.

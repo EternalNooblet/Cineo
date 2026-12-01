@@ -765,7 +765,7 @@ pub async fn prompt(Json(body): Json<BoxPromptBody>) -> Response {
             }
         };
         operation = plan_operation.clone();
-        if plan_operation == "replace" && plan_prompt != prompt {
+        if plan_operation == "replace" {
             final_prompt = format!(
                 "{}. Keep everything else in the picture exactly the same.",
                 plan_prompt.trim_end_matches('.')
@@ -834,7 +834,12 @@ pub async fn prompt(Json(body): Json<BoxPromptBody>) -> Response {
         let where_text = where_phrase(mask_bbox(&facts), crop);
         let text = final_prompt.clone();
         body["prompt"] = Value::String(text.clone());
-        body["instruction"] = Value::String(instruction(&operation, &text, &where_text, ""));
+        let compiled = if operation == "replace" {
+            text.clone()
+        } else {
+            instruction(&operation, &text, &where_text, "")
+        };
+        body["instruction"] = Value::String(compiled);
         body["mask"] = json!({
             "bbox": facts.bbox,
             "coverage_pct": facts.coverage_pct,

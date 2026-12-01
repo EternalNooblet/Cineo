@@ -378,11 +378,11 @@ pub fn job(home: &Path, job_id: &str) -> Option<Value> {
     );
     let context_id = format!(
         "imgctx_{}",
-        &digest(format!("import-context:{}", imported.owner_scope).as_bytes())[..32]
+        &digest(format!("working-context:{}", imported.owner_scope).as_bytes())[..32]
     );
     let work_id = format!(
         "imgwork_{}",
-        &digest(format!("import-work:{}", imported.owner_scope).as_bytes())[..32]
+        &digest(format!("working-work:{}", imported.owner_scope).as_bytes())[..32]
     );
     let basis_content_sha256 = digest(b"");
     let basis = serde_json::json!({

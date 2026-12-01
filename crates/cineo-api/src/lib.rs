@@ -1172,30 +1172,39 @@ async fn projects_image_import(
         &data,
         &file_name,
     ) {
-        Ok((job, replayed)) => Json(json!({
-            "schema": "studio.image-producer-operation/1",
-            "kind": "image_import_result",
-            "owner_scope": body.owner_scope,
-            "operation_id": body.operation_id,
-            "image_producer_job_id": job.image_producer_job_id,
-            "state": "published",
-            "replayed": replayed,
-            "width": job.width,
-            "height": job.height,
-            "imported": {
-                "schema": "studio.image-import/1",
-                "file_name": job.file_name,
-                "source_sha256": job.source_sha256,
-                "picture_sha256": job.picture_sha256,
-                "source_format": job.source_format,
-                "bit_depth": job.bit_depth,
-                "orientation": 1,
-                "icc": null,
-                "alpha": job.alpha
-            },
-            "render_spec": null
-        }))
-        .into_response(),
+        Ok((job, replayed)) => {
+            // The Python import opens the scope's working context before the
+            // ledger admission; Keep and Contexts build on that same work.
+            let _ = image_state::ensure_working_context(
+                &state.layout.home,
+                &body.owner_scope,
+                &body.operation_id,
+            );
+            Json(json!({
+                "schema": "studio.image-producer-operation/1",
+                "kind": "image_import_result",
+                "owner_scope": body.owner_scope,
+                "operation_id": body.operation_id,
+                "image_producer_job_id": job.image_producer_job_id,
+                "state": "published",
+                "replayed": replayed,
+                "width": job.width,
+                "height": job.height,
+                "imported": {
+                    "schema": "studio.image-import/1",
+                    "file_name": job.file_name,
+                    "source_sha256": job.source_sha256,
+                    "picture_sha256": job.picture_sha256,
+                    "source_format": job.source_format,
+                    "bit_depth": job.bit_depth,
+                    "orientation": 1,
+                    "icc": null,
+                    "alpha": job.alpha
+                },
+                "render_spec": null
+            }))
+            .into_response()
+        }
         Err(error) => image_import_error(error),
     }
 }
