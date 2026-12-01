@@ -78,6 +78,7 @@ mod sound_check;
 mod styles;
 mod subtitles;
 mod suite_bridge;
+mod timeline_export;
 mod timeline_refs;
 mod video_support;
 mod video_upscale;
@@ -580,6 +581,41 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/timeline/read", post(projects_timeline_read))
         .route("/projects/timeline/write", post(projects_timeline_write))
         .route("/projects/timeline/apply", post(projects_timeline_apply))
+        .route("/projects/timeline/peaks", post(timeline_export::peaks))
+        .route("/projects/timeline/qc", post(timeline_export::qc))
+        .route(
+            "/projects/timeline/footage/add",
+            post(timeline_export::footage_add),
+        )
+        .route(
+            "/projects/timeline/audio/add",
+            post(timeline_export::audio_add),
+        )
+        .route(
+            "/projects/timeline/use-in-cut",
+            post(timeline_export::use_in_cut),
+        )
+        .route(
+            "/projects/timeline/export/check",
+            post(timeline_export::export_check),
+        )
+        .route(
+            "/projects/timeline/export/queue",
+            post(timeline_export::export_queue),
+        )
+        .route(
+            "/projects/timeline/export/status",
+            post(timeline_export::export_status),
+        )
+        .route(
+            "/projects/timeline/export/cancel",
+            post(timeline_export::export_cancel),
+        )
+        .route(
+            "/projects/timeline/export/reveal",
+            post(timeline_export::export_reveal),
+        )
+        .route("/projects/timeline/export", post(timeline_export::export))
         .route("/voice/generate", post(voice_runtime::generate))
         .route("/voice/import", post(voice_runtime::import))
         .route("/voice/take/import", post(voice_runtime::take_import))
@@ -4407,7 +4443,7 @@ struct ProjectStateBody {
     project_ref: ProjectReferenceBody,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProjectReferenceBody {
     pub(crate) project_id: String,
