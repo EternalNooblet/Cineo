@@ -504,3 +504,157 @@ async fn timeline_export_routes_over_generated_media() {
         "{cleared}"
     );
 }
+
+#[tokio::test]
+async fn timeline_export_cancels_a_waiting_job() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let projects = tempfile::tempdir().unwrap();
+    let folder = projects.path().join("Cancel film");
+    std::fs::create_dir_all(&folder).unwrap();
+    let created =
+        cineo_store::project::create_project(home.path(), &folder, "Cancel film").unwrap();
+    let project_id = created.project_id.clone();
+    let media = folder.join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    let video = media.join("clip.mp4");
+    ffmpeg(&[
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=size=64x48:rate=10:duration=1",
+        "-pix_fmt",
+        "yuv420p",
+        "-y",
+        video.to_str().unwrap(),
+    ]);
+
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let project_ref = json!({"project_id": project_id, "directory": folder.to_string_lossy()});
+    let (status, footage) = post(
+        &app,
+        &cookie,
+        "/api/projects/timeline/footage/add",
+        json!({"project_ref": project_ref, "paths": [video.to_string_lossy()]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{footage}");
+    let video_ref = footage["footage"][0]["ref"].as_str().unwrap().to_string();
+
+    let items: Vec<Value> = (0..10)
+        .map(|index| {
+            json!({
+                "id": format!("c{index}"),
+                "type": "clip",
+                "duration_frames": 24,
+                "source": {"kind": "media", "ref": video_ref},
+                "source_in_frame": 0,
+                "source_rate": {"num": 10, "den": 1},
+                "media_info": {"frames": 10, "width": 64, "height": 48, "has_audio": false},
+                "record_start_frame": index * 24,
+                "gain_db": 0,
+                "fade_in_frames": 0,
+                "fade_out_frames": 0,
+                "enabled": true,
+                "audio": "off",
+                "label": format!("Clip {index}")
+            })
+        })
+        .collect();
+    let document = json!({
+        "schema": "studio.timeline/1",
+        "project_id": project_id,
+        "revision": 0,
+        "state": {
+            "active": "tl_1",
+            "timelines": [{
+                "id": "tl_1",
+                "name": "Long cut",
+                "rate": {"num": 24, "den": 1},
+                "format": {"width": 64, "height": 48, "fit": "fit"},
+                "start_tc_frame": 0,
+                "tracks": [{
+                    "id": "V1", "kind": "video", "role": "storyline",
+                    "enabled": true, "locked": false, "items": items
+                }],
+                "transitions": [],
+                "markers": []
+            }],
+            "slots": []
+        }
+    });
+    let request = |name: &str| {
+        json!({
+            "schema": "studio.timeline-export-request/1",
+            "project_ref": project_ref,
+            "kind": "film",
+            "document": document,
+            "name": name,
+            "wait_ms": 0
+        })
+    };
+    let (status, blocker) = post(
+        &app,
+        &cookie,
+        "/api/projects/timeline/export",
+        request("blocker"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{blocker}");
+    let blocker_id = blocker["job_id"].as_str().unwrap().to_string();
+    let (status, victim) = post(
+        &app,
+        &cookie,
+        "/api/projects/timeline/export",
+        request("victim"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{victim}");
+    let victim_id = victim["job_id"].as_str().unwrap().to_string();
+    let (status, cancelled) = post(
+        &app,
+        &cookie,
+        "/api/projects/timeline/export/cancel",
+        json!({"job_id": victim_id}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    assert!(
+        matches!(
+            cancelled["state"].as_str(),
+            Some("waiting" | "running" | "cancelled")
+        ),
+        "{cancelled}"
+    );
+    let mut final_state = Value::Null;
+    for _ in 0..200 {
+        let (_, status) = post(
+            &app,
+            &cookie,
+            "/api/projects/timeline/export/status",
+            json!({"job_id": victim_id}),
+        )
+        .await;
+        final_state = status;
+        if !matches!(final_state["state"].as_str(), Some("waiting" | "running")) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(final_state["state"], "cancelled", "{final_state}");
+    let (_, blocker_cancelled) = post(
+        &app,
+        &cookie,
+        "/api/projects/timeline/export/cancel",
+        json!({"job_id": blocker_id}),
+    )
+    .await;
+    assert!(blocker_cancelled["state"].is_string());
+}
