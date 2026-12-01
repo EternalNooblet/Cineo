@@ -4,6 +4,20 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.45.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/generation/video-step/support`: frame grids, duration/frames
+  agreement, keyframe frame/second resolution, duplicate and bounds checks,
+  approved-root confinement and motion-guide probing with plain reasons.
+- Test covers a supported 5 s request and the two-length refusal.
+
+### Notes
+
+- The canvas projection covers the local H3 targets; other providers still
+  proxy.
+
 ## [0.44.0] - 2026-12-01
 
 ### Added

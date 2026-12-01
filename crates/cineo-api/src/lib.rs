@@ -46,6 +46,7 @@ mod recipe;
 mod review;
 mod suite_bridge;
 mod timeline_refs;
+mod video_support;
 
 pub const COOKIE_NAME: &str = "cineo_session";
 pub const CSRF_HEADER: &str = "x-cineo-csrf";
@@ -354,6 +355,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/music/range/read", post(music::read))
         .route("/generation/catalog", get(generation_catalog))
         .route("/generation/video-steps", get(generation_video_steps))
+        .route(
+            "/generation/video-step/support",
+            post(video_support::support),
+        )
         .route("/generation/take/freeze-check", post(take_freeze_check))
         .route("/generation/take/lineage", post(take_lineage))
         .route("/jobs/list", post(jobs_list))

@@ -210,6 +210,63 @@ async fn take_freeze_check_and_lineage_routes() {
     assert_eq!(value["steps"][0]["id"], "minimax-h3-frames-v1");
 
     let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/generation/video-step/support")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "target_id": "minimax-h3-frames-v1",
+                        "duration_seconds": 5
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["supported"], true);
+    assert_eq!(value["effective"]["effective_frames"], 124);
+    assert!(value["effective"]["width"].as_i64().unwrap() > 0);
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/generation/video-step/support")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "target_id": "minimax-h3-frames-v1",
+                        "duration_seconds": 5,
+                        "frames": 124
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["supported"], false);
+    assert_eq!(
+        value["reasons"][0],
+        "Length needs exactly one of duration_seconds or frames."
+    );
+
+    let response = app
         .oneshot(post(
             "/api/generation/take/lineage",
             "studio:cccccccccccccccccccccccccccccccc",
