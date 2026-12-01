@@ -270,6 +270,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/runtime", get(runtime))
         .route("/folders", get(folders_list).post(folders_add))
         .route("/folders/{folder_id}", delete(folders_remove))
+        .route("/projects/create", post(projects_create))
         .route("/projects/recent", get(projects_recent))
         .route("/projects/open", post(projects_open))
         .route("/projects/open-recent", post(projects_open_recent))
@@ -486,6 +487,101 @@ async fn folders_remove(
             "folder_write_failed",
             &error.to_string(),
         ),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectCreateBody {
+    name: String,
+    #[serde(default)]
+    folder_id: Option<String>,
+    #[serde(default)]
+    directory: Option<String>,
+    #[serde(default)]
+    copy_state: Option<Value>,
+}
+
+async fn projects_create(
+    State(state): State<Arc<AppState>>,
+    auth: Extension<AuthKind>,
+    Json(body): Json<ProjectCreateBody>,
+) -> Response {
+    if auth.0 != AuthKind::Cookie {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "artist_only",
+            "Create projects from the browser with a session",
+        );
+    }
+    if body.copy_state.is_some() {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "copy_state_unsupported",
+            "Copying project state is not ported yet",
+        );
+    }
+    let config = Config::load(Some(state.layout.home.clone()));
+    let target = if let Some(folder_id) = body.folder_id.filter(|value| !value.is_empty()) {
+        let Some(folder) = config.folder_path(&folder_id) else {
+            return json_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "folder_unavailable",
+                "That approved folder was not found",
+            );
+        };
+        folder.join(cineo_store::project::project_folder_name(&body.name))
+    } else if let Some(directory) = body.directory.filter(|value| !value.is_empty()) {
+        let path = PathBuf::from(directory);
+        let allowed = config.folders().iter().any(|root| {
+            let root = Path::new(root);
+            path == root || path.starts_with(root)
+        });
+        if !allowed {
+            return json_error(
+                StatusCode::FORBIDDEN,
+                "folder_not_approved",
+                "Choose one of the approved folders",
+            );
+        }
+        path
+    } else {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "folder_required",
+            "folder_id or directory is required",
+        );
+    };
+    if let Some(parent) = target.parent() {
+        if !parent.is_dir() {
+            return json_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "folder_invalid",
+                "The project folder could not be created",
+            );
+        }
+    }
+    if let Err(error) = std::fs::create_dir_all(&target) {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "folder_invalid",
+            &error.to_string(),
+        );
+    }
+    match cineo_store::project::create_project(&state.layout.home, &target, &body.name) {
+        Ok(project) => Json(json!({
+            "project": {
+                "project_id": project.project_id,
+                "name": project.name,
+                "revision": project.project_revision
+            },
+            "shoot": {
+                "revision": project.state_revision,
+                "state": project.state
+            }
+        }))
+        .into_response(),
+        Err(error) => project_error(&error.code, &error.message),
     }
 }
 

@@ -212,6 +212,13 @@ impl Config {
         Ok(true)
     }
 
+    pub fn folder_path(&self, id: &str) -> Option<PathBuf> {
+        self.folders()
+            .into_iter()
+            .find(|text| folder_id(text) == id)
+            .map(PathBuf::from)
+    }
+
     pub fn folder_rows(&self) -> Vec<FolderRow> {
         self.folders()
             .into_iter()

@@ -313,6 +313,79 @@ async fn project_recent_open_and_state_read_the_reference_files() {
 }
 
 #[tokio::test]
+async fn create_project_writes_manifest_state_and_recents() {
+    let home = tempfile::tempdir().unwrap();
+    let films = tempfile::tempdir().unwrap();
+    let mut config = Config::load(Some(home.path().to_path_buf()));
+    config.ensure_file().unwrap();
+    let folder = config.add_folder(films.path()).unwrap();
+    let layout = Layout::new(home.path());
+    layout.create().unwrap();
+    let mut state = AppState::new(config, layout);
+    state.testing = true;
+    state.web_dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/dist");
+    let state = Arc::new(state);
+    let bootstrap = state.auth.new_bootstrap();
+    let app = build_app(state);
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/auth/bootstrap?token={bootstrap}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/create")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"name": "New film", "folder_id": folder.id}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(value["project"]["project_id"]
+        .as_str()
+        .unwrap()
+        .starts_with("prj_"));
+    assert_eq!(value["shoot"]["revision"], 1);
+    assert!(films.path().join("New film/project.json").is_file());
+    assert!(films.path().join("New film/state/shoot.json").is_file());
+
+    let response = app
+        .oneshot(
+            request("GET", "/api/projects/recent")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["projects"][0]["name"], "New film");
+}
+
+#[tokio::test]
 async fn folders_round_trip_through_the_rust_route() {
     let home = tempfile::tempdir().unwrap();
     let films = tempfile::tempdir().unwrap();

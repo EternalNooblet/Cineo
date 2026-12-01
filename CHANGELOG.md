@@ -4,6 +4,21 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-01
+
+### Added
+
+- Rust project creation with manifest, default shoot state and recent-registry
+  entry, used by the browser's New Project form.
+- Rust project state writes with revision conflicts and atomic replacement.
+- Project read routes now cover create, open, open-recent, state and recent
+  listing from the reference files.
+
+### Notes
+
+- Sample-project copy, script, timeline writes, media and generation still proxy
+  to Python.
+
 ## [0.10.0] - 2026-12-01
 
 ### Added

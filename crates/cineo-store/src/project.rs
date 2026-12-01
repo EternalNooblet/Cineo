@@ -328,6 +328,206 @@ fn next_timestamp(previous: &str) -> String {
         .unwrap_or_else(|_| Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true))
 }
 
+pub fn create_project(
+    home: &Path,
+    target: &Path,
+    name: &str,
+) -> Result<ProjectSnapshot, ProjectError> {
+    let name = clean_name(name)?;
+    let target = target.canonicalize().map_err(|_| {
+        ProjectError::new("project_invalid", "The project folder could not be created")
+    })?;
+    if !target.is_dir() {
+        return Err(ProjectError::new(
+            "project_invalid",
+            "The project folder is not a directory",
+        ));
+    }
+    if fs::read_dir(&target)
+        .map_err(|_| ProjectError::new("project_invalid", "The project folder is not readable"))?
+        .next()
+        .is_some()
+    {
+        return Err(ProjectError::new(
+            "project_not_empty",
+            "project directory is not empty",
+        ));
+    }
+    let project_id = format!("prj_{}", random_hex(16));
+    let timestamp = now_timestamp();
+    let manifest = json!({
+        "schema": MANIFEST_SCHEMA,
+        "project_id": project_id,
+        "name": name,
+        "revision": 1,
+        "created_at": timestamp,
+        "updated_at": timestamp,
+        "approved_roots": []
+    });
+    let state = default_state();
+    let state_envelope = json!({
+        "schema": STATE_SCHEMA,
+        "project_id": project_id,
+        "revision": 1,
+        "updated_at": timestamp,
+        "state": state
+    });
+    fs::create_dir_all(target.join("state")).map_err(|_| {
+        ProjectError::new(
+            "project_io_failed",
+            "The project state could not be created",
+        )
+    })?;
+    crate::atomic_write(
+        &target.join("project.json"),
+        &serde_json::to_vec(&manifest)
+            .map_err(|_| ProjectError::new("project_invalid", "The project manifest is invalid"))?,
+        0o600,
+    )
+    .map_err(|_| {
+        ProjectError::new(
+            "project_io_failed",
+            "The project manifest could not be written",
+        )
+    })?;
+    crate::atomic_write(
+        &target.join("state/shoot.json"),
+        &serde_json::to_vec(&state_envelope)
+            .map_err(|_| ProjectError::new("project_invalid", "The project state is invalid"))?,
+        0o600,
+    )
+    .map_err(|_| {
+        ProjectError::new(
+            "project_io_failed",
+            "The project state could not be written",
+        )
+    })?;
+    let snapshot = read_project(&target, Some(&project_id))?;
+    record_recent(home, &snapshot, &target)?;
+    Ok(snapshot)
+}
+
+pub fn record_recent(
+    home: &Path,
+    project: &ProjectSnapshot,
+    directory: &Path,
+) -> Result<(), ProjectError> {
+    let path = recent_registry(home).unwrap_or_else(|| {
+        home.join("plugin-data")
+            .join("film-suite")
+            .join("recent-projects.json")
+    });
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|_| {
+            ProjectError::new("recents_unavailable", "recent registry is unavailable")
+        })?;
+    }
+    let mut entries = fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default();
+    entries.retain(|entry| {
+        entry.get("project_id").and_then(Value::as_str) != Some(&project.project_id)
+    });
+    entries.insert(
+        0,
+        json!({
+            "project_id": project.project_id,
+            "name": project.name,
+            "directory": directory.to_string_lossy(),
+            "opened_at": now_timestamp()
+        }),
+    );
+    entries.truncate(RECENT_MAX_ENTRIES);
+    let payload = serde_json::to_vec(&entries)
+        .map_err(|_| ProjectError::new("recents_unavailable", "recent registry is unavailable"))?;
+    crate::atomic_write(&path, &payload, 0o600)
+        .map_err(|_| ProjectError::new("recents_unavailable", "recent registry is unavailable"))?;
+    Ok(())
+}
+
+pub fn clean_name(name: &str) -> Result<String, ProjectError> {
+    let text = name.trim();
+    if text.is_empty() || text.len() > 120 || text.chars().any(char::is_control) {
+        return Err(ProjectError::new(
+            "project_invalid",
+            "The project name is invalid",
+        ));
+    }
+    Ok(text.to_string())
+}
+
+pub fn project_folder_name(name: &str) -> String {
+    let mut text: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, ' ' | '.' | '_' | '-') {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    text = text.trim_matches([' ', '.', '-', '_']).to_string();
+    text.truncate(80);
+    if text.is_empty() {
+        "project".to_string()
+    } else {
+        text
+    }
+}
+
+fn random_hex(bytes: usize) -> String {
+    use rand::RngCore;
+    let mut data = vec![0_u8; bytes];
+    rand::rng().fill_bytes(&mut data);
+    data.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn now_timestamp() -> String {
+    use chrono::{SecondsFormat, Utc};
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+fn default_state() -> Value {
+    json!({
+        "mode": "text_to_video",
+        "aspectRatio": "auto",
+        "durationText": "",
+        "audio": true,
+        "grounding": true,
+        "outputFolder": "",
+        "filename": "",
+        "prompt": "",
+        "seed": "",
+        "version": "",
+        "image": "",
+        "video": "",
+        "parent": null,
+        "approvedRoots": [],
+        "mediaAudit": [],
+        "musicTrack": "",
+        "musicSelection": null,
+        "keyframes": [{"id": random_hex(16), "source": "", "frame": 0, "fit": "original"}],
+        "jobs": [],
+        "pending": [],
+        "outgoing": null,
+        "lastSubmitAt": 0,
+        "sequence": 1,
+        "selectedProviderId": "comfyui-local",
+        "selectedTargetId": "minimax-h3-t2v",
+        "heldQueue": [],
+        "queueSchemaVersion": 2,
+        "drafts": {},
+        "h3Prompt": "",
+        "h3Duration": 5,
+        "h3Seed": "",
+        "h3Aspect": "",
+        "h3Megapixels": ""
+    })
+}
+
 fn read_bounded(path: &Path, limit: u64) -> Result<String, ()> {
     let metadata = fs::metadata(path).map_err(|_| ())?;
     if metadata.len() > limit || !metadata.is_file() {
