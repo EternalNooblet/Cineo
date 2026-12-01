@@ -319,6 +319,14 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             "/projects/image-producer/picture",
             post(projects_image_picture),
         )
+        .route(
+            "/projects/image-producer/submit",
+            post(projects_image_submit),
+        )
+        .route(
+            "/projects/image-producer/status",
+            post(projects_image_status),
+        )
         .route("/projects/elements/read", post(projects_elements_read))
         .route("/projects/elements/write", post(projects_elements_write))
         .route("/projects/previz/write", post(projects_previz_write))
@@ -3508,6 +3516,272 @@ async fn generation_cancel(
         Some(updated) => Json(cineo_generation::receipt(&updated)).into_response(),
         None => generation_error("ledger_unavailable", "The job could not be updated."),
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageSubmitBody {
+    #[serde(rename = "schema")]
+    schema: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+    owner_scope: String,
+    operation_id: String,
+    prompt: String,
+    seed: u64,
+    width: u64,
+    height: u64,
+    #[serde(default)]
+    shot_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageStatusBody {
+    #[serde(rename = "schema")]
+    schema: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+    owner_scope: String,
+    image_producer_job_id: String,
+}
+
+fn image_operation_error(code: &str, message: &str) -> Response {
+    Json(json!({"error": {"code": code, "message": message}})).into_response()
+}
+
+fn image_output(history: &Value, prompt_id: &str) -> Option<Value> {
+    comfy_output(history, prompt_id)
+}
+
+async fn projects_image_submit(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ImageSubmitBody>,
+) -> Response {
+    if body
+        .schema
+        .as_deref()
+        .is_some_and(|schema| schema != "studio.image-producer-operation/1")
+        || body
+            .kind
+            .as_deref()
+            .is_some_and(|kind| kind != "image_producer_submit")
+        || !valid_owner_scope(&body.owner_scope)
+        || !valid_operation_id(&body.operation_id)
+    {
+        return image_operation_error("invalid_request", "The image request is invalid.");
+    }
+    if body.prompt.is_empty() || body.prompt.chars().count() > 16_384 {
+        return image_operation_error("invalid_request", "The prompt is invalid.");
+    }
+    if !(16..=4096).contains(&body.width)
+        || !(16..=4096).contains(&body.height)
+        || body.width % 8 != 0
+        || body.height % 8 != 0
+    {
+        return image_operation_error("invalid_request", "The picture size is invalid.");
+    }
+    let Some(workflow_dir) =
+        workflow_directory(&state.config.workflows_dir(), "krea2-turbo-t2i-create")
+    else {
+        return image_operation_error("unknown_target", "The image workflow is unavailable.");
+    };
+    let workflow = match cineo_comfy::load_workflow(&workflow_dir) {
+        Ok(workflow) => workflow,
+        Err(error) => return image_operation_error("unknown_target", &error.to_string()),
+    };
+    let mut args = Map::new();
+    args.insert("prompt".to_string(), Value::String(body.prompt.clone()));
+    args.insert("seed".to_string(), Value::from(body.seed));
+    args.insert("width".to_string(), Value::from(body.width));
+    args.insert("height".to_string(), Value::from(body.height));
+    let compiled = match workflow.compile(&args) {
+        Ok(compiled) => compiled,
+        Err(error) => return image_operation_error("invalid_request", &error.to_string()),
+    };
+    let origin = state
+        .config
+        .comfy_url()
+        .unwrap_or_else(|| "http://127.0.0.1:8188".to_string());
+    let client = match cineo_generation::ComfyClient::new(&origin) {
+        Ok(client) => client,
+        Err(error) => return image_operation_error(&error.code, &error.message),
+    };
+    let prompt_id = match client.submit(&compiled.graph, &body.operation_id).await {
+        Ok(prompt_id) => prompt_id,
+        Err(error) => return image_operation_error(&error.code, &error.message),
+    };
+    let input = cineo_generation::ImageSubmit {
+        owner_scope: body.owner_scope.clone(),
+        operation_id: body.operation_id.clone(),
+        prompt: body.prompt,
+        seed: body.seed,
+        width: body.width,
+        height: body.height,
+        provider_prompt_id: prompt_id.clone(),
+    };
+    match cineo_generation::submit_image_job(&state.layout.home, &input) {
+        Ok(job) => {
+            let mut answer = json!({
+                "schema": "studio.image-producer-operation/1",
+                "kind": "image_producer_submit_result",
+                "owner_scope": body.owner_scope,
+                "operation_id": body.operation_id,
+                "image_producer_job_id": job["image_producer_job_id"],
+                "state": job["state"],
+                "target_id": "krea2-turbo-t2i-create",
+                "provider_id": "local-comfyui",
+                "render_spec": null,
+                "result_name": null
+            });
+            if let Some(shot_id) = body.shot_id {
+                answer["shot_id"] = Value::String(shot_id);
+            }
+            Json(answer).into_response()
+        }
+        Err(error) => {
+            let _ = client.cancel(&prompt_id).await;
+            image_operation_error(&error.code, &error.message)
+        }
+    }
+}
+
+async fn projects_image_status(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ImageStatusBody>,
+) -> Response {
+    if body
+        .schema
+        .as_deref()
+        .is_some_and(|schema| schema != "studio.image-producer-operation/1")
+        || body
+            .kind
+            .as_deref()
+            .is_some_and(|kind| kind != "image_producer_status")
+        || !valid_owner_scope(&body.owner_scope)
+        || !valid_job_id(&body.image_producer_job_id)
+    {
+        return image_operation_error("invalid_request", "The image request is invalid.");
+    }
+    let Some(mut job) =
+        cineo_generation::read_image_job(&state.layout.home, &body.image_producer_job_id)
+    else {
+        return json_error(
+            StatusCode::NOT_FOUND,
+            "job_unknown",
+            "Generation job is unknown",
+        );
+    };
+    if cineo_generation::image_owner(&state.layout.home, &job).as_deref()
+        != Some(body.owner_scope.as_str())
+    {
+        return json_error(
+            StatusCode::NOT_FOUND,
+            "job_unknown",
+            "Generation job is unknown",
+        );
+    }
+    if matches!(
+        job.get("state").and_then(Value::as_str),
+        Some("accepted" | "submitting" | "queued" | "running")
+    ) {
+        if let Some(prompt_id) = job
+            .get("provider")
+            .and_then(|value| value.get("prompt_id"))
+            .and_then(Value::as_str)
+        {
+            let origin = state
+                .config
+                .comfy_url()
+                .unwrap_or_else(|| "http://127.0.0.1:8188".to_string());
+            if let Ok(client) = cineo_generation::ComfyClient::new(&origin) {
+                if let Ok(history) = client.history(prompt_id).await {
+                    if let Some(entry) = history.get(prompt_id) {
+                        let completed = entry
+                            .get("status")
+                            .and_then(|status| status.get("completed"))
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        let failed = entry
+                            .get("status")
+                            .and_then(|status| status.get("status_str"))
+                            .and_then(Value::as_str)
+                            == Some("error");
+                        if completed && failed {
+                            if let Some(updated) = cineo_generation::mark_image_job_failed(
+                                &state.layout.home,
+                                &body.image_producer_job_id,
+                                "execution_failed",
+                            ) {
+                                job = updated;
+                            }
+                        } else if completed {
+                            if let Some(output) = image_output(&history, prompt_id) {
+                                match client.view(&output).await {
+                                    Ok(bytes) => {
+                                        match cineo_generation::publish_image_job(
+                                            &state.layout.home,
+                                            &body.image_producer_job_id,
+                                            &bytes,
+                                        ) {
+                                            Ok(updated) => job = updated,
+                                            Err(error) => {
+                                                if let Some(updated) =
+                                                    cineo_generation::mark_image_job_failed(
+                                                        &state.layout.home,
+                                                        &body.image_producer_job_id,
+                                                        &error.code,
+                                                    )
+                                                {
+                                                    job = updated;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Err(error) => {
+                                        if let Some(updated) =
+                                            cineo_generation::mark_image_job_failed(
+                                                &state.layout.home,
+                                                &body.image_producer_job_id,
+                                                &error.code,
+                                            )
+                                        {
+                                            job = updated;
+                                        }
+                                    }
+                                }
+                            } else if let Some(updated) = cineo_generation::mark_image_job_failed(
+                                &state.layout.home,
+                                &body.image_producer_job_id,
+                                "output_invalid",
+                            ) {
+                                job = updated;
+                            }
+                        } else {
+                            let running = job["state"].as_str() == Some("running");
+                            let _ = running;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let state_now = job.get("state").and_then(Value::as_str).unwrap_or("queued");
+    let mut answer = json!({
+        "schema": "studio.image-producer-operation/1",
+        "kind": "image_producer_status_result",
+        "owner_scope": body.owner_scope,
+        "image_producer_job_id": body.image_producer_job_id,
+        "state": state_now,
+        "target_id": "krea2-turbo-t2i-create",
+        "provider_id": "local-comfyui",
+        "render_spec": null,
+        "picture": if state_now == "published" { "available" } else { "pending" }
+    });
+    if let Some(reason) = job.get("failure_reason") {
+        answer["failure_reason"] = reason.clone();
+    }
+    Json(answer).into_response()
 }
 
 #[derive(Debug, Deserialize)]

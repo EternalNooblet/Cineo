@@ -1066,3 +1066,384 @@ pub fn receipt(row: &JobRow) -> Value {
         "retry_after": null
     })
 }
+
+// --- Image producer ledger: submit and collect ------------------------------------------------
+
+const IMAGE_TARGET: &str = "krea2-turbo-t2i-create";
+const IMAGE_CAPABILITY_SHA: &str =
+    "16da82babfa04c180d4576a2fe48af09c59def6e201e414b06d6c864d5f53206";
+const IMAGE_GRAPH_SHA: &str = "67cafc4d0cf88cf29d3b992d20455e63788307e32d846b581944a4e87892a02a";
+const IMAGE_MODEL: &str = "krea2_turbo_int8_convrot.safetensors";
+const IMAGE_ENCODER: &str = "qwen3vl_4b_fp8_scaled.safetensors";
+const IMAGE_VAE: &str = "qwen_image_vae.safetensors";
+
+fn image_db(home: &Path, create: bool) -> Result<PathBuf, GenerationError> {
+    let root = home.join("plugin-data").join("film-suite");
+    if create {
+        std::fs::create_dir_all(&root).map_err(|_| {
+            GenerationError::new(
+                "ledger_unavailable",
+                "The image ledger folder is unavailable",
+            )
+        })?;
+    }
+    Ok(root.join("image-producer-jobs.sqlite3"))
+}
+
+fn owners_db(home: &Path, create: bool) -> Result<PathBuf, GenerationError> {
+    let root = home.join("plugin-data").join("film-suite");
+    if create {
+        std::fs::create_dir_all(&root).map_err(|_| {
+            GenerationError::new(
+                "ledger_unavailable",
+                "The image ledger folder is unavailable",
+            )
+        })?;
+    }
+    Ok(root.join("image-context-owners.sqlite3"))
+}
+
+fn ensure_image_schema(home: &Path) -> Result<(), GenerationError> {
+    let path = image_db(home, true)?;
+    let connection = open_write(&path).ok_or_else(|| {
+        GenerationError::new("ledger_unavailable", "The image ledger is unavailable")
+    })?;
+    connection
+        .execute_batch(
+            "CREATE TABLE IF NOT EXISTS image_producer_jobs (
+                image_producer_job_id TEXT PRIMARY KEY,
+                idempotency_key TEXT NOT NULL UNIQUE,
+                client_request_id TEXT NOT NULL UNIQUE,
+                request_snapshot_json TEXT NOT NULL,
+                request_snapshot_sha256 TEXT NOT NULL,
+                provider_prompt_id TEXT,
+                job_json TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'accepted',
+                created_at REAL,
+                submitted_at REAL,
+                updated_at REAL
+            );",
+        )
+        .map_err(|_| {
+            GenerationError::new("ledger_unavailable", "The image ledger is unavailable")
+        })?;
+    let owners = owners_db(home, true)?;
+    let owner_connection = open_write(&owners).ok_or_else(|| {
+        GenerationError::new("ledger_unavailable", "The image ledger is unavailable")
+    })?;
+    owner_connection
+        .execute_batch(
+            "CREATE TABLE IF NOT EXISTS image_context_owners (
+                context_id TEXT PRIMARY KEY,
+                owner_scope TEXT NOT NULL
+            );",
+        )
+        .map_err(|_| {
+            GenerationError::new("ledger_unavailable", "The image ledger is unavailable")
+        })?;
+    Ok(())
+}
+
+fn material_root(home: &Path) -> PathBuf {
+    home.join("plugin-data")
+        .join("film-suite")
+        .join("image-materials")
+        .join("materials")
+}
+
+fn image_snapshot(
+    prompt: &str,
+    seed: u64,
+    width: u64,
+    height: u64,
+    basis: &Value,
+    policy: &Value,
+) -> Value {
+    json!({
+        "operation": "create",
+        "target_id": IMAGE_TARGET,
+        "artist_input": {"prompt": prompt, "seed": seed, "width": width, "height": height},
+        "effective_input": {
+            "model": IMAGE_MODEL,
+            "encoder": IMAGE_ENCODER,
+            "vae": IMAGE_VAE,
+            "steps": 8,
+            "cfg": 1,
+            "sampler": "euler",
+            "scheduler": "simple",
+            "denoise": 1,
+            "batch": 1
+        },
+        "context_basis": basis,
+        "attach_policy": policy,
+        "capability_manifest_sha256": IMAGE_CAPABILITY_SHA,
+        "api_graph_sha256": IMAGE_GRAPH_SHA
+    })
+}
+
+pub struct ImageSubmit {
+    pub owner_scope: String,
+    pub operation_id: String,
+    pub prompt: String,
+    pub seed: u64,
+    pub width: u64,
+    pub height: u64,
+    pub provider_prompt_id: String,
+}
+
+pub fn submit_image_job(home: &Path, input: &ImageSubmit) -> Result<Value, GenerationError> {
+    ensure_image_schema(home)?;
+    let path = image_db(home, false)?;
+    let connection = open_write(&path).ok_or_else(|| {
+        GenerationError::new("ledger_unavailable", "The image ledger is unavailable")
+    })?;
+    if let Ok(mut statement) =
+        connection.prepare("SELECT job_json FROM image_producer_jobs WHERE idempotency_key = ?1")
+    {
+        if let Ok(raw) = statement.query_row([&input.operation_id], |row| row.get::<_, String>(0)) {
+            if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+                return Ok(value);
+            }
+        }
+    }
+    let basis = json!({
+        "context_id": format!("imgctx_{:032x}", rand::random::<u128>()),
+        "work_id": format!("imgwork_{:032x}", rand::random::<u128>()),
+        "basis_kind": "draft",
+        "revision_id": null,
+        "draft_generation": 0,
+        "basis_content_sha256": format!("{:032x}{:032x}", rand::random::<u128>(), rand::random::<u128>())
+    });
+    let policy = json!({
+        "mode": "current",
+        "owner_token": format!("imgown_{:032x}{:032x}", rand::random::<u128>(), rand::random::<u128>()),
+        "expected_revision": 1
+    });
+    let snapshot = image_snapshot(
+        &input.prompt,
+        input.seed,
+        input.width,
+        input.height,
+        &basis,
+        &policy,
+    );
+    let snapshot_hash = hex::encode(Sha256::digest(canonical(&snapshot).as_bytes()));
+    let identity = canonical(&json!({
+        "idempotency_key": input.operation_id,
+        "request_snapshot": snapshot,
+        "capability_manifest_sha256": IMAGE_CAPABILITY_SHA,
+        "api_graph_sha256": IMAGE_GRAPH_SHA,
+        "context_basis": basis,
+        "attach_policy": policy
+    }));
+    let job_id = format!(
+        "imgjob_{}",
+        &hex::encode(Sha256::digest(identity.as_bytes()))[..32]
+    );
+    let job = json!({
+        "schema": "studio.image-producer-job/1",
+        "image_producer_job_id": job_id,
+        "idempotency_key": input.operation_id,
+        "client_request_id": input.operation_id,
+        "request_snapshot": snapshot,
+        "request_snapshot_sha256": snapshot_hash,
+        "capability_manifest_sha256": IMAGE_CAPABILITY_SHA,
+        "api_graph_sha256": IMAGE_GRAPH_SHA,
+        "context_basis": basis,
+        "attach_policy": policy,
+        "provider": {
+            "provider_id": "local-comfyui",
+            "target_id": IMAGE_TARGET,
+            "client_request_id": input.operation_id,
+            "prompt_id": input.provider_prompt_id
+        },
+        "submit_intent": {
+            "attempt": 1,
+            "client_request_id": input.operation_id,
+            "request_snapshot_sha256": snapshot_hash
+        },
+        "submit_reconciliation": {
+            "status": "bound",
+            "attempt": 1,
+            "client_request_id": input.operation_id,
+            "request_snapshot_sha256": snapshot_hash,
+            "provider_prompt_id": input.provider_prompt_id
+        },
+        "state": "queued",
+        "attempt": 1,
+        "submission_count": 1,
+        "artifact": null,
+        "revision_count": 0,
+        "retry_keys": [],
+        "quarantine_record_ids": []
+    });
+    let timestamp = now();
+    connection
+        .execute(
+            "INSERT INTO image_producer_jobs (
+                image_producer_job_id, idempotency_key, client_request_id,
+                request_snapshot_json, request_snapshot_sha256, provider_prompt_id,
+                job_json, state, created_at, submitted_at, updated_at
+            ) VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?7, ?7)",
+            rusqlite::params![
+                job_id,
+                input.operation_id,
+                canonical(&job["request_snapshot"]),
+                snapshot_hash,
+                input.provider_prompt_id,
+                serde_json::to_string(&job).unwrap_or_default(),
+                timestamp
+            ],
+        )
+        .map_err(|_| {
+            GenerationError::new("ledger_unavailable", "The image job could not be recorded")
+        })?;
+    let owners = owners_db(home, false)?;
+    if let Some(owner_connection) = open_write(&owners) {
+        let context = job["context_basis"]["context_id"].as_str().unwrap_or("");
+        let _ = owner_connection.execute(
+            "INSERT OR IGNORE INTO image_context_owners (context_id, owner_scope) VALUES (?1, ?2)",
+            rusqlite::params![context, input.owner_scope],
+        );
+    }
+    Ok(job)
+}
+
+pub fn read_image_job(home: &Path, job_id: &str) -> Option<Value> {
+    let path = image_db(home, false).ok()?;
+    let connection = open(&path)?;
+    let raw: String = connection
+        .query_row(
+            "SELECT job_json FROM image_producer_jobs WHERE image_producer_job_id = ?1",
+            [job_id],
+            |row| row.get(0),
+        )
+        .ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+pub fn image_owner(home: &Path, job: &Value) -> Option<String> {
+    let context = job
+        .get("request_snapshot")?
+        .get("context_basis")?
+        .get("context_id")?
+        .as_str()?;
+    let path = owners_db(home, false).ok()?;
+    let connection = open(&path)?;
+    connection
+        .query_row(
+            "SELECT owner_scope FROM image_context_owners WHERE context_id = ?1",
+            [context],
+            |row| row.get(0),
+        )
+        .ok()
+}
+
+pub fn publish_image_job(home: &Path, job_id: &str, png: &[u8]) -> Result<Value, GenerationError> {
+    let (width, height) = if png.len() >= 24 && &png[..8] == b"\x89PNG\r\n\x1a\n" {
+        (
+            u32::from_be_bytes([png[16], png[17], png[18], png[19]]) as u64,
+            u32::from_be_bytes([png[20], png[21], png[22], png[23]]) as u64,
+        )
+    } else {
+        return Err(GenerationError::new(
+            "output_invalid",
+            "ComfyUI did not return a PNG.",
+        ));
+    };
+    let sha = hex::encode(Sha256::digest(png));
+    let root = material_root(home);
+    std::fs::create_dir_all(&root).map_err(|_| {
+        GenerationError::new("save_failed", "The image material folder is unavailable")
+    })?;
+    std::fs::write(root.join(format!("{sha}.png")), png)
+        .map_err(|_| GenerationError::new("save_failed", "The image could not be saved"))?;
+    let mut job = read_image_job(home, job_id).ok_or_else(|| {
+        GenerationError::new("ledger_unavailable", "The image job is unavailable")
+    })?;
+    let provider = job.get("provider").cloned().unwrap_or_else(|| json!({}));
+    let prompt_id = provider
+        .get("prompt_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let target_id = provider
+        .get("target_id")
+        .and_then(Value::as_str)
+        .unwrap_or(IMAGE_TARGET);
+    let snapshot_hash = job
+        .get("request_snapshot_sha256")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let artifact = json!({
+        "material_id": format!("imgmat_{}", &sha[..32]),
+        "artifact_sha256": sha,
+        "byte_size": png.len(),
+        "width": width,
+        "height": height,
+        "format": "png",
+        "mime_type": "image/png",
+        "artifact_version": 1
+    });
+    let pending = json!({
+        "format": "png",
+        "mime_type": "image/png",
+        "byte_size": png.len(),
+        "width": width,
+        "height": height,
+        "pixel_count": width * height,
+        "sha256": sha,
+        "chunks": 1
+    });
+    let evidence = json!({
+        "provider_id": "local-comfyui",
+        "provider_prompt_id": prompt_id,
+        "target_id": target_id,
+        "capability_manifest_sha256": IMAGE_CAPABILITY_SHA,
+        "api_graph_sha256": IMAGE_GRAPH_SHA,
+        "request_snapshot_sha256": snapshot_hash,
+        "context_basis": job["context_basis"],
+        "result_sha256": sha
+    });
+    job["state"] = Value::String("published".to_string());
+    job["artifact"] = artifact;
+    job["pending_bytes_sha256"] = Value::String(sha.clone());
+    job["pending_output"] = pending;
+    job["result_evidence"] = evidence;
+    job["publication_path"] = Value::String(format!("materials/{sha}.png"));
+    let timestamp = now();
+    let path = image_db(home, false)?;
+    let connection = open_write(&path).ok_or_else(|| {
+        GenerationError::new("ledger_unavailable", "The image ledger is unavailable")
+    })?;
+    connection
+        .execute(
+            "UPDATE image_producer_jobs SET job_json = ?2, state = 'published', updated_at = ?3 \
+             WHERE image_producer_job_id = ?1",
+            rusqlite::params![
+                job_id,
+                serde_json::to_string(&job).unwrap_or_default(),
+                timestamp
+            ],
+        )
+        .map_err(|_| {
+            GenerationError::new("ledger_unavailable", "The image job could not be updated")
+        })?;
+    Ok(job)
+}
+
+pub fn mark_image_job_failed(home: &Path, job_id: &str, reason: &str) -> Option<Value> {
+    let mut job = read_image_job(home, job_id)?;
+    job["state"] = Value::String("failed".to_string());
+    job["failure_reason"] = Value::String(reason.to_string());
+    let path = image_db(home, false).ok()?;
+    let connection = open_write(&path)?;
+    let timestamp = now();
+    connection
+        .execute(
+            "UPDATE image_producer_jobs SET job_json = ?2, state = 'failed', updated_at = ?3 \
+             WHERE image_producer_job_id = ?1",
+            rusqlite::params![job_id, serde_json::to_string(&job).ok()?, timestamp],
+        )
+        .ok()?;
+    Some(job)
+}

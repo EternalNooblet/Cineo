@@ -4,6 +4,24 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.28.0] - 2026-12-01
+
+### Added
+
+- Rust image-producer submit/status routes: compile the Krea 2 workflow, submit
+  it to ComfyUI, record a validated `studio.image-producer-job/1` ledger row and
+  owner mapping, then collect a completed PNG into `image-materials` and mark the
+  job published.
+- The published picture is served by the existing picture route and is readable
+  by Python's `ImageProducerJobStore`.
+- API test covers submit, completed ComfyUI history, PNG publication, material
+  bytes and picture readback.
+
+### Notes
+
+- Image edit/compose/mask/upscale/preview, other generation providers,
+  Deliver/refusal jobs, dismiss, MCP and audio/music/voice still proxy.
+
 ## [0.27.0] - 2026-12-01
 
 ### Added

@@ -3163,3 +3163,227 @@ async fn jobs_list_reconciles_a_missing_ready_output() {
     assert_eq!(state, "failed");
     assert_eq!(reason.as_deref(), Some("output_missing"));
 }
+
+#[allow(clippy::while_let_loop)]
+fn fake_comfy_image(png: Vec<u8>) -> String {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                continue;
+            };
+            let mut buffer = Vec::new();
+            let mut chunk = [0_u8; 4096];
+            let mut content_length = 0_usize;
+            loop {
+                let Ok(read) = stream.read(&mut chunk) else {
+                    break;
+                };
+                if read == 0 {
+                    break;
+                }
+                buffer.extend_from_slice(&chunk[..read]);
+                if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let text = String::from_utf8_lossy(&buffer);
+                    for line in text.lines() {
+                        if let Some(value) = line
+                            .strip_prefix("Content-Length:")
+                            .or_else(|| line.strip_prefix("content-length:"))
+                        {
+                            content_length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                    let header_end = buffer
+                        .windows(4)
+                        .position(|window| window == b"\r\n\r\n")
+                        .map(|position| position + 4)
+                        .unwrap_or(buffer.len());
+                    if buffer.len() >= header_end + content_length {
+                        break;
+                    }
+                }
+            }
+            let request = String::from_utf8_lossy(&buffer);
+            let path = request
+                .lines()
+                .next()
+                .and_then(|line| line.split_whitespace().nth(1))
+                .unwrap_or("/");
+            let (status, content_type, body): (&str, &str, Vec<u8>) = if request
+                .starts_with("POST /prompt ")
+            {
+                (
+                    "200 OK",
+                    "application/json",
+                    br#"{"prompt_id":"prompt-image-1"}"#.to_vec(),
+                )
+            } else if path.starts_with("/view") {
+                ("200 OK", "image/png", png.clone())
+            } else if path.starts_with("/history/prompt-image-1") {
+                (
+                        "200 OK",
+                        "application/json",
+                        br#"{"prompt-image-1":{"status":{"completed":true,"status_str":"success"},"outputs":{"167":{"images":[{"filename":"image.png","subfolder":"","type":"temp"}]}}}}"#.to_vec(),
+                    )
+            } else if path.starts_with("/queue") {
+                (
+                    "200 OK",
+                    "application/json",
+                    br#"{"queue_running":[],"queue_pending":[]}"#.to_vec(),
+                )
+            } else {
+                ("200 OK", "application/json", b"{}".to_vec())
+            };
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+            let _ = stream.write_all(&body);
+        }
+    });
+    origin
+}
+
+#[tokio::test]
+async fn image_submit_status_publishes_a_picture() {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let home = tempfile::tempdir().unwrap();
+    let png = base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAI0lEQVR4nGPUCKhgIAUwkaSaYVQDcYCJSHVwMKqBGEByKAEAEQ0BECSnpt8AAAAASUVORK5CYII=")
+        .unwrap();
+    let origin = fake_comfy_image(png.clone());
+    std::fs::write(
+        home.path().join("config.json"),
+        serde_json::json!({
+            "server": {},
+            "plugins": {"entries": {"film-suite": {"settings": {"comfy_url": origin}}}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let state = state(home.path());
+    let bootstrap = state.auth.new_bootstrap();
+    let app = build_app(state.clone());
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/auth/bootstrap?token={bootstrap}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let owner_scope = "film_owner:prj_11111111111111111111111111111111";
+    let operation_id = "imgop_0123456789abcdef0123456789abcdef";
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/image-producer/submit")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.image-producer-operation/1",
+                        "kind": "image_producer_submit",
+                        "owner_scope": owner_scope,
+                        "operation_id": operation_id,
+                        "prompt": "A harbour at dusk",
+                        "seed": 7,
+                        "width": 16,
+                        "height": 16
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let submitted: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(submitted["kind"], "image_producer_submit_result");
+    assert_eq!(submitted["state"], "queued");
+    let job_id = submitted["image_producer_job_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/image-producer/status")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.image-producer-operation/1",
+                        "kind": "image_producer_status",
+                        "owner_scope": owner_scope,
+                        "image_producer_job_id": job_id
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status["state"], "published");
+    assert_eq!(status["picture"], "available");
+
+    let material = home
+        .path()
+        .join("plugin-data/film-suite/image-materials/materials")
+        .join(format!("{}.png", hex::encode(sha2::Sha256::digest(&png))));
+    assert!(material.is_file());
+    assert_eq!(std::fs::read(&material).unwrap(), png);
+
+    let response = app
+        .oneshot(
+            request("POST", "/api/projects/image-producer/picture")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.image-producer-operation/1",
+                        "kind": "image_producer_picture",
+                        "owner_scope": owner_scope,
+                        "image_producer_job_id": job_id
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let picture: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(picture["width"], 16);
+    assert_eq!(picture["height"], 16);
+    assert!(picture["data_base64"]
+        .as_str()
+        .unwrap()
+        .starts_with("iVBORw0KGgo"));
+}
