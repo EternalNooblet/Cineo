@@ -1,7 +1,7 @@
 # Rust port plan
 
 Status: Phase 0, Phase 1 and the project lifecycle slice are implemented in
-Cineo 0.40.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
+Cineo 0.41.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
 runtime, approved folders, project create/open/state, recent projects, timeline
 reads/writes/apply, script reads/writes/revisions and scene operations, sample
 project copy, picture import, the image/take media feed, media marks, media
@@ -31,7 +31,7 @@ cargo test --workspace
 .venv/bin/python -m pytest tests -q
 ```
 
-Current baseline: 106 Rust tests (1 ignored ffmpeg integration) and 44 Python
+Current baseline: 107 Rust tests (1 ignored ffmpeg integration) and 44 Python
 tests pass. The Rust routes are registered before the Python proxy fallback;
 unported paths still proxy through `CINEO_PYTHON_URL`.
 
@@ -57,7 +57,8 @@ Implemented slices:
 - Native MCP transport and the 208-tool catalog; route tools dispatch through
   the HTTP API, with brief/wait/script_apply/media_import/help native.
 - Music song IN-OUT marks (`music/range` read/write).
-- Timeline refs, image export options and the image-producer session route.
+- Timeline refs, image export options/session, core health, dependencies and
+  the events ping.
 - Tool contracts carry method/path/core/composite dispatch data; the static
   generation catalog is generated from Python and checked in.
 

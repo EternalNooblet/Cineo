@@ -38,6 +38,7 @@ mod media_peaks;
 mod media_poster;
 mod media_probe;
 mod media_trim;
+mod misc;
 mod music;
 mod review;
 mod suite_bridge;
@@ -280,6 +281,9 @@ impl AppState {
 pub fn build_app(state: Arc<AppState>) -> Router {
     let api = Router::new()
         .route("/health", get(health))
+        .route("/health/core", get(misc::core_health))
+        .route("/dependencies", get(misc::dependencies))
+        .route("/events/ping", post(misc::events_ping))
         .route("/capabilities", get(capabilities))
         .route("/runtime", get(runtime))
         .route("/system/gpu", get(system_gpu))
@@ -626,8 +630,7 @@ async fn wan_catalog(State(state): State<Arc<AppState>>) -> Json<Value> {
 
 async fn events() -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
     let hello = json!({
-        "events": ["hello", "jobs.changed", "media.changed", "project.changed",
-                   "script.changed", "timeline.changed", "shoot.changed"],
+        "events": misc::EVENTS,
         "v": 1,
         "at": Utc::now().timestamp_millis()
     });

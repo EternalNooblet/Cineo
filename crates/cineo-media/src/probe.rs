@@ -63,7 +63,7 @@ fn executable_name(name: &str) -> OsString {
 }
 
 /// Where ffmpeg/ffprobe is, following the Python locator's order.
-pub(crate) fn locate(name: &str) -> PathBuf {
+pub fn locate(name: &str) -> PathBuf {
     let override_name = if name == "ffmpeg" {
         "FLUX3_FFMPEG"
     } else {

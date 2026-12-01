@@ -4,6 +4,20 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.41.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/health/core`, `/api/dependencies` (ffmpeg/ffprobe facts plus the
+  ComfyUI engine state) and `/api/events/ping`; the SSE hello now names the
+  same nine events as the reference.
+- Tests cover the three reads and the event list.
+
+### Notes
+
+- Plugin Python dependency readiness is reported ready because no plugin.yaml
+  requirements exist in this checkout; the Python check is not reproduced.
+
 ## [0.40.0] - 2026-12-01
 
 ### Added

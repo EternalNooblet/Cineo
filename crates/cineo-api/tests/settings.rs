@@ -211,6 +211,46 @@ async fn project_settings_rename_metadata_and_state_extras() {
 }
 
 #[tokio::test]
+async fn small_host_reads_answer() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let get = |uri: &str| {
+        request("GET", uri)
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    let response = app.clone().oneshot(get("/api/health/core")).await.unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["available"], false);
+
+    let response = app.clone().oneshot(get("/api/dependencies")).await.unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["ready"], true);
+    assert_eq!(value["state"], "ready");
+    assert!(value["tools"]["ffmpeg"].is_boolean());
+    assert!(value["engine"].is_object());
+
+    let response = app
+        .oneshot(
+            request("POST", "/api/events/ping")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["v"], 1);
+    assert_eq!(value["events"].as_array().unwrap().len(), 9);
+}
+
+#[tokio::test]
 async fn loose_folders_and_folder_grants_round_trip() {
     let home = tempfile::tempdir().unwrap();
     let loose = tempfile::tempdir().unwrap();
