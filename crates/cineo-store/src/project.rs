@@ -989,6 +989,20 @@ fn build_sample(
     }
     let script = read_script(home, &project_id, Some(directory), "structured")?;
     let script_state = script.get("state").cloned().unwrap_or(Value::Null);
+    let mut elements = cineo_plan::empty_elements();
+    cineo_plan::seed_elements(
+        &mut elements,
+        &cineo_plan::script_characters(&script_state),
+        &cineo_plan::script_places(&script_state),
+    );
+    elements["revision"] = Value::from(1);
+    crate::atomic_write(
+        &target.join("state/elements.json"),
+        &serde_json::to_vec(&elements)
+            .map_err(|_| ProjectError::new("planning_unavailable", "The elements are invalid"))?,
+        0o600,
+    )
+    .map_err(|_| ProjectError::new("planning_unavailable", "The elements could not be saved"))?;
     let mut changes = Vec::new();
     let mut manifest_index = 0_usize;
     for scene_id in script_state

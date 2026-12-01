@@ -4,6 +4,26 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.22.0] - 2026-12-01
+
+### Added
+
+- Rust elements read/write: script character/place seeding, immutable ids and
+  aliases, versions and pictures, tombstones, remove and in-use checks.
+- Rust previz write, figure, camera and review routes: set patches, figure
+  upserts and per-shot overrides, camera writes against the shot-plan revision,
+  and undo/dismiss with before/after camera recovery.
+- The sample seeds its elements catalogue from the script (characters and
+  places).
+- Tests cover element seeding/upsert/conflict, previz set/figure writes, camera
+  writes and stale revisions, and proposal undo.
+
+### Notes
+
+- The previz block remains a working subset: action-derived kit props and
+  element/version resolution in figures are not fully ported. Previz clip,
+  generation/ComfyUI, MCP and audio/music/voice still proxy.
+
 ## [0.21.0] - 2026-12-01
 
 ### Added

@@ -60,7 +60,7 @@ const EQUIPMENT: [&str; 8] = [
 ];
 const ROLES: [&str; 4] = ["storyboard", "keyframe", "reference", "previz"];
 const MAX_PICTURES: usize = 60;
-const MAX_ELEMENTS: usize = 40;
+const MAX_SHOT_ELEMENTS: usize = 40;
 const MAX_SHOTS: usize = 5000;
 
 fn hex8() -> String {
@@ -218,7 +218,7 @@ fn elements(value: &Value) -> Result<Value, PlanError> {
     let Some(rows) = value.as_array() else {
         return Err(PlanError::new("elements_invalid", "Elements are a list."));
     };
-    if rows.len() > MAX_ELEMENTS {
+    if rows.len() > MAX_SHOT_ELEMENTS {
         return Err(PlanError::new(
             "elements_invalid",
             "A shot names at most 40 elements.",
@@ -296,7 +296,7 @@ fn picture_ops(value: &Value) -> Result<Value, PlanError> {
 fn element_ops(value: &Value) -> Result<Value, PlanError> {
     let Some(rows) = value
         .as_array()
-        .filter(|rows| !rows.is_empty() && rows.len() <= MAX_ELEMENTS)
+        .filter(|rows| !rows.is_empty() && rows.len() <= MAX_SHOT_ELEMENTS)
     else {
         return Err(PlanError::new("op_invalid", "elements_ops is invalid."));
     };
@@ -1103,4 +1103,1072 @@ pub fn block_scene(
         previz["revision"] = Value::from(revision + 1);
     }
     Ok(cameras)
+}
+
+// --- Elements -----------------------------------------------------------------------------------
+
+const ELEMENTS_SCHEMA: &str = "studio.elements/1";
+const KINDS: [&str; 3] = ["character", "place", "prop"];
+const MAX_ELEMENTS: usize = 500;
+const MAX_VERSIONS: usize = 40;
+
+fn new_version() -> Value {
+    json!({"id": format!("v-{}", hex8()), "name": "", "pictures": []})
+}
+
+fn key_of(raw: &Value) -> Result<String, PlanError> {
+    let text = raw.as_str().unwrap_or("");
+    if text.chars().any(|ch| (ch as u32) < 32 || ch as u32 == 127) {
+        return Err(PlanError::new(
+            "key_invalid",
+            "An element key is a one-line name.",
+        ));
+    }
+    let name = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() || name.chars().count() > 60 {
+        return Err(PlanError::new(
+            "key_invalid",
+            "An element key is a name of 1 to 60 characters.",
+        ));
+    }
+    Ok(name.to_lowercase())
+}
+
+pub fn empty_elements() -> Value {
+    json!({"schema": ELEMENTS_SCHEMA, "revision": 0, "elements": [], "tombstones": []})
+}
+
+pub fn public_elements(doc: &Value) -> Value {
+    let elements: Vec<Value> = doc
+        .get("elements")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|element| {
+            json!({
+                "id": element.get("id"),
+                "key": element.get("key"),
+                "aliases": element.get("aliases").cloned().unwrap_or_else(|| json!([])),
+                "name": element.get("name"),
+                "kind": element.get("kind"),
+                "by": element.get("by"),
+                "at": element.get("at"),
+                "versions": element.get("versions").cloned().unwrap_or_else(|| json!([]))
+            })
+        })
+        .collect();
+    json!({
+        "schema": ELEMENTS_SCHEMA,
+        "revision": doc.get("revision").and_then(Value::as_u64).unwrap_or(0),
+        "kinds": KINDS,
+        "elements": elements
+    })
+}
+
+fn migrate_elements(doc: &mut Value) -> bool {
+    let mut changed = false;
+    if let Some(elements) = doc.get_mut("elements").and_then(Value::as_array_mut) {
+        for element in elements {
+            if !element.get("id").and_then(Value::as_str).is_some_and(|id| {
+                id.len() == 11
+                    && id.starts_with("el-")
+                    && id[3..].bytes().all(|b| b.is_ascii_hexdigit())
+            }) {
+                element["id"] = Value::String(format!("el-{}", hex8()));
+                changed = true;
+            }
+            if !element.get("aliases").is_some_and(Value::is_array) {
+                let key = element.get("key").cloned().unwrap_or_else(|| json!(""));
+                element["aliases"] = json!([key]);
+                changed = true;
+            }
+        }
+    }
+    if !doc.get("tombstones").is_some_and(Value::is_array) {
+        doc["tombstones"] = json!([]);
+    }
+    changed
+}
+
+fn find_element<'a>(doc: &'a Value, key: &str) -> Option<&'a Value> {
+    doc.get("elements")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|element| element.get("key").and_then(Value::as_str) == Some(key))
+}
+
+fn find_element_mut<'a>(doc: &'a mut Value, key: &str) -> Option<&'a mut Value> {
+    doc.get_mut("elements")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .find(|element| element.get("key").and_then(Value::as_str) == Some(key))
+}
+
+fn free_element_key(doc: &Value, name: &str, kind: &str) -> String {
+    let key = name.to_lowercase();
+    if find_element(doc, &key).is_none() {
+        return key;
+    }
+    let base = format!("{name} ({kind})").to_lowercase();
+    let mut key = base.clone();
+    let mut n = 2;
+    while find_element(doc, &key).is_some() {
+        key = format!("{name} ({kind} {n})").to_lowercase();
+        n += 1;
+    }
+    key
+}
+
+pub fn script_characters(script: &Value) -> Vec<String> {
+    script_people(script)
+}
+
+pub fn script_places(script: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for scene in script
+        .get("scenes")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let text = scene.1.get("text").and_then(Value::as_str).unwrap_or("");
+        let heading = text.lines().next().unwrap_or("").trim();
+        let upper = heading.to_uppercase();
+        if !(upper.starts_with("INT") || upper.starts_with("EXT") || upper.starts_with("I/E")) {
+            continue;
+        }
+        let rest = heading
+            .split_once('.')
+            .map(|(_, rest)| rest)
+            .unwrap_or(heading)
+            .trim();
+        let place = rest
+            .split(" - ")
+            .next()
+            .unwrap_or(rest)
+            .split(" — ")
+            .next()
+            .unwrap_or(rest)
+            .trim()
+            .to_string();
+        if !place.is_empty() && !out.contains(&place) {
+            out.push(place);
+        }
+    }
+    out
+}
+
+pub fn seed_elements(doc: &mut Value, characters: &[String], places: &[String]) -> usize {
+    let migrated = migrate_elements(doc);
+    let mut count = usize::from(migrated);
+    let dead: Vec<(String, String)> = doc
+        .get("tombstones")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|tombstone| {
+            Some((
+                tombstone.get("kind")?.as_str()?.to_string(),
+                tombstone.get("name")?.as_str()?.to_lowercase(),
+            ))
+        })
+        .collect();
+    for (kind, rows) in [("character", characters), ("place", places)] {
+        for name in rows {
+            let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+            if name.is_empty()
+                || name.chars().count() > 60
+                || dead.contains(&(kind.to_string(), name.to_lowercase()))
+            {
+                continue;
+            }
+            let exists = doc
+                .get("elements")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|element| {
+                    element.get("kind").and_then(Value::as_str) == Some(kind)
+                        && (element
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(|value| value.to_lowercase() == name.to_lowercase())
+                            || element
+                                .get("aliases")
+                                .and_then(Value::as_array)
+                                .into_iter()
+                                .flatten()
+                                .filter_map(Value::as_str)
+                                .any(|alias| alias == name.to_lowercase()))
+                });
+            if exists {
+                continue;
+            }
+            if doc
+                .get("elements")
+                .and_then(Value::as_array)
+                .is_some_and(|elements| elements.len() >= MAX_ELEMENTS)
+            {
+                continue;
+            }
+            let key = free_element_key(doc, &name, kind);
+            if let Some(elements) = doc.get_mut("elements").and_then(Value::as_array_mut) {
+                elements.push(json!({
+                    "id": format!("el-{}", hex8()),
+                    "key": key,
+                    "aliases": [key],
+                    "name": name,
+                    "kind": kind,
+                    "versions": [new_version()],
+                    "joined": [],
+                    "by": "script",
+                    "at": null
+                }));
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+fn versions(raw: &Value, old: &[Value]) -> Result<Value, PlanError> {
+    let Some(rows) = raw.as_array() else {
+        return Err(PlanError::new("versions_invalid", "Versions are a list."));
+    };
+    if rows.is_empty() || rows.len() > MAX_VERSIONS {
+        return Err(PlanError::new(
+            "versions_invalid",
+            "An element keeps 1 to 40 versions.",
+        ));
+    }
+    let known: Vec<String> = old
+        .iter()
+        .filter_map(|version| {
+            version
+                .get("id")
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut seen = Vec::new();
+    for row in rows {
+        let Some(object) = row.as_object() else {
+            return Err(PlanError::new("version_invalid", "A version is invalid."));
+        };
+        let id = object.get("id").and_then(Value::as_str);
+        if id.is_some_and(|id| {
+            id.len() != 10
+                || !id.starts_with("v-")
+                || !id[2..].bytes().all(|b| b.is_ascii_hexdigit())
+                || !known.iter().any(|old| old == id)
+        }) {
+            return Err(PlanError::new(
+                "version_invalid",
+                "A version id is invalid.",
+            ));
+        }
+        let name = object.get("name").and_then(Value::as_str).unwrap_or("");
+        if name.chars().count() > 60 || name.chars().any(|ch| (ch as u32) < 32) {
+            return Err(PlanError::new(
+                "version_name_invalid",
+                "A version name is invalid.",
+            ));
+        }
+        let pictures = object.get("pictures").and_then(Value::as_array);
+        if pictures.is_none_or(|pictures| {
+            pictures.len() > MAX_PICTURES
+                || !pictures
+                    .iter()
+                    .all(|picture| picture.as_str().is_some_and(valid_item))
+        }) {
+            return Err(PlanError::new(
+                "picture_invalid",
+                "Pictures are Media item ids.",
+            ));
+        }
+        let id = id
+            .map(ToString::to_string)
+            .unwrap_or_else(|| format!("v-{}", hex8()));
+        if seen.contains(&id) {
+            return Err(PlanError::new("version_invalid", "A version appears once."));
+        }
+        seen.push(id.clone());
+        let mut unique = Vec::new();
+        for picture in pictures.into_iter().flatten().filter_map(Value::as_str) {
+            if !unique
+                .iter()
+                .any(|row: &Value| row.as_str() == Some(picture))
+            {
+                unique.push(json!(picture));
+            }
+        }
+        out.push(json!({
+            "id": id,
+            "name": name.split_whitespace().collect::<Vec<_>>().join(" "),
+            "pictures": unique
+        }));
+    }
+    Ok(Value::Array(out))
+}
+
+pub fn elements_in_use(plan: &Value) -> std::collections::HashMap<String, Vec<String>> {
+    let mut out: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    for record in plan
+        .get("shots")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(_, value)| value)
+    {
+        for element in record
+            .get("elements")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(id) = element.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let version = element
+                .get("version")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            out.entry(id.to_string()).or_default().push(version);
+        }
+    }
+    out
+}
+
+pub fn apply_elements(
+    doc: &mut Value,
+    changes: &[Value],
+    remove: &[String],
+    in_use: &std::collections::HashMap<String, Vec<String>>,
+    by: &str,
+    at: &str,
+) -> Result<Vec<String>, PlanError> {
+    migrate_elements(doc);
+    let mut touched = Vec::new();
+    for change in changes {
+        let Some(object) = change.as_object() else {
+            return Err(PlanError::new("change_invalid", "A change is invalid."));
+        };
+        let id = object.get("id").and_then(Value::as_str);
+        let key = match id {
+            Some(id) => {
+                if id.len() != 11
+                    || !id.starts_with("el-")
+                    || !id[3..].bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err(PlanError::new(
+                        "element_unknown",
+                        "An element id is el-<8 hex>.",
+                    ));
+                }
+                doc.get("elements")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .find(|element| element.get("id").and_then(Value::as_str) == Some(id))
+                    .and_then(|element| element.get("key").and_then(Value::as_str))
+                    .map(ToString::to_string)
+                    .ok_or_else(|| PlanError::new("element_unknown", "No element with that id."))?
+            }
+            None => key_of(object.get("key").unwrap_or(&Value::Null))?,
+        };
+        let existing = find_element(doc, &key).cloned();
+        let kind = object
+            .get("kind")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                existing
+                    .as_ref()
+                    .and_then(|e| e.get("kind"))
+                    .and_then(Value::as_str)
+            })
+            .unwrap_or("");
+        if !KINDS.contains(&kind) {
+            return Err(PlanError::new(
+                "kind_unknown",
+                "kind is character, place or prop.",
+            ));
+        }
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                existing
+                    .as_ref()
+                    .and_then(|e| e.get("name"))
+                    .and_then(Value::as_str)
+            })
+            .or_else(|| object.get("key").and_then(Value::as_str))
+            .unwrap_or("");
+        if name.trim().is_empty() || name.chars().count() > 60 {
+            return Err(PlanError::new(
+                "name_invalid",
+                "A name has 1 to 60 characters.",
+            ));
+        }
+        if existing.is_none() {
+            if doc
+                .get("elements")
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(0)
+                >= MAX_ELEMENTS
+            {
+                return Err(PlanError::new("too_many_elements", "Too many elements."));
+            }
+            if let Some(elements) = doc.get_mut("elements").and_then(Value::as_array_mut) {
+                elements.push(json!({
+                    "id": format!("el-{}", hex8()),
+                    "key": key,
+                    "aliases": [key],
+                    "name": name.split_whitespace().collect::<Vec<_>>().join(" "),
+                    "kind": kind,
+                    "versions": [new_version()],
+                    "joined": [],
+                    "by": by,
+                    "at": at
+                }));
+            }
+        }
+        if let Some(element) = find_element_mut(doc, &key) {
+            let existing_by = element
+                .get("by")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if existing_by == "script" && element.get("kind").and_then(Value::as_str) != Some(kind)
+            {
+                return Err(PlanError::new(
+                    "kind_fixed",
+                    "A script element keeps its kind.",
+                ));
+            }
+            let new_name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+            if element
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|old| old.to_lowercase() != new_name.to_lowercase())
+            {
+                if let Some(aliases) = element.get_mut("aliases").and_then(Value::as_array_mut) {
+                    if !aliases
+                        .iter()
+                        .any(|alias| alias.as_str() == Some(&new_name.to_lowercase()))
+                    {
+                        aliases.push(Value::String(new_name.to_lowercase()));
+                    }
+                }
+            }
+            element["name"] = Value::String(new_name);
+            element["kind"] = Value::String(kind.to_string());
+            if let Some(raw) = object.get("versions") {
+                let old = element
+                    .get("versions")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let next = versions(raw, &old)?;
+                if let Some(used) =
+                    in_use.get(element.get("id").and_then(Value::as_str).unwrap_or(""))
+                {
+                    let kept: Vec<&str> = next
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|version| version.get("id").and_then(Value::as_str))
+                        .collect();
+                    if used.iter().any(|version| !kept.contains(&version.as_str())) {
+                        return Err(PlanError::new(
+                            "version_in_use",
+                            "Shots still use a version being removed.",
+                        ));
+                    }
+                }
+                element["versions"] = next;
+            }
+            element["by"] = Value::String(if existing_by == "script" {
+                "script".to_string()
+            } else {
+                by.to_string()
+            });
+            element["at"] = Value::String(at.to_string());
+            touched.push(key);
+        }
+    }
+    for raw in remove {
+        let target = doc
+            .get("elements")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|element| {
+                element.get("id").and_then(Value::as_str) == Some(raw)
+                    || element.get("key").and_then(Value::as_str) == Some(raw)
+                    || element
+                        .get("aliases")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .any(|alias| alias.as_str() == Some(raw))
+            })
+            .cloned();
+        let Some(target) = target else {
+            continue;
+        };
+        if in_use
+            .get(target.get("id").and_then(Value::as_str).unwrap_or(""))
+            .is_some_and(|versions| !versions.is_empty())
+        {
+            return Err(PlanError::new(
+                "element_in_use",
+                "Shots still use this element.",
+            ));
+        }
+        let key = target
+            .get("key")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if let Some(elements) = doc.get_mut("elements").and_then(Value::as_array_mut) {
+            elements.retain(|element| element.get("key").and_then(Value::as_str) != Some(&key));
+        }
+        if target.get("by").and_then(Value::as_str) == Some("script") {
+            if let Some(tombstones) = doc.get_mut("tombstones").and_then(Value::as_array_mut) {
+                tombstones.push(json!({
+                    "kind": target.get("kind"),
+                    "name": target.get("name").and_then(Value::as_str).unwrap_or("").to_lowercase()
+                }));
+            }
+        }
+        touched.push(key);
+    }
+    Ok(touched)
+}
+
+// --- Previz set mutations and review -------------------------------------------------------------
+
+pub fn default_previz_set() -> Value {
+    json!({"floor": {"w": 8.0, "d": 8.0}, "boxes": [], "figures": [], "overrides": {}, "kept": {}})
+}
+
+fn scene_set(previz: &Value, scene: &str) -> Value {
+    previz
+        .get("scenes")
+        .and_then(|value| value.get(scene))
+        .cloned()
+        .unwrap_or_else(default_previz_set)
+}
+
+fn number(value: &Value, lo: f64, hi: f64, where_: &str) -> Result<f64, PlanError> {
+    let number = value
+        .as_f64()
+        .filter(|value| value.is_finite() && *value >= lo && *value <= hi);
+    number.ok_or_else(|| {
+        PlanError::new(
+            "set_invalid",
+            &format!("{where_} is a number from {lo} to {hi}."),
+        )
+    })
+}
+
+fn vector(
+    value: &Value,
+    length: usize,
+    lo: f64,
+    hi: f64,
+    where_: &str,
+) -> Result<Value, PlanError> {
+    let Some(rows) = value.as_array().filter(|rows| rows.len() == length) else {
+        return Err(PlanError::new(
+            "set_invalid",
+            &format!("{where_} is a list of {length} numbers."),
+        ));
+    };
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(Value::from(number(row, lo, hi, where_)?));
+    }
+    Ok(Value::Array(out))
+}
+
+fn make_box(raw: &Value) -> Result<Value, PlanError> {
+    let Some(object) = raw.as_object() else {
+        return Err(PlanError::new("box_invalid", "A box is an object."));
+    };
+    if object
+        .keys()
+        .any(|key| !["id", "name", "pos", "size", "yaw"].contains(&key.as_str()))
+    {
+        return Err(PlanError::new("box_invalid", "A box is invalid."));
+    }
+    let id = object
+        .get("id")
+        .and_then(Value::as_str)
+        .map(ToString::to_string)
+        .unwrap_or_else(|| format!("bx-{}", hex8()));
+    if id.len() != 11 || !id.starts_with("bx-") || !id[3..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(PlanError::new("box_invalid", "A box id is bx-<8 hex>."));
+    }
+    let name = object.get("name").and_then(Value::as_str).unwrap_or("Box");
+    if name.chars().count() > 60 || name.chars().any(|ch| (ch as u32) < 32) {
+        return Err(PlanError::new("box_invalid", "A box name is invalid."));
+    }
+    Ok(json!({
+        "id": id,
+        "name": name.split_whitespace().collect::<Vec<_>>().join(" "),
+        "pos": vector(object.get("pos").unwrap_or(&json!([0, 0.5, 0])), 3, -100.0, 100.0, "box.pos")?,
+        "size": vector(object.get("size").unwrap_or(&json!([1, 1, 1])), 3, 0.01, 100.0, "box.size")?,
+        "yaw": number(object.get("yaw").unwrap_or(&json!(0)), -360.0, 360.0, "box.yaw")?
+    }))
+}
+
+fn make_figure(raw: &Value, old: Option<&Value>) -> Result<Value, PlanError> {
+    let Some(object) = raw.as_object() else {
+        return Err(PlanError::new("figure_invalid", "A figure is an object."));
+    };
+    if object.keys().any(|key| {
+        !["id", "name", "element", "version", "pos", "yaw", "pose"].contains(&key.as_str())
+    }) {
+        return Err(PlanError::new("figure_invalid", "A figure is invalid."));
+    }
+    let mut figure = old.cloned().unwrap_or_else(|| {
+        json!({
+            "id": format!("fig-{}", hex8()),
+            "name": "",
+            "element": null,
+            "version": null,
+            "pos": [0.0, 0.0],
+            "yaw": 0.0,
+            "pose": "stand"
+        })
+    });
+    if let Some(id) = object.get("id").and_then(Value::as_str) {
+        if id.len() != 12
+            || !id.starts_with("fig-")
+            || !id[4..].bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(PlanError::new(
+                "figure_invalid",
+                "A figure id is fig-<8 hex>.",
+            ));
+        }
+        figure["id"] = Value::String(id.to_string());
+    }
+    if let Some(name) = object.get("name").and_then(Value::as_str) {
+        if name.chars().count() > 60 || name.chars().any(|ch| (ch as u32) < 32) {
+            return Err(PlanError::new(
+                "figure_invalid",
+                "A figure name is invalid.",
+            ));
+        }
+        figure["name"] = Value::String(name.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+    for (key, prefix) in [("element", "el-"), ("version", "v-")] {
+        if let Some(value) = object.get(key) {
+            if value.is_null() {
+                figure[key] = Value::Null;
+            } else if let Some(id) = value.as_str() {
+                if id.len() != 11
+                    || !id.starts_with(prefix)
+                    || !id[3..].bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err(PlanError::new(
+                        "figure_invalid",
+                        "A figure element/version is invalid.",
+                    ));
+                }
+                figure[key] = Value::String(id.to_string());
+            } else {
+                return Err(PlanError::new(
+                    "figure_invalid",
+                    "A figure element/version is invalid.",
+                ));
+            }
+        }
+    }
+    if let Some(pos) = object.get("pos") {
+        figure["pos"] = vector(pos, 2, -100.0, 100.0, "figure.pos")?;
+    }
+    if let Some(yaw) = object.get("yaw") {
+        figure["yaw"] = Value::from(number(yaw, -360.0, 360.0, "figure.yaw")?);
+    }
+    if let Some(pose) = object.get("pose").and_then(Value::as_str) {
+        if !["stand", "sit", "walk", "coil", "lean"].contains(&pose) {
+            return Err(PlanError::new("figure_invalid", "figure.pose is invalid."));
+        }
+        figure["pose"] = Value::String(pose.to_string());
+    }
+    Ok(figure)
+}
+
+fn override_value(raw: &Value) -> Result<Value, PlanError> {
+    let Some(object) = raw.as_object() else {
+        return Err(PlanError::new(
+            "override_invalid",
+            "An override is invalid.",
+        ));
+    };
+    if object
+        .keys()
+        .any(|key| !["pos", "yaw", "pose"].contains(&key.as_str()))
+    {
+        return Err(PlanError::new(
+            "override_invalid",
+            "An override is invalid.",
+        ));
+    }
+    let mut out = Map::new();
+    if let Some(pos) = object.get("pos") {
+        out.insert(
+            "pos".to_string(),
+            vector(pos, 2, -100.0, 100.0, "override.pos")?,
+        );
+    }
+    if let Some(yaw) = object.get("yaw") {
+        out.insert(
+            "yaw".to_string(),
+            Value::from(number(yaw, -360.0, 360.0, "override.yaw")?),
+        );
+    }
+    if let Some(pose) = object.get("pose").and_then(Value::as_str) {
+        if !["stand", "sit", "walk", "coil", "lean"].contains(&pose) {
+            return Err(PlanError::new(
+                "override_invalid",
+                "override.pose is invalid.",
+            ));
+        }
+        out.insert("pose".to_string(), Value::String(pose.to_string()));
+    }
+    Ok(Value::Object(out))
+}
+
+pub fn apply_previz_set(
+    previz: &mut Value,
+    scene: &str,
+    patch: &Value,
+) -> Result<Value, PlanError> {
+    if !valid_scene(scene) {
+        return Err(PlanError::new("scene_invalid", "A scene id is s-<8 hex>."));
+    }
+    let Some(object) = patch.as_object() else {
+        return Err(PlanError::new("set_invalid", "The set patch is an object."));
+    };
+    if object.keys().any(|key| {
+        ["camera", "cameras", "lens", "lens_mm", "start", "end", "at"].contains(&key.as_str())
+    }) {
+        return Err(PlanError::new(
+            "camera_not_here",
+            "A set holds no camera; a shot's camera lives in its shot record.",
+        ));
+    }
+    if object.keys().any(|key| {
+        ![
+            "floor",
+            "boxes",
+            "figures",
+            "overrides",
+            "kept",
+            "light",
+            "matte",
+        ]
+        .contains(&key.as_str())
+    }) {
+        return Err(PlanError::new("set_invalid", "The set patch is invalid."));
+    }
+    let mut set = scene_set(previz, scene);
+    if let Some(light) = object.get("light").and_then(Value::as_str) {
+        if !["auto", "day", "dawn", "dusk", "night"].contains(&light) {
+            return Err(PlanError::new("set_invalid", "light is invalid."));
+        }
+        set["light"] = Value::String(light.to_string());
+    }
+    if let Some(matte) = object.get("matte") {
+        set["matte"] = Value::from((number(matte, 0.0, 1.0, "matte")? * 1000.0).round() / 1000.0);
+    }
+    if let Some(floor) = object.get("floor") {
+        let Some(floor) = floor.as_object() else {
+            return Err(PlanError::new("set_invalid", "floor is {w, d}."));
+        };
+        set["floor"] = json!({
+            "w": number(floor.get("w").unwrap_or(&Value::Null), 1.0, 200.0, "floor.w")?,
+            "d": number(floor.get("d").unwrap_or(&Value::Null), 1.0, 200.0, "floor.d")?
+        });
+    }
+    if let Some(boxes) = object.get("boxes") {
+        let Some(rows) = boxes.as_array().filter(|rows| rows.len() <= 200) else {
+            return Err(PlanError::new(
+                "box_invalid",
+                "boxes is a list of at most 200.",
+            ));
+        };
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(make_box(row)?);
+        }
+        set["boxes"] = Value::Array(out);
+    }
+    if let Some(figures) = object.get("figures") {
+        let Some(rows) = figures.as_array().filter(|rows| rows.len() <= 40) else {
+            return Err(PlanError::new(
+                "figure_invalid",
+                "figures is a list of at most 40.",
+            ));
+        };
+        let old = set
+            .get("figures")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut out = Vec::new();
+        for row in rows {
+            let id = row.get("id").and_then(Value::as_str);
+            let previous = id.and_then(|id| {
+                old.iter()
+                    .find(|figure| figure.get("id").and_then(Value::as_str) == Some(id))
+            });
+            out.push(make_figure(row, previous)?);
+        }
+        set["figures"] = Value::Array(out);
+    }
+    if let Some(overrides) = object.get("overrides") {
+        let Some(rows) = overrides.as_object() else {
+            return Err(PlanError::new("override_invalid", "overrides is invalid."));
+        };
+        let mut out = set
+            .get("overrides")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for (shot, per) in rows {
+            if !valid_shot(shot) {
+                return Err(PlanError::new(
+                    "override_invalid",
+                    "An override names a shot id.",
+                ));
+            }
+            let Some(per) = per.as_object() else {
+                return Err(PlanError::new(
+                    "override_invalid",
+                    "An override is invalid.",
+                ));
+            };
+            let mut slot = out
+                .get(shot)
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            for (figure, value) in per {
+                let figure_id = format!("fig-{}", figure.strip_prefix("fig-").unwrap_or(""));
+                if !figure.starts_with("fig-")
+                    || !figure[4..].bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err(PlanError::new(
+                        "override_invalid",
+                        "An override names a figure id.",
+                    ));
+                }
+                if value.is_null() {
+                    slot.remove(figure);
+                } else {
+                    slot.insert(figure_id, override_value(value)?);
+                }
+            }
+            if slot.is_empty() {
+                out.remove(shot);
+            } else {
+                out.insert(shot.clone(), Value::Object(slot));
+            }
+        }
+        set["overrides"] = Value::Object(out);
+    }
+    if let Some(kept) = object.get("kept") {
+        let Some(rows) = kept.as_object() else {
+            return Err(PlanError::new("set_invalid", "kept is invalid."));
+        };
+        let mut out = set
+            .get("kept")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for (shot, value) in rows {
+            if !valid_shot(shot) {
+                return Err(PlanError::new("set_invalid", "kept names shot ids."));
+            }
+            if value.is_null() {
+                out.remove(shot);
+            } else {
+                let Some(value) = value.as_object() else {
+                    return Err(PlanError::new("set_invalid", "kept is invalid."));
+                };
+                let item = value.get("item").and_then(Value::as_str).unwrap_or("");
+                let sig = value.get("sig").and_then(Value::as_str).unwrap_or("");
+                if !valid_item(item)
+                    || !(8..=64).contains(&sig.len())
+                    || !sig.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err(PlanError::new("set_invalid", "kept is invalid."));
+                }
+                out.insert(shot.clone(), Value::Object(value.clone()));
+            }
+        }
+        set["kept"] = Value::Object(out);
+    }
+    let ids: Vec<String> = set
+        .get("figures")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .chain(
+            set.get("boxes")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten(),
+        )
+        .filter_map(|row| {
+            row.get("id")
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+        })
+        .collect();
+    if ids.len() != ids.iter().collect::<std::collections::HashSet<_>>().len() {
+        return Err(PlanError::new(
+            "set_invalid",
+            "Every figure and box appears once.",
+        ));
+    }
+    let scenes = previz
+        .get_mut("scenes")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| PlanError::new("planning_unavailable", "The previz document is invalid"))?;
+    scenes.insert(scene.to_string(), set.clone());
+    Ok(set)
+}
+
+fn strip_kept(value: &Value) -> Value {
+    match value {
+        Value::Object(object) => {
+            let mut out = object.clone();
+            out.remove("kept");
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
+pub fn previz_review(
+    previz: &mut Value,
+    plan: &mut Value,
+    proposal_id: Option<&str>,
+    action: &str,
+) -> Result<(String, Vec<String>), PlanError> {
+    let mut proposals = previz
+        .get("proposals")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let index = proposals
+        .iter()
+        .enumerate()
+        .filter(|(_, proposal)| proposal.get("state").and_then(Value::as_str) == Some("open"))
+        .filter(|(_, proposal)| {
+            proposal_id.is_none_or(|id| proposal.get("id").and_then(Value::as_str) == Some(id))
+        })
+        .map(|(index, _)| index)
+        .next_back()
+        .ok_or_else(|| PlanError::new("proposal_unknown", "No open change with that id."))?;
+    let proposal = proposals[index].clone();
+    let scene = proposal
+        .get("scene")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let mut restored = Vec::new();
+    if action == "undo" {
+        let current_set = previz
+            .get("scenes")
+            .and_then(|value| value.get(&scene))
+            .cloned()
+            .unwrap_or_else(default_previz_set);
+        if let Some(after_set) = proposal
+            .get("after")
+            .and_then(|value| value.get("set"))
+            .filter(|value| !value.is_null())
+        {
+            if strip_kept(&current_set) != strip_kept(after_set) {
+                return Err(PlanError::new(
+                    "proposal_conflict",
+                    "The set changed since this proposal; nothing was undone.",
+                ));
+            }
+        }
+        if let Some(after_cameras) = proposal
+            .get("after")
+            .and_then(|value| value.get("cameras"))
+            .and_then(Value::as_object)
+        {
+            for (shot, camera) in after_cameras {
+                let current = plan
+                    .get("shots")
+                    .and_then(|value| value.get(shot))
+                    .and_then(|record| record.get("camera"))
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                if current != *camera {
+                    return Err(PlanError::new(
+                        "proposal_conflict",
+                        "A camera changed since this proposal; nothing was undone.",
+                    ));
+                }
+            }
+        }
+        let before = proposal.get("before").cloned().unwrap_or_else(|| json!({}));
+        let before_set = before.get("set").filter(|value| !value.is_null()).cloned();
+        if let Some(before_set) = before_set {
+            let kept = current_set
+                .get("kept")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let mut set = before_set;
+            set["kept"] = kept;
+            if let Some(scenes) = previz.get_mut("scenes").and_then(Value::as_object_mut) {
+                scenes.insert(scene.clone(), set);
+            }
+        } else if let Some(scenes) = previz.get_mut("scenes").and_then(Value::as_object_mut) {
+            scenes.remove(&scene);
+        }
+        if let Some(before_cameras) = before.get("cameras").and_then(Value::as_object) {
+            for (shot, camera) in before_cameras {
+                if let Some(record) = plan
+                    .get_mut("shots")
+                    .and_then(Value::as_object_mut)
+                    .and_then(|shots| shots.get_mut(shot))
+                {
+                    record["camera"] = camera.clone();
+                    if let Some(lens) = camera.get("lens_mm") {
+                        record["details"]["lens"] = lens.clone();
+                    }
+                }
+                restored.push(shot.clone());
+            }
+        }
+        proposals[index]["state"] = Value::String("undone".to_string());
+    } else {
+        proposals[index]["state"] = Value::String("dismissed".to_string());
+    }
+    previz["proposals"] = Value::Array(proposals);
+    Ok((
+        proposal
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        restored,
+    ))
 }

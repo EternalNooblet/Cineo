@@ -315,6 +315,12 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             "/projects/image-producer/picture",
             post(projects_image_picture),
         )
+        .route("/projects/elements/read", post(projects_elements_read))
+        .route("/projects/elements/write", post(projects_elements_write))
+        .route("/projects/previz/write", post(projects_previz_write))
+        .route("/projects/previz/camera", post(projects_previz_camera))
+        .route("/projects/previz/figure", post(projects_previz_figure))
+        .route("/projects/previz/review", post(projects_previz_review))
         .route("/projects/shot-plan/read", post(projects_shot_plan_read))
         .route("/projects/shot-plan/write", post(projects_shot_plan_write))
         .route("/projects/previz/read", post(projects_previz_read))
@@ -2451,6 +2457,525 @@ async fn projects_previz_block(
         "cameras_added": cameras
     }))
     .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ElementsReadBody {
+    project_ref: ProjectReferenceBody,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ElementsWriteBody {
+    project_ref: ProjectReferenceBody,
+    expected_revision: u64,
+    #[serde(default)]
+    changes: Vec<Value>,
+    #[serde(default)]
+    remove: Vec<String>,
+}
+
+fn script_state_for(
+    state: &AppState,
+    reference: &ProjectReferenceBody,
+    directory: &Path,
+) -> Option<Value> {
+    cineo_store::project::read_script(
+        &state.layout.home,
+        &reference.project_id,
+        Some(directory.to_string_lossy().as_ref()),
+        "structured",
+    )
+    .ok()
+    .filter(|script| script.get("exists").and_then(Value::as_bool) == Some(true))
+    .and_then(|script| script.get("state").cloned())
+}
+
+fn previz_out(previz: &Value, plan: &Value, scene: Option<&str>) -> Value {
+    let public = cineo_plan::public_previz(previz, scene);
+    json!({
+        "ok": true,
+        "reason_code": null,
+        "message": null,
+        "schema": public["schema"],
+        "revision": public["revision"],
+        "scenes": public["scenes"],
+        "proposals": public["proposals"],
+        "conventions": public["conventions"],
+        "cameras": cineo_plan::cameras_public(plan),
+        "shot_plan_revision": plan.get("revision").and_then(Value::as_u64).unwrap_or(0)
+    })
+}
+
+async fn projects_elements_read(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ElementsReadBody>,
+) -> Response {
+    let directory = match planning_directory(&state, &body.project_ref) {
+        Ok(directory) => directory,
+        Err(error) => return planning_error(&error.code, &error.message),
+    };
+    let _guard = PLANNING_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut document = match load_planning(
+        &directory,
+        "elements.json",
+        cineo_plan::empty_elements(),
+        "studio.elements/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The elements are unavailable."),
+    };
+    let mut seeded = 0;
+    if let Some(script) = script_state_for(&state, &body.project_ref, &directory) {
+        let characters = cineo_plan::script_characters(&script);
+        let places = cineo_plan::script_places(&script);
+        seeded = cineo_plan::seed_elements(&mut document, &characters, &places);
+    }
+    if seeded > 0 {
+        let revision = document
+            .get("revision")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        document["revision"] = Value::from(revision + 1);
+        if let Err(code) = save_planning(&directory, "elements.json", &document) {
+            return planning_error(&code, "The elements could not be saved.");
+        }
+    }
+    let public = cineo_plan::public_elements(&document);
+    Json(json!({
+        "ok": true,
+        "reason_code": null,
+        "message": null,
+        "seeded": seeded,
+        "schema": public["schema"],
+        "revision": public["revision"],
+        "kinds": public["kinds"],
+        "elements": public["elements"]
+    }))
+    .into_response()
+}
+
+async fn projects_elements_write(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ElementsWriteBody>,
+) -> Response {
+    if body.changes.len() > 200 || body.remove.len() > 200 {
+        return planning_error("elements_invalid", "Too many element changes.");
+    }
+    let directory = match planning_directory(&state, &body.project_ref) {
+        Ok(directory) => directory,
+        Err(error) => return planning_error(&error.code, &error.message),
+    };
+    let _guard = PLANNING_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut document = match load_planning(
+        &directory,
+        "elements.json",
+        cineo_plan::empty_elements(),
+        "studio.elements/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The elements are unavailable."),
+    };
+    let revision = document
+        .get("revision")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if revision != body.expected_revision {
+        return Json(json!({
+            "ok": false,
+            "reason_code": "elements_conflict",
+            "message": "The elements changed meanwhile.",
+            "revision": revision
+        }))
+        .into_response();
+    }
+    let plan = match load_planning(
+        &directory,
+        "shot-plan.json",
+        cineo_plan::empty_shot_plan(),
+        "studio.shot-plan/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The plan is unavailable."),
+    };
+    let in_use = cineo_plan::elements_in_use(&plan);
+    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let touched = match cineo_plan::apply_elements(
+        &mut document,
+        &body.changes,
+        &body.remove,
+        &in_use,
+        "artist",
+        &at,
+    ) {
+        Ok(touched) => touched,
+        Err(error) => return planning_error(&error.code, &error.message),
+    };
+    document["revision"] = Value::from(revision + 1);
+    if let Err(code) = save_planning(&directory, "elements.json", &document) {
+        return planning_error(&code, "The elements could not be saved.");
+    }
+    let public = cineo_plan::public_elements(&document);
+    Json(json!({
+        "ok": true,
+        "reason_code": null,
+        "message": null,
+        "touched": touched,
+        "schema": public["schema"],
+        "revision": public["revision"],
+        "kinds": public["kinds"],
+        "elements": public["elements"]
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrevizWriteBody {
+    project_ref: ProjectReferenceBody,
+    expected_revision: u64,
+    scene: String,
+    set: Value,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrevizCameraBody {
+    project_ref: ProjectReferenceBody,
+    shot: String,
+    camera: Value,
+    #[serde(default)]
+    expected_revision: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrevizFigureBody {
+    project_ref: ProjectReferenceBody,
+    scene: String,
+    figure: Value,
+    #[serde(default)]
+    shot: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrevizReviewBody {
+    project_ref: ProjectReferenceBody,
+    action: String,
+    #[serde(default)]
+    proposal: Option<String>,
+}
+
+async fn projects_previz_write(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<PrevizWriteBody>,
+) -> Response {
+    let directory = match planning_directory(&state, &body.project_ref) {
+        Ok(directory) => directory,
+        Err(error) => return planning_error(&error.code, &error.message),
+    };
+    let _guard = PLANNING_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut previz = match load_planning(
+        &directory,
+        "previz.json",
+        cineo_plan::empty_previz(),
+        "studio.previz/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The previz set is unavailable."),
+    };
+    let revision = previz.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    if revision != body.expected_revision {
+        return Json(json!({
+            "ok": false,
+            "reason_code": "previz_conflict",
+            "message": "The previz set changed meanwhile.",
+            "revision": revision
+        }))
+        .into_response();
+    }
+    if let Err(error) = cineo_plan::apply_previz_set(&mut previz, &body.scene, &body.set) {
+        return planning_error(&error.code, &error.message);
+    }
+    previz["revision"] = Value::from(revision + 1);
+    if let Err(code) = save_planning(&directory, "previz.json", &previz) {
+        return planning_error(&code, "The previz set could not be saved.");
+    }
+    let plan = match load_planning(
+        &directory,
+        "shot-plan.json",
+        cineo_plan::empty_shot_plan(),
+        "studio.shot-plan/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The plan is unavailable."),
+    };
+    let mut answer = previz_out(&previz, &plan, Some(&body.scene));
+    answer["proposal"] = Value::Null;
+    Json(answer).into_response()
+}
+
+async fn projects_previz_camera(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<PrevizCameraBody>,
+) -> Response {
+    if !body.shot.starts_with("sh-")
+        || body.shot.len() != 11
+        || !body.shot[3..].bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return planning_error("shot_invalid", "A shot id is sh-<8 hex>.");
+    }
+    let Some(expected_revision) = body.expected_revision else {
+        return planning_error("revision_required", "Give expected_revision.");
+    };
+    let directory = match planning_directory(&state, &body.project_ref) {
+        Ok(directory) => directory,
+        Err(error) => return planning_error(&error.code, &error.message),
+    };
+    let _guard = PLANNING_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut plan = match load_planning(
+        &directory,
+        "shot-plan.json",
+        cineo_plan::empty_shot_plan(),
+        "studio.shot-plan/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The plan is unavailable."),
+    };
+    let revision = plan.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    if revision != expected_revision {
+        return Json(json!({
+            "ok": false,
+            "reason_code": "previz_conflict",
+            "message": "The shot's camera changed meanwhile; nothing was saved.",
+            "shot_plan_revision": revision
+        }))
+        .into_response();
+    }
+    let change = json!({"shot": body.shot, "camera": body.camera});
+    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    if let Err(error) = cineo_plan::apply_shot_plan(&mut plan, &[change], None, "artist", &at) {
+        return planning_error(&error.code, &error.message);
+    }
+    plan["revision"] = Value::from(revision + 1);
+    if let Err(code) = save_planning(&directory, "shot-plan.json", &plan) {
+        return planning_error(&code, "The plan could not be saved.");
+    }
+    let previz = match load_planning(
+        &directory,
+        "previz.json",
+        cineo_plan::empty_previz(),
+        "studio.previz/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The previz set is unavailable."),
+    };
+    let scene = script_state_for(&state, &body.project_ref, &directory).and_then(|script| {
+        script
+            .get("scenes")
+            .and_then(Value::as_object)
+            .and_then(|scenes| {
+                scenes.iter().find_map(|(scene, value)| {
+                    value
+                        .get("shots")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .any(|shot| shot.as_str() == Some(body.shot.as_str()))
+                        .then(|| scene.clone())
+                })
+            })
+    });
+    let mut answer = previz_out(&previz, &plan, scene.as_deref());
+    answer["proposal"] = Value::Null;
+    Json(answer).into_response()
+}
+
+async fn projects_previz_figure(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<PrevizFigureBody>,
+) -> Response {
+    let directory = match planning_directory(&state, &body.project_ref) {
+        Ok(directory) => directory,
+        Err(error) => return planning_error(&error.code, &error.message),
+    };
+    let _guard = PLANNING_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut previz = match load_planning(
+        &directory,
+        "previz.json",
+        cineo_plan::empty_previz(),
+        "studio.previz/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The previz set is unavailable."),
+    };
+    let revision = previz.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    let patch = if let Some(shot) = body.shot.as_deref() {
+        if shot.len() != 11
+            || !shot.starts_with("sh-")
+            || !shot[3..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return planning_error("shot_invalid", "A shot id is sh-<8 hex>.");
+        }
+        let figure_id = body.figure.get("id").and_then(Value::as_str).unwrap_or("");
+        let existing = previz
+            .get("scenes")
+            .and_then(|value| value.get(&body.scene))
+            .and_then(|set| set.get("figures"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|figure| figure.get("id").and_then(Value::as_str) == Some(figure_id));
+        if !existing {
+            return planning_error(
+                "figure_unknown",
+                "A per-shot placement names a scene figure.",
+            );
+        }
+        let mut override_ = body.figure.clone();
+        if let Some(object) = override_.as_object_mut() {
+            object.remove("id");
+        }
+        json!({"overrides": {shot: {figure_id: override_}}})
+    } else {
+        let mut figures = previz
+            .get("scenes")
+            .and_then(|value| value.get(&body.scene))
+            .and_then(|set| set.get("figures"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let id = body.figure.get("id").and_then(Value::as_str);
+        if let Some(id) = id {
+            if let Some(index) = figures
+                .iter()
+                .position(|figure| figure.get("id").and_then(Value::as_str) == Some(id))
+            {
+                figures[index] = body.figure.clone();
+            } else {
+                return planning_error("figure_unknown", "No figure with that id in the scene.");
+            }
+        } else {
+            figures.push(body.figure.clone());
+        }
+        json!({"figures": figures})
+    };
+    if let Err(error) = cineo_plan::apply_previz_set(&mut previz, &body.scene, &patch) {
+        return planning_error(&error.code, &error.message);
+    }
+    previz["revision"] = Value::from(revision + 1);
+    if let Err(code) = save_planning(&directory, "previz.json", &previz) {
+        return planning_error(&code, "The previz set could not be saved.");
+    }
+    let plan = match load_planning(
+        &directory,
+        "shot-plan.json",
+        cineo_plan::empty_shot_plan(),
+        "studio.shot-plan/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The plan is unavailable."),
+    };
+    let mut answer = previz_out(&previz, &plan, Some(&body.scene));
+    answer["proposal"] = Value::Null;
+    Json(answer).into_response()
+}
+
+async fn projects_previz_review(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<PrevizReviewBody>,
+) -> Response {
+    if !["undo", "dismiss"].contains(&body.action.as_str()) {
+        return planning_error("action_invalid", "action is undo or dismiss.");
+    }
+    let directory = match planning_directory(&state, &body.project_ref) {
+        Ok(directory) => directory,
+        Err(error) => return planning_error(&error.code, &error.message),
+    };
+    let _guard = PLANNING_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut previz = match load_planning(
+        &directory,
+        "previz.json",
+        cineo_plan::empty_previz(),
+        "studio.previz/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The previz set is unavailable."),
+    };
+    let mut plan = match load_planning(
+        &directory,
+        "shot-plan.json",
+        cineo_plan::empty_shot_plan(),
+        "studio.shot-plan/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The plan is unavailable."),
+    };
+    let scene = previz
+        .get("proposals")
+        .and_then(Value::as_array)
+        .and_then(|proposals| {
+            proposals.iter().rfind(|proposal| {
+                proposal.get("state").and_then(Value::as_str) == Some("open")
+                    && body
+                        .proposal
+                        .as_deref()
+                        .is_none_or(|id| proposal.get("id").and_then(Value::as_str) == Some(id))
+            })
+        })
+        .and_then(|proposal| {
+            proposal
+                .get("scene")
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+        });
+    let (proposal_id, restored) = match cineo_plan::previz_review(
+        &mut previz,
+        &mut plan,
+        body.proposal.as_deref(),
+        &body.action,
+    ) {
+        Ok(result) => result,
+        Err(error) => return planning_error(&error.code, &error.message),
+    };
+    let previz_revision = previz.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    previz["revision"] = Value::from(previz_revision + 1);
+    if !restored.is_empty() {
+        let plan_revision = plan.get("revision").and_then(Value::as_u64).unwrap_or(0);
+        plan["revision"] = Value::from(plan_revision + 1);
+        if let Err(code) = save_planning(&directory, "shot-plan.json", &plan) {
+            return planning_error(&code, "The plan could not be saved.");
+        }
+    }
+    if let Err(code) = save_planning(&directory, "previz.json", &previz) {
+        return planning_error(&code, "The previz set could not be saved.");
+    }
+    let mut answer = previz_out(&previz, &plan, scene.as_deref());
+    answer["proposal"] = Value::String(proposal_id);
+    answer["state"] = Value::String(
+        if body.action == "undo" {
+            "undone"
+        } else {
+            "dismissed"
+        }
+        .to_string(),
+    );
+    answer["restored"] = json!(restored);
+    Json(answer).into_response()
 }
 
 #[derive(Debug, Deserialize)]
