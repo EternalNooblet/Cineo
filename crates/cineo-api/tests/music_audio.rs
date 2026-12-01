@@ -571,6 +571,20 @@ async fn map_preview_and_resolve_use_imported_evidence() {
     let (_, value) = post_json(
         &app,
         &cookie,
+        "/api/music/map/preview",
+        json!({
+            "track_sha256": sha,
+            "evidence_id": evidence_id,
+            "value": {"tempo": {"mode": "fixed", "bpm": 10}}
+        }),
+    )
+    .await;
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["reason_code"], "invalid_music_interpretation");
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
         "/api/music/map/resolve",
         json!({"track_sha256": sha, "evidence_id": evidence_id}),
     )
@@ -1065,6 +1079,35 @@ async fn music_generation_catalog_and_takes_ledger() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(value["error"]["code"], "unknown_target");
 
+    let request = json!({
+        "project_ref": reference,
+        "target_id": "sa3-small-music-v1",
+        "values": {"prompt": "a warm string loop"},
+        "count": 2,
+        "seeds": [1, 2],
+        "request_id": "music-request-1"
+    });
+    let (status, first) =
+        post_json(&app, &cookie, "/api/music/gen/generate", request.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, replay) = post_json(&app, &cookie, "/api/music/gen/generate", request).await;
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["takes"], first["takes"]);
+    let (status, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/gen/generate",
+        json!({
+            "project_ref": reference,
+            "target_id": "sa3-small-music-v1",
+            "values": {"prompt": "another loop"},
+            "request_id": "music-request-1"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(value["error"]["code"], "request_id_reused");
+
     let (status, value) = post_json(
         &app,
         &cookie,
@@ -1092,12 +1135,13 @@ async fn music_generation_catalog_and_takes_ledger() {
         json!({"project_ref": reference}),
     )
     .await;
-    assert_eq!(value["takes"].as_array().unwrap().len(), 2);
-    assert_eq!(value["takes"][0]["code"], "take_failed");
-    assert_eq!(
-        value["takes"][0]["error"],
-        "The local engine is not running"
-    );
+    assert_eq!(value["takes"].as_array().unwrap().len(), 4);
+    assert!(value["takes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|take| take["code"] == "take_failed"
+            && take["error"] == "The local engine is not running"));
 }
 
 #[tokio::test]

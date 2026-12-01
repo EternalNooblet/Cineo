@@ -494,6 +494,8 @@ pub struct GenerateRequest {
     pub count: usize,
     pub seeds: Option<Vec<i64>>,
     pub notes_from: Option<String>,
+    pub request_id: Option<String>,
+    pub request_digest: Option<String>,
 }
 
 pub fn generate(
@@ -513,6 +515,19 @@ pub fn generate(
         )
     })?;
     let state = read_state(&state_dir, &request.project_id)?;
+    if let (Some(request_id), Some(digest)) = (&request.request_id, &request.request_digest) {
+        if let Some(kept) = state["requests"].get(request_id) {
+            if kept.get("digest").and_then(Value::as_str) != Some(digest.as_str()) {
+                return Err(fail(
+                    "request_id_reused",
+                    "This request_id already made another batch",
+                ));
+            }
+            let mut answer = kept["answer"].clone();
+            answer["replayed"] = Value::Bool(true);
+            return Ok(answer);
+        }
+    }
     if let Some(notes_from) = &request.notes_from {
         if engine != "yue2" {
             return Err(fail(
@@ -628,8 +643,7 @@ pub fn generate(
         takes.insert(id.clone(), row.clone());
     }
     body["takes"] = Value::Object(takes);
-    write_state(&state_dir, &request.project_id, &body)?;
-    let answer = json!({
+    let mut answer = json!({
         "target_id": manifest["id"],
         "stages": stages,
         "takes": planned,
@@ -637,6 +651,27 @@ pub fn generate(
         "warnings": first_warnings,
         "replayed": false
     });
+    if let (Some(request_id), Some(digest)) = (&request.request_id, &request.request_digest) {
+        let mut requests = body["requests"].as_object().cloned().unwrap_or_default();
+        requests.insert(
+            request_id.clone(),
+            json!({"digest": digest, "answer": answer, "at": now}),
+        );
+        let mut ordered: Vec<(String, Value)> = requests.into_iter().collect();
+        ordered.sort_by(|left, right| {
+            left.1["at"]
+                .as_f64()
+                .unwrap_or(0.0)
+                .partial_cmp(&right.1["at"].as_f64().unwrap_or(0.0))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        if ordered.len() > 64 {
+            ordered.drain(0..ordered.len() - 64);
+        }
+        body["requests"] = Value::Object(ordered.into_iter().collect());
+        answer["replayed"] = Value::Bool(false);
+    }
+    write_state(&state_dir, &request.project_id, &body)?;
     let project_id = request.project_id.clone();
     let ids: Vec<String> = rows.keys().cloned().collect();
     let state_dir_for_worker = state_dir.clone();
