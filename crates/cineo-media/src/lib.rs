@@ -1,0 +1,321 @@
+//! Imported pictures: decode once, store the PNG by content, keep a small index
+//! for the Media feed and the picture/picture-stream routes.
+
+use std::fs;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use image::codecs::jpeg::JpegEncoder;
+use image::{DynamicImage, ExtendedColorType, ImageFormat};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+const INDEX_SCHEMA: &str = "cineo.image-jobs/1";
+const TARGET_ID: &str = "filmsuite-import-v1";
+const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_DIMENSION: u32 = 16_384;
+const MAX_PIXELS: u64 = 67_108_864;
+
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct MediaError {
+    pub code: String,
+    pub message: String,
+}
+
+impl MediaError {
+    pub fn new(code: &str, message: &str) -> Self {
+        Self {
+            code: code.to_string(),
+            message: message.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImageJob {
+    pub image_producer_job_id: String,
+    pub owner_scope: String,
+    pub operation_id: String,
+    pub source_sha256: String,
+    pub picture_sha256: String,
+    pub file_name: String,
+    pub width: u32,
+    pub height: u32,
+    pub source_format: String,
+    pub bit_depth: u8,
+    pub alpha: bool,
+    pub created_at: f64,
+    pub target_id: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Index {
+    #[serde(default)]
+    schema: String,
+    #[serde(default)]
+    jobs: Vec<ImageJob>,
+}
+
+fn state_root(home: &Path) -> PathBuf {
+    home.join("plugin-data").join("cineo")
+}
+
+fn index_path(home: &Path) -> PathBuf {
+    state_root(home).join("image-jobs.json")
+}
+
+fn picture_path(home: &Path, sha: &str) -> PathBuf {
+    state_root(home).join("images").join(format!("{sha}.png"))
+}
+
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn read_index(home: &Path) -> Index {
+    fs::read_to_string(index_path(home))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Index>(&text).ok())
+        .filter(|index| index.schema == INDEX_SCHEMA || index.schema.is_empty())
+        .unwrap_or_default()
+}
+
+fn write_index(home: &Path, mut index: Index) -> Result<(), MediaError> {
+    if index.schema.is_empty() {
+        index.schema = INDEX_SCHEMA.to_string();
+    }
+    let path = index_path(home);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|_| {
+            MediaError::new("picture_unavailable", "The picture index is unavailable")
+        })?;
+    }
+    let bytes = serde_json::to_vec(&index)
+        .map_err(|_| MediaError::new("picture_unavailable", "The picture index is unavailable"))?;
+    crate::atomic_write(&path, &bytes).map_err(|_| {
+        MediaError::new(
+            "picture_unavailable",
+            "The picture index could not be saved",
+        )
+    })
+}
+
+pub(crate) fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    static TEMP: AtomicU64 = AtomicU64::new(0);
+    let temporary = parent.join(format!(
+        ".cineo-{:016x}.tmp",
+        (std::process::id() as u64) << 32 ^ TEMP.fetch_add(1, Ordering::Relaxed) ^ epoch_nanos()
+    ));
+    fs::write(&temporary, data)?;
+    match fs::rename(&temporary, path) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let _ = fs::remove_file(&temporary);
+            Err(error)
+        }
+    }
+}
+
+fn epoch_nanos() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.subsec_nanos() as u64)
+        .unwrap_or(0)
+}
+
+fn epoch_seconds() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+fn digest(data: &[u8]) -> String {
+    hex::encode(Sha256::digest(data))
+}
+
+fn source_format(format: ImageFormat) -> Option<&'static str> {
+    match format {
+        ImageFormat::Png => Some("PNG"),
+        ImageFormat::Jpeg => Some("JPEG"),
+        ImageFormat::WebP => Some("WEBP"),
+        ImageFormat::Tiff => Some("TIFF"),
+        _ => None,
+    }
+}
+
+fn bit_depth(image: &DynamicImage) -> u8 {
+    use image::ColorType;
+    match image.color() {
+        ColorType::L16 | ColorType::La16 | ColorType::Rgb16 | ColorType::Rgba16 => 16,
+        _ => 8,
+    }
+}
+
+fn clean_file_name(value: &str) -> String {
+    let name = value
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(value)
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(255)
+        .collect::<String>();
+    if name.is_empty() {
+        "Pasted picture".to_string()
+    } else {
+        name
+    }
+}
+
+pub fn import_image(
+    home: &Path,
+    owner_scope: &str,
+    operation_id: &str,
+    data: &[u8],
+    file_name: &str,
+) -> Result<(ImageJob, bool), MediaError> {
+    if data.is_empty() {
+        return Err(MediaError::new(
+            "not_a_picture",
+            "The file is not a picture Continuo can open (PNG, JPEG, WebP or TIFF)",
+        ));
+    }
+    if data.len() > MAX_SOURCE_BYTES {
+        return Err(MediaError::new(
+            "picture_too_large",
+            "The file is too large to import (over 64 MB)",
+        ));
+    }
+    let source_sha256 = digest(data);
+    let key = format!("import:{owner_scope}:{source_sha256}");
+    let job_id = format!("imgjob_{}", &digest(key.as_bytes())[..32]);
+    let _guard = lock();
+    let mut index = read_index(home);
+    if let Some(existing) = index
+        .jobs
+        .iter()
+        .find(|job| job.owner_scope == owner_scope && job.source_sha256 == source_sha256)
+    {
+        return Ok((existing.clone(), true));
+    }
+    let format = image::guess_format(data).map_err(|_| {
+        MediaError::new(
+            "not_a_picture",
+            "The file is not a picture Continuo can open (PNG, JPEG, WebP or TIFF)",
+        )
+    })?;
+    let source_format = source_format(format).ok_or_else(|| {
+        MediaError::new(
+            "not_a_picture",
+            "The file is not a picture Continuo can open (PNG, JPEG, WebP or TIFF)",
+        )
+    })?;
+    let decoded = image::load_from_memory_with_format(data, format).map_err(|_| {
+        MediaError::new(
+            "not_a_picture",
+            "The file is not a picture Continuo can open (PNG, JPEG, WebP or TIFF)",
+        )
+    })?;
+    let (width, height) = (decoded.width(), decoded.height());
+    if width == 0 || height == 0 {
+        return Err(MediaError::new(
+            "not_a_picture",
+            "The file is not a picture Continuo can open (PNG, JPEG, WebP or TIFF)",
+        ));
+    }
+    if width > MAX_DIMENSION
+        || height > MAX_DIMENSION
+        || u64::from(width) * u64::from(height) > MAX_PIXELS
+    {
+        return Err(MediaError::new(
+            "picture_too_large",
+            "The picture has too many pixels to import",
+        ));
+    }
+    let mut png = Cursor::new(Vec::new());
+    decoded
+        .write_to(&mut png, ImageFormat::Png)
+        .map_err(|_| MediaError::new("not_a_picture", "The picture could not be imported"))?;
+    let png = png.into_inner();
+    let picture_sha256 = digest(&png);
+    let picture = picture_path(home, &picture_sha256);
+    if !picture.is_file() {
+        atomic_write(&picture, &png).map_err(|_| {
+            MediaError::new("picture_unavailable", "The picture could not be saved")
+        })?;
+    }
+    let job = ImageJob {
+        image_producer_job_id: job_id,
+        owner_scope: owner_scope.to_string(),
+        operation_id: operation_id.to_string(),
+        source_sha256,
+        picture_sha256,
+        file_name: clean_file_name(file_name),
+        width,
+        height,
+        source_format: source_format.to_string(),
+        bit_depth: bit_depth(&decoded),
+        alpha: decoded.color().has_alpha(),
+        created_at: epoch_seconds(),
+        target_id: TARGET_ID.to_string(),
+    };
+    index.jobs.push(job.clone());
+    write_index(home, index)?;
+    Ok((job, false))
+}
+
+pub fn list_images(home: &Path, owner_scope: &str) -> Vec<ImageJob> {
+    let _guard = lock();
+    let mut jobs: Vec<ImageJob> = read_index(home)
+        .jobs
+        .into_iter()
+        .filter(|job| job.owner_scope == owner_scope)
+        .collect();
+    jobs.sort_by(|left, right| {
+        right
+            .created_at
+            .partial_cmp(&left.created_at)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| left.image_producer_job_id.cmp(&right.image_producer_job_id))
+    });
+    jobs
+}
+
+pub fn get_job(home: &Path, job_id: &str) -> Option<ImageJob> {
+    let _guard = lock();
+    read_index(home)
+        .jobs
+        .into_iter()
+        .find(|job| job.image_producer_job_id == job_id)
+}
+
+pub fn read_picture(home: &Path, job_id: &str) -> Option<Vec<u8>> {
+    let job = get_job(home, job_id)?;
+    fs::read(picture_path(home, &job.picture_sha256)).ok()
+}
+
+pub fn thumbnail(home: &Path, job_id: &str, size: u32, quality: u8) -> Option<Vec<u8>> {
+    let bytes = read_picture(home, job_id)?;
+    let image = image::load_from_memory_with_format(&bytes, ImageFormat::Png).ok()?;
+    let thumb = image.thumbnail(size.max(1), size.max(1)).to_rgb8();
+    let mut out = Vec::new();
+    let mut encoder = JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100));
+    encoder
+        .encode(
+            thumb.as_raw(),
+            thumb.width(),
+            thumb.height(),
+            ExtendedColorType::Rgb8,
+        )
+        .ok()?;
+    Some(out)
+}

@@ -972,15 +972,12 @@ async fn sample_open_builds_a_project_with_script_timeline_and_music() {
     assert_eq!(value["sample"]["clips"], 6);
     assert_eq!(value["sample"]["music"], 1);
     assert_eq!(value["sample"]["timeline_revision"], 2);
+    assert_eq!(value["sample"]["storyboard"], 6);
     let project_id = value["project"]["project_id"].as_str().unwrap();
 
     let target = parent.path().join("Sample film");
     assert_eq!(std::fs::read_dir(target.join("clips")).unwrap().count(), 6);
     assert!(target.join("sound/harbour-pad.mp3").is_file());
-    assert_eq!(
-        std::fs::read_dir(target.join("pictures")).unwrap().count(),
-        6
-    );
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(target.join("project.json")).unwrap()).unwrap();
     assert_eq!(manifest["approved_roots"], serde_json::json!(["."]));
@@ -1062,6 +1059,174 @@ async fn sample_open_builds_a_project_with_script_timeline_and_music() {
         timeline["state"]["timelines"][0]["tracks"][3]["items"][0]["duration_frames"],
         576
     );
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/api/projects/{project_id}/media?limit=6"))
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let media: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(media["ok"], true);
+    let items = media["data"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 6);
+    assert!(items.iter().all(|item| item["kind"] == "image"));
+    assert!(items
+        .iter()
+        .all(|item| item["item_id"].as_str().unwrap().starts_with("imgjob_")));
+    let thumb_url = items[0]["thumb_url"].as_str().unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", thumb_url)
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get(header::CONTENT_TYPE).unwrap(),
+        "image/jpeg"
+    );
+    let thumb = response.into_body().collect().await.unwrap().to_bytes();
+    assert!(thumb.starts_with(&[0xff, 0xd8]));
+    let stream_url = items[0]["stream_url"].as_str().unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", stream_url)
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get(header::CONTENT_TYPE).unwrap(),
+        "image/png"
+    );
+    let picture = response.into_body().collect().await.unwrap().to_bytes();
+    assert!(picture.starts_with(b"\x89PNG"));
+    assert!(!stream_url.contains(parent.path().to_str().unwrap()));
+    let response = app
+        .clone()
+        .oneshot(
+            request("HEAD", stream_url)
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+            > 0
+    );
+    let response = app
+        .clone()
+        .oneshot(
+            request(
+                "GET",
+                "/media/stream?ref=imgjob_00000000000000000000000000000000",
+            )
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let imported = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGM8IafBwMDAxAAGAA1yARJBWiM1AAAAAElFTkSuQmCC";
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/image-producer/import")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.image-import-request/1",
+                        "owner_scope": format!("film_owner:{project_id}"),
+                        "operation_id": "imgop_0123456789abcdef0123456789abcdef",
+                        "data_b64": imported,
+                        "file_name": "extra.png"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let imported_value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(imported_value["state"], "published");
+    assert_eq!(imported_value["width"], 2);
+    assert_eq!(imported_value["height"], 2);
+    let job_id = imported_value["image_producer_job_id"].as_str().unwrap();
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/image-producer/picture")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.image-producer-operation/1",
+                        "kind": "image_producer_picture",
+                        "owner_scope": format!("film_owner:{project_id}"),
+                        "image_producer_job_id": job_id
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let picture_value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(picture_value["mime_type"], "image/png");
+    assert!(picture_value["data_base64"]
+        .as_str()
+        .unwrap()
+        .starts_with("iVBORw0KGgo"));
+    assert_eq!(picture_value["sha256"].as_str().unwrap().len(), 64);
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/api/projects/{project_id}/media?limit=10"))
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let media: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(media["data"]["items"].as_array().unwrap().len(), 7);
 
     let response = app
         .oneshot(

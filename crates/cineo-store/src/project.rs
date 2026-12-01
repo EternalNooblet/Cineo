@@ -899,9 +899,39 @@ fn build_sample(
         let digest = hex::encode(Sha256::digest(fs::read(&destination).unwrap_or_default()));
         music = Some((frames, sample_rate, channels, digest));
     }
-    for shot in &shots {
+    let mut storyboard = 0_usize;
+    for (index, shot) in shots.iter().enumerate() {
         let rel = shot.get("picture").and_then(Value::as_str).unwrap_or("");
-        if !rel.is_empty() {
+        if rel.is_empty() {
+            continue;
+        }
+        let data = match fs::read(source.join(rel)) {
+            Ok(data) => data,
+            Err(_) => {
+                let _ = copy_sample_file(source, target, rel);
+                continue;
+            }
+        };
+        let operation = format!("{project_id}|sample|{index}");
+        let operation_id = format!(
+            "imgop_{}",
+            &hex::encode(Sha256::digest(operation.as_bytes()))[..32]
+        );
+        let file_name = Path::new(rel)
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or(rel);
+        if cineo_media::import_image(
+            home,
+            &format!("film_owner:{project_id}"),
+            &operation_id,
+            &data,
+            file_name,
+        )
+        .is_ok()
+        {
+            storyboard += 1;
+        } else {
             let _ = copy_sample_file(source, target, rel);
         }
     }
@@ -987,7 +1017,10 @@ fn build_sample(
             "scenes": scenes,
             "clips": shots.len(),
             "music": if music_rel.is_empty() { 0 } else { 1 },
-            "timeline_revision": revision
+            "timeline_revision": revision,
+            "shots": 0,
+            "storyboard": storyboard,
+            "previz_cameras": 0
         }
     }))
 }

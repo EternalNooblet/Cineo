@@ -4,6 +4,26 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.0] - 2026-12-01
+
+### Added
+
+- Rust picture import (`/api/projects/image-producer/import`), picture readback,
+  the project Media feed (`/api/projects/{id}/media`), image streaming and
+  thumbnails for imported pictures.
+- The sample route now imports its six storyboard pictures into the Rust image
+  ledger, so the sample Media page lists and streams them.
+- A `cineo-media` crate storing normalized PNGs by content hash and a JSON job
+  index scoped by owner.
+- Tests for sample media listing, thumbnail/stream bytes, HEAD and image
+  import/readback through the API.
+
+### Notes
+
+- The Rust Media feed lists Rust-imported pictures only. Generated image jobs
+  and video/audio takes remain in Python's ledgers; those refs and
+  `/api/media/feed` still proxy. Shot plan and previz are not seeded yet.
+
 ## [0.17.0] - 2026-12-01
 
 ### Added

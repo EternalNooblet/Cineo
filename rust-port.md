@@ -1,12 +1,13 @@
 # Rust port plan
 
 Status: Phase 0, Phase 1 and the project lifecycle slice are implemented in
-Cineo 0.17.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
+Cineo 0.18.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
 runtime, approved folders, project create/open/state, recent projects, timeline
 reads/writes/apply, script reads/writes/revisions and scene operations, sample
-project copy, and a generic ComfyUI manifest compiler. Unported routes proxy to
-the Python reference through `CINEO_PYTHON_URL`. Media, shot plan, previz and
-generation still proxy.
+project copy, picture import and the project image feed, and a generic ComfyUI
+manifest compiler. Unported routes proxy to the Python reference through
+`CINEO_PYTHON_URL`. Video/audio media ledgers, shot plan, previz and generation
+still proxy.
 
 Goal: replace the Python backend with one Rust binary while keeping the web app,
 the HTTP API, the MCP surface and the on-disk project format unchanged.

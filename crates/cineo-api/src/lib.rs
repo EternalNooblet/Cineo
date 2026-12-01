@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
-use axum::extract::{OriginalUri, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, OriginalUri, Path as AxumPath, Query, Request, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE,
 };
@@ -15,6 +15,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{any, delete, get, post};
 use axum::{Extension, Json, Router};
+use base64::Engine as _;
 use bytes::Bytes;
 use chrono::Utc;
 use cineo_contracts::{
@@ -302,12 +303,24 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/review", post(projects_script_review))
         .route("/projects/script/import", post(projects_script_import))
         .route("/projects/script/export", post(projects_script_export))
+        .route("/projects/{project_id}/media", get(projects_media))
+        .route(
+            "/projects/image-producer/import",
+            post(projects_image_import).layer(DefaultBodyLimit::max(90 * 1024 * 1024)),
+        )
+        .route(
+            "/projects/image-producer/picture",
+            post(projects_image_picture),
+        )
         .route("/projects/timeline/read", post(projects_timeline_read))
         .route("/projects/timeline/write", post(projects_timeline_write))
         .route("/projects/timeline/apply", post(projects_timeline_apply))
         .fallback(any(proxy_handler));
 
-    let media = Router::new().fallback(any(proxy_handler));
+    let media = Router::new()
+        .route("/stream", get(media_stream).head(media_stream))
+        .route("/thumb", get(media_thumb))
+        .fallback(any(proxy_handler));
 
     Router::new()
         .route("/auth/bootstrap", get(bootstrap))
@@ -645,6 +658,517 @@ async fn projects_sample_open(
         }))
         .into_response(),
     }
+}
+
+fn image_import_error(error: cineo_media::MediaError) -> Response {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({"error": {"code": error.code, "message": error.message}})),
+    )
+        .into_response()
+}
+
+fn valid_operation_id(value: &str) -> bool {
+    value.len() == 38
+        && value.starts_with("imgop_")
+        && value[6..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn valid_job_id(value: &str) -> bool {
+    value.len() == 39
+        && value.starts_with("imgjob_")
+        && value[7..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn project_roots(directory: &Path) -> Vec<PathBuf> {
+    let directory = std::fs::canonicalize(directory).unwrap_or_else(|_| directory.to_path_buf());
+    let mut roots = vec![directory.clone()];
+    let manifest = std::fs::read_to_string(directory.join("project.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    if let Some(items) = manifest
+        .as_ref()
+        .and_then(|value| value.get("approved_roots"))
+        .and_then(Value::as_array)
+    {
+        for item in items.iter().filter_map(Value::as_str) {
+            let path = if item == "." {
+                directory.clone()
+            } else if Path::new(item).is_absolute() {
+                PathBuf::from(item)
+            } else {
+                directory.join(item)
+            };
+            if let Ok(path) = std::fs::canonicalize(path) {
+                if !roots.contains(&path) {
+                    roots.push(path);
+                }
+            }
+        }
+    }
+    roots
+}
+
+fn path_is_inside(path: &Path, roots: &[PathBuf]) -> bool {
+    roots
+        .iter()
+        .any(|root| path == root || path.starts_with(root))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageImportBody {
+    #[serde(rename = "schema")]
+    schema: Option<String>,
+    owner_scope: String,
+    operation_id: String,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    approved_roots: Vec<String>,
+    #[serde(default)]
+    project_ref: Option<ProjectReferenceBody>,
+    #[serde(rename = "data_b64", default)]
+    data_b64: Option<String>,
+    #[serde(default)]
+    file_name: Option<String>,
+    #[serde(default)]
+    picked: bool,
+}
+
+async fn projects_image_import(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ImageImportBody>,
+) -> Response {
+    if body
+        .schema
+        .as_deref()
+        .is_some_and(|schema| schema != "studio.image-import-request/1")
+    {
+        return image_import_error(cineo_media::MediaError::new(
+            "invalid_import",
+            "The import request is invalid",
+        ));
+    }
+    if !body.owner_scope.starts_with("film_owner:") || body.owner_scope.len() > 80 {
+        return image_import_error(cineo_media::MediaError::new(
+            "invalid_import",
+            "The picture owner is invalid",
+        ));
+    }
+    if !valid_operation_id(&body.operation_id) {
+        return image_import_error(cineo_media::MediaError::new(
+            "invalid_import",
+            "The import operation is invalid",
+        ));
+    }
+    if body.path.is_some() == body.data_b64.is_some() {
+        return image_import_error(cineo_media::MediaError::new(
+            "invalid_import",
+            "Needs exactly one of a file path or picture bytes",
+        ));
+    }
+    let (data, file_name) = if let Some(path) = body.path.as_deref() {
+        let canonical = match std::fs::canonicalize(path) {
+            Ok(path) => path,
+            Err(_) => {
+                return image_import_error(cineo_media::MediaError::new(
+                    "file_missing",
+                    "The file does not exist",
+                ))
+            }
+        };
+        if !canonical.is_file() {
+            return image_import_error(cineo_media::MediaError::new(
+                "file_missing",
+                "The file does not exist",
+            ));
+        }
+        let roots = if let Some(project_ref) = &body.project_ref {
+            if !valid_project_id(&project_ref.project_id) {
+                return image_import_error(cineo_media::MediaError::new(
+                    "invalid_import",
+                    "The project identity is invalid",
+                ));
+            }
+            if body.owner_scope != format!("film_owner:{}", project_ref.project_id) {
+                return image_import_error(cineo_media::MediaError::new(
+                    "invalid_import",
+                    "The picture owner does not match the project",
+                ));
+            }
+            let directory = match project_ref
+                .directory
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+            {
+                Some(directory) => PathBuf::from(directory),
+                None => match cineo_store::project::find_recent(
+                    &state.layout.home,
+                    &project_ref.project_id,
+                ) {
+                    Ok(directory) => directory,
+                    Err(error) => {
+                        return image_import_error(cineo_media::MediaError::new(
+                            &error.code,
+                            &error.message,
+                        ))
+                    }
+                },
+            };
+            project_roots(&directory)
+        } else if body.picked {
+            canonical
+                .parent()
+                .map(|parent| vec![parent.to_path_buf()])
+                .unwrap_or_default()
+        } else {
+            body.approved_roots
+                .iter()
+                .filter_map(|root| std::fs::canonicalize(root).ok())
+                .collect()
+        };
+        if !path_is_inside(&canonical, &roots) {
+            return image_import_error(cineo_media::MediaError::new(
+                "path_refused",
+                "The file is outside the folders Continuo may read",
+            ));
+        }
+        if canonical.metadata().map(|meta| meta.len()).unwrap_or(0) > 64 * 1024 * 1024 {
+            return image_import_error(cineo_media::MediaError::new(
+                "picture_too_large",
+                "The file is too large to import (over 64 MB)",
+            ));
+        }
+        match std::fs::read(&canonical) {
+            Ok(data) => {
+                let name = body
+                    .file_name
+                    .clone()
+                    .or_else(|| {
+                        canonical
+                            .file_name()
+                            .map(|value| value.to_string_lossy().to_string())
+                    })
+                    .unwrap_or_else(|| "Pasted picture".to_string());
+                (data, name)
+            }
+            Err(_) => {
+                return image_import_error(cineo_media::MediaError::new(
+                    "file_missing",
+                    "The file does not exist",
+                ))
+            }
+        }
+    } else {
+        let encoded = body.data_b64.as_deref().unwrap_or("");
+        match base64::engine::general_purpose::STANDARD.decode(encoded) {
+            Ok(data) => (
+                data,
+                body.file_name
+                    .clone()
+                    .unwrap_or_else(|| "Pasted picture".to_string()),
+            ),
+            Err(_) => {
+                return image_import_error(cineo_media::MediaError::new(
+                    "not_a_picture",
+                    "The file is not a picture Continuo can open (PNG, JPEG, WebP or TIFF)",
+                ))
+            }
+        }
+    };
+    match cineo_media::import_image(
+        &state.layout.home,
+        &body.owner_scope,
+        &body.operation_id,
+        &data,
+        &file_name,
+    ) {
+        Ok((job, replayed)) => Json(json!({
+            "schema": "studio.image-producer-operation/1",
+            "kind": "image_import_result",
+            "owner_scope": body.owner_scope,
+            "operation_id": body.operation_id,
+            "image_producer_job_id": job.image_producer_job_id,
+            "state": "published",
+            "replayed": replayed,
+            "width": job.width,
+            "height": job.height,
+            "imported": {
+                "schema": "studio.image-import/1",
+                "file_name": job.file_name,
+                "source_sha256": job.source_sha256,
+                "picture_sha256": job.picture_sha256,
+                "source_format": job.source_format,
+                "bit_depth": job.bit_depth,
+                "orientation": 1,
+                "icc": null,
+                "alpha": job.alpha
+            },
+            "render_spec": null
+        }))
+        .into_response(),
+        Err(error) => image_import_error(error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImagePictureBody {
+    #[serde(rename = "schema")]
+    schema: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+    owner_scope: String,
+    image_producer_job_id: String,
+}
+
+async fn projects_image_picture(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ImagePictureBody>,
+) -> Response {
+    if body
+        .schema
+        .as_deref()
+        .is_some_and(|schema| schema != "studio.image-producer-operation/1")
+        || body
+            .kind
+            .as_deref()
+            .is_some_and(|kind| kind != "image_producer_picture")
+    {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_import",
+            "The picture request is invalid",
+        );
+    }
+    let Some(job) = cineo_media::get_job(&state.layout.home, &body.image_producer_job_id) else {
+        return json_error(
+            StatusCode::NOT_FOUND,
+            "job_unknown",
+            "Generation job is unknown",
+        );
+    };
+    if job.owner_scope != body.owner_scope {
+        return json_error(
+            StatusCode::NOT_FOUND,
+            "job_unknown",
+            "Generation job is unknown",
+        );
+    }
+    let Some(bytes) = cineo_media::read_picture(&state.layout.home, &job.image_producer_job_id)
+    else {
+        return json_error(
+            StatusCode::NOT_FOUND,
+            "job_unknown",
+            "Generation job is unknown",
+        );
+    };
+    Json(json!({
+        "schema": "studio.image-producer-operation/1",
+        "kind": "image_producer_picture_result",
+        "owner_scope": body.owner_scope,
+        "image_producer_job_id": body.image_producer_job_id,
+        "mime_type": "image/png",
+        "width": job.width,
+        "height": job.height,
+        "sha256": job.picture_sha256,
+        "data_base64": base64::engine::general_purpose::STANDARD.encode(bytes)
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MediaListQuery {
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+async fn projects_media(
+    State(state): State<Arc<AppState>>,
+    AxumPath(project_id): AxumPath<String>,
+    Query(query): Query<MediaListQuery>,
+) -> Response {
+    if !valid_project_id(&project_id) {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_project",
+            "Invalid project ID",
+        );
+    }
+    let directory = match cineo_store::project::find_recent(&state.layout.home, &project_id) {
+        Ok(directory) => directory,
+        Err(_) => return Json(json!({
+            "ok": false,
+            "error": {"code": "project_unavailable", "message": "The project folder is unavailable"}
+        }))
+        .into_response(),
+    };
+    if cineo_store::project::read_project(&directory, Some(&project_id)).is_err() {
+        return Json(json!({
+            "ok": false,
+            "error": {"code": "project_unavailable", "message": "The project folder is unavailable"}
+        }))
+        .into_response();
+    }
+    let owner_scope = format!("film_owner:{project_id}");
+    let jobs = cineo_media::list_images(&state.layout.home, &owner_scope);
+    let limit = query.limit.unwrap_or(200).clamp(1, 500);
+    let kind = query.kind.as_deref().unwrap_or("all");
+    let mut items = Vec::new();
+    for job in &jobs {
+        let id = &job.image_producer_job_id;
+        items.push(json!({
+            "kind": "image",
+            "module": "image",
+            "item_id": id,
+            "label": job.file_name,
+            "prompt": job.file_name,
+            "render_spec": null,
+            "width": job.width,
+            "height": job.height,
+            "target_id": job.target_id,
+            "finished_at": job.created_at,
+            "kept": false,
+            "kept_name": null,
+            "kept_at": null,
+            "source_sha256": job.source_sha256,
+            "rating": 0,
+            "rejected": false,
+            "tags": [],
+            "bin": "imported",
+            "by": "artist",
+            "name": job.file_name,
+            "stream_ref": id,
+            "thumb_ref": id,
+            "stream_url": format!("/media/stream?ref={id}"),
+            "thumb_url": format!("/media/thumb?ref={id}")
+        }));
+    }
+    let all = items.len();
+    let page: Vec<Value> = items
+        .into_iter()
+        .filter(|_| kind == "all" || kind == "image")
+        .take(limit)
+        .collect();
+    let total = page.len();
+    Json(json!({
+        "ok": true,
+        "data": {
+            "schema": "studio.media-feed/1",
+            "owner_scope": owner_scope,
+            "sources": {"image": "ok", "shoot": "ok"},
+            "items": page,
+            "total": total,
+            "counts": {
+                "all": all,
+                "image": all,
+                "video": 0,
+                "audio": 0,
+                "mark_any": all,
+                "mark_kept": 0,
+                "mark_rated": 0,
+                "mark_rejected": 0,
+                "everything": all
+            },
+            "has_more": false,
+            "next_before": null,
+            "bin_counts": {"all": all, "kept": 0, "imported": all, "rejected": 0, "running": 0, "failed": 0},
+            "marks": "ok",
+            "window_limited": false,
+            "project_id": project_id
+        }
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct MediaRefQuery {
+    #[serde(rename = "ref", default)]
+    reference: String,
+}
+
+fn media_bytes(body: Vec<u8>, content_type: &'static str, head: bool) -> Response {
+    let length = body.len();
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+    headers.insert(
+        CONTENT_LENGTH,
+        HeaderValue::from_str(&length.to_string()).unwrap_or(HeaderValue::from_static("0")),
+    );
+    headers.insert(
+        axum::http::header::ACCEPT_RANGES,
+        HeaderValue::from_static("none"),
+    );
+    headers.insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=300"),
+    );
+    (
+        StatusCode::OK,
+        headers,
+        if head {
+            Body::empty()
+        } else {
+            Body::from(body)
+        },
+    )
+        .into_response()
+}
+
+async fn media_stream(
+    State(state): State<Arc<AppState>>,
+    OriginalUri(uri): OriginalUri,
+    Query(query): Query<MediaRefQuery>,
+    request: Request,
+) -> Response {
+    if valid_job_id(&query.reference) {
+        return match cineo_media::read_picture(&state.layout.home, &query.reference) {
+            Some(bytes) => media_bytes(bytes, "image/png", request.method() == Method::HEAD),
+            None => json_error(
+                StatusCode::NOT_FOUND,
+                "media_not_found",
+                "That media reference is not available",
+            ),
+        };
+    }
+    if state.proxy.is_some() {
+        return proxy_handler(State(state), OriginalUri(uri), request).await;
+    }
+    json_error(
+        StatusCode::NOT_FOUND,
+        "media_not_found",
+        "That media reference is not available",
+    )
+}
+
+async fn media_thumb(
+    State(state): State<Arc<AppState>>,
+    OriginalUri(uri): OriginalUri,
+    Query(query): Query<MediaRefQuery>,
+    request: Request,
+) -> Response {
+    if valid_job_id(&query.reference) {
+        return match cineo_media::thumbnail(&state.layout.home, &query.reference, 480, 82) {
+            Some(bytes) => media_bytes(bytes, "image/jpeg", false),
+            None => json_error(
+                StatusCode::NOT_FOUND,
+                "media_not_found",
+                "That thumbnail is not available",
+            ),
+        };
+    }
+    if state.proxy.is_some() {
+        return proxy_handler(State(state), OriginalUri(uri), request).await;
+    }
+    json_error(
+        StatusCode::NOT_FOUND,
+        "media_not_found",
+        "That thumbnail is not available",
+    )
 }
 
 #[derive(Debug, Deserialize)]

@@ -9,11 +9,12 @@ members = [
     "crates/cineo-script",
     "crates/cineo-domain",
     "crates/cineo-store",
+    "crates/cineo-media",
     "crates/cineo-timeline",
 ]
 
 [workspace.package]
-version = "0.17.0"
+version = "0.18.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.85"
