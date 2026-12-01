@@ -4,6 +4,25 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.30.0] - 2026-12-01
+
+### Added
+
+- Rust project references read/use: `state/references.json`, case- and
+  spacing-insensitive names, bounded names/items, compact bytes and per-item
+  authors.
+- Rust `/api/jobs/dismiss`: failed/cancelled rows of the scope's own list,
+  append-only `studio.jobs-dismissed/1` files with Python separators, and the
+  `jobs/list` dismissed projection.
+- Rust `/api/system/gpu` (nvidia-smi, 2 s cache) and `/api/wan/catalog`
+  (static Wan 2.2 target with ComfyUI health).
+- API tests cover references, dismissal, GPU shape and the Wan catalog.
+
+### Notes
+
+- Remaining image-producer routes, media uploads/probes, MCP, audio/music/voice
+  and the rest of the projects area still proxy.
+
 ## [0.29.0] - 2026-12-01
 
 ### Added

@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+cineo-store = { path = "../cineo-store" }
 hex.workspace = true
 rand.workspace = true
 reqwest.workspace = true

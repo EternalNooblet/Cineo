@@ -15,6 +15,7 @@ pub const PLUGIN_ID: &str = "film-suite";
 pub const LEGACY_ID: &str = "flux3-console";
 
 pub mod project;
+pub mod references;
 
 #[derive(Debug, Clone)]
 pub struct Config {

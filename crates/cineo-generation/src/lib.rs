@@ -437,44 +437,196 @@ fn list_videos(home: &Path, project_id: Option<&str>) -> Vec<Value> {
     jobs
 }
 
-fn dismissed_ids(home: &Path, owner_scope: &str) -> HashSet<String> {
-    let leaf = owner_scope
+const DISMISSED_SCHEMA: &str = "studio.jobs-dismissed/1";
+const DISMISSED_MAX: usize = 500;
+
+fn dismissed_leaf(owner_scope: &str) -> String {
+    owner_scope
         .strip_prefix("film_owner:")
-        .unwrap_or(owner_scope);
-    let mut candidates = Vec::new();
-    for base in [
-        home.join("hermes"),
-        home.join("plugin-data"),
-        home.to_path_buf(),
-    ] {
-        for id in ["film-suite", "flux3-console"] {
-            candidates.push(
-                base.join(id)
-                    .join("jobs-dismissed")
-                    .join(format!("jobs-dismissed-{leaf}.json")),
-            );
+        .unwrap_or(owner_scope)
+        .to_string()
+}
+
+fn cache_only(root: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return false;
+    };
+    entries.flatten().all(|entry| {
+        matches!(
+            entry.file_name().to_str(),
+            Some("lora-library" | "style-thumbs" | "engines")
+        ) && entry.path().is_dir()
+    })
+}
+
+/// `state_root` from `legacy_plugin_migration.py`, for the jobs-dismissed leaf.
+fn dismissed_path(home: &Path, owner_scope: &str) -> PathBuf {
+    let parent = home.join("hermes");
+    let legacy = parent.join("flux3-console");
+    let current = parent.join("film-suite");
+    let relative = PathBuf::from("jobs-dismissed").join(format!(
+        "jobs-dismissed-{}.json",
+        dismissed_leaf(owner_scope)
+    ));
+    let legacy_leaf = legacy.join(&relative);
+    let current_leaf = current.join(&relative);
+    match (legacy_leaf.is_file(), current_leaf.is_file()) {
+        (true, false) => legacy,
+        (false, true) => current,
+        (true, true) => legacy,
+        (false, false) => {
+            if legacy.is_dir() && (!current.is_dir() || cache_only(&current)) {
+                legacy
+            } else {
+                current
+            }
         }
     }
-    for path in candidates {
-        let Ok(raw) = std::fs::read_to_string(path) else {
-            continue;
-        };
-        let Ok(value) = serde_json::from_str::<Value>(&raw) else {
-            continue;
-        };
-        let ids: HashSet<String> = value
-            .get("job_ids")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
+}
+
+fn dismissed_ids(home: &Path, owner_scope: &str) -> HashSet<String> {
+    let path = dismissed_path(home, owner_scope)
+        .join("jobs-dismissed")
+        .join(format!(
+            "jobs-dismissed-{}.json",
+            dismissed_leaf(owner_scope)
+        ));
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return HashSet::new();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&raw) else {
+        return HashSet::new();
+    };
+    value
+        .get("job_ids")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(ToString::to_string)
+        .collect()
+}
+
+fn valid_job_id(value: &str) -> bool {
+    (1..=96).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'-'))
+}
+
+fn dismissed_document(owner_scope: &str, ids: &[String]) -> Vec<u8> {
+    // `json.dump` uses ", " and ": " separators; job ids are safe ASCII.
+    let ids = ids
+        .iter()
+        .map(|id| format!("\"{id}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "{{\"schema\": \"{DISMISSED_SCHEMA}\", \"owner_scope\": \"{owner_scope}\", \"job_ids\": [{ids}]}}"
+    )
+    .into_bytes()
+}
+
+pub fn dismiss_jobs(
+    home: &Path,
+    owner_scope: &str,
+    requested: Option<&[String]>,
+    all_failed: bool,
+) -> Result<Value, GenerationError> {
+    let requested: Vec<String> = requested.map(<[String]>::to_vec).unwrap_or_default();
+    if !all_failed && requested.is_empty() {
+        return Err(GenerationError::new(
+            "invalid_request",
+            "Name the jobs to dismiss, or all failed.",
+        ));
+    }
+    if requested.iter().any(|id| !valid_job_id(id)) {
+        return Err(GenerationError::new(
+            "invalid_request",
+            "A job id is not valid.",
+        ));
+    }
+    let project_id = owner_scope
+        .strip_prefix("film_owner:")
+        .filter(|value| *value != "scratch");
+    let mut listed = fold_runs(list_images(home, owner_scope));
+    listed.extend(list_videos(home, project_id));
+    let dismissable = |state: &str| matches!(state, "failed" | "cancelled" | "refused");
+    let wanted: Vec<String> = if all_failed {
+        listed
+            .iter()
+            .filter(|job| {
+                job.get("state")
+                    .and_then(Value::as_str)
+                    .is_some_and(dismissable)
+            })
+            .filter_map(|job| job.get("job_id").and_then(Value::as_str))
             .map(ToString::to_string)
-            .collect();
-        if !ids.is_empty() {
-            return ids;
+            .collect()
+    } else {
+        let mut wanted: Vec<String> = Vec::new();
+        for id in &requested {
+            if wanted.contains(id) {
+                continue;
+            }
+            let Some(job) = listed
+                .iter()
+                .find(|job| job.get("job_id").and_then(Value::as_str) == Some(id.as_str()))
+            else {
+                return Err(GenerationError::new(
+                    "job_not_found",
+                    "That job is not in this list.",
+                ));
+            };
+            let state = job.get("state").and_then(Value::as_str).unwrap_or("");
+            if matches!(state, "running" | "queued") {
+                return Err(GenerationError::new(
+                    "job_running",
+                    "A running job cannot be dismissed. Stop it first.",
+                ));
+            }
+            if !dismissable(state) {
+                return Err(GenerationError::new(
+                    "job_not_failed",
+                    "Only a failed or cancelled job can be dismissed.",
+                ));
+            }
+            wanted.push(id.clone());
+        }
+        wanted
+    };
+    let path = dismissed_path(home, owner_scope)
+        .join("jobs-dismissed")
+        .join(format!(
+            "jobs-dismissed-{}.json",
+            dismissed_leaf(owner_scope)
+        ));
+    let mut kept: Vec<String> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|value| value.get("job_ids").and_then(Value::as_array).cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|value| value.as_str().map(ToString::to_string))
+        .collect();
+    for id in &wanted {
+        if !kept.contains(id) {
+            kept.push(id.clone());
         }
     }
-    HashSet::new()
+    if kept.len() > DISMISSED_MAX {
+        kept.drain(..kept.len() - DISMISSED_MAX);
+    }
+    cineo_store::atomic_write(&path, &dismissed_document(owner_scope, &kept), 0o600).map_err(
+        |_| GenerationError::new("jobs_io_failed", "The dismissed jobs could not be saved."),
+    )?;
+    Ok(json!({
+        "ok": true,
+        "reason_code": null,
+        "message": null,
+        "owner_scope": owner_scope,
+        "dismissed": wanted
+    }))
 }
 
 pub fn reconcile_ready_outputs(home: &Path) -> Vec<String> {

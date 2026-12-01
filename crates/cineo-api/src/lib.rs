@@ -269,6 +269,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/health", get(health))
         .route("/capabilities", get(capabilities))
         .route("/runtime", get(runtime))
+        .route("/system/gpu", get(system_gpu))
+        .route("/wan/catalog", get(wan_catalog))
         .route("/folders", get(folders_list).post(folders_add))
         .route("/folders/{folder_id}", delete(folders_remove))
         .route("/projects/create", post(projects_create))
@@ -280,6 +282,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             "/projects/state",
             post(projects_state).put(projects_state_write),
         )
+        .route("/projects/references/read", post(projects_references_read))
+        .route("/projects/references/use", post(projects_references_use))
         .route("/projects/script/read", post(projects_script_read))
         .route("/projects/script/write", post(projects_script_write))
         .route("/projects/script/scene/add", post(script_scene_add))
@@ -306,6 +310,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/image/edits/read", post(image_edits_read))
         .route("/image/edits/write", post(image_edits_write))
         .route("/jobs/list", post(jobs_list))
+        .route("/jobs/dismiss", post(jobs_dismiss))
         .route("/submit", post(generation_submit))
         .route("/poll", post(generation_poll))
         .route("/cancel", post(generation_cancel))
@@ -471,6 +476,95 @@ async fn runtime(State(state): State<Arc<AppState>>) -> Json<Value> {
             "profile": "full",
             "endpoint": "/mcp"
         }
+    }))
+}
+
+fn parse_nvidia_smi(text: &str) -> Vec<Value> {
+    let mut gpus = Vec::new();
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split(',').map(str::trim).collect();
+        if parts.len() != 3 {
+            continue;
+        }
+        let (Ok(used), Ok(total)) = (parts[1].parse::<f64>(), parts[2].parse::<f64>()) else {
+            continue;
+        };
+        let used = used as i64;
+        let total = total as i64;
+        if total <= 0 || used < 0 {
+            continue;
+        }
+        let name: String = parts[0].chars().take(120).collect();
+        gpus.push(json!({
+            "name": name,
+            "memory_used_mb": used,
+            "memory_total_mb": total
+        }));
+    }
+    gpus
+}
+
+async fn system_gpu() -> Json<Value> {
+    static CACHE: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+    const TTL: Duration = Duration::from_secs(2);
+    if let Some((at, value)) = CACHE.lock().expect("gpu cache").as_ref() {
+        if at.elapsed() < TTL {
+            return Json(value.clone());
+        }
+    }
+    let output = tokio::time::timeout(
+        Duration::from_secs(3),
+        tokio::process::Command::new("nvidia-smi")
+            .args([
+                "--query-gpu=name,memory.used,memory.total",
+                "--format=csv,noheader,nounits",
+            ])
+            .output(),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .filter(|output| output.status.success())
+    .map(|output| String::from_utf8_lossy(&output.stdout).to_string());
+    let gpus = output.as_deref().map(parse_nvidia_smi).unwrap_or_default();
+    let value = json!({
+        "schema": "studio.gpu-status/1",
+        "available": !gpus.is_empty(),
+        "gpus": gpus,
+        "source": "nvidia-smi",
+        "cached_seconds": 2.0
+    });
+    *CACHE.lock().expect("gpu cache") = Some((Instant::now(), value.clone()));
+    Json(value)
+}
+
+async fn wan_catalog(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let comfy = comfy_status(&state).await;
+    let health = if comfy.get("reachable").and_then(Value::as_bool) == Some(true) {
+        "ready"
+    } else {
+        "offline"
+    };
+    Json(json!({
+        "ok": true,
+        "providers": [{
+            "id": "wan-local",
+            "label": "Local ComfyUI",
+            "targets": [{
+                "id": "wan-2.2-ti2v-5b",
+                "label": "Wan 2.2 TI2V 5B (silent)",
+                "input_kind": "text",
+                "health": {"state": health},
+                "controls": [
+                    {"id": "width", "label": "Width", "kind": "integer", "min": 256, "max": 1024, "step": 16, "default": 640},
+                    {"id": "height", "label": "Height", "kind": "integer", "min": 256, "max": 1024, "step": 16, "default": 384},
+                    {"id": "frames", "label": "Frames", "kind": "integer", "min": 17, "max": 161, "step": 4, "default": 33},
+                    {"id": "steps", "label": "Steps", "kind": "integer", "min": 4, "max": 40, "default": 10},
+                    {"id": "cfg", "label": "CFG", "kind": "number", "min": 1.0, "max": 20.0, "step": 0.5, "default": 5.0},
+                    {"id": "seed", "label": "Seed", "kind": "integer", "min": 0, "max": 9_223_372_036_854_775_807u64, "default": 42}
+                ]
+            }]
+        }]
     }))
 }
 
@@ -3156,6 +3250,47 @@ async fn jobs_list(State(state): State<Arc<AppState>>, Json(body): Json<JobsList
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct JobsDismissBody {
+    owner_scope: String,
+    #[serde(default)]
+    job_ids: Option<Vec<String>>,
+    #[serde(default)]
+    all_failed: bool,
+}
+
+fn jobs_dismiss_refusal(code: &str, message: &str) -> Response {
+    Json(json!({
+        "ok": false,
+        "reason_code": code,
+        "message": message,
+        "dismissed": []
+    }))
+    .into_response()
+}
+
+async fn jobs_dismiss(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<JobsDismissBody>,
+) -> Response {
+    if !valid_owner_scope(&body.owner_scope) {
+        return jobs_dismiss_refusal("invalid_request", "The jobs request is invalid");
+    }
+    if body.job_ids.as_ref().is_some_and(|ids| ids.len() > 200) {
+        return jobs_dismiss_refusal("invalid_request", "The jobs request is invalid");
+    }
+    match cineo_generation::dismiss_jobs(
+        &state.layout.home,
+        &body.owner_scope,
+        body.job_ids.as_deref(),
+        body.all_failed,
+    ) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => jobs_dismiss_refusal(&error.code, &error.message),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct GenerationSubmitBody {
     #[serde(rename = "schema")]
     schema: Option<String>,
@@ -4496,6 +4631,121 @@ async fn projects_timeline_read(
     ) {
         Ok(value) => Json(value).into_response(),
         Err(error) => project_error(&error.code, &error.message),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReferencesReadBody {
+    project_ref: ProjectReferenceBody,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReferenceItemBody {
+    id: String,
+    kind: String,
+    #[serde(default)]
+    label: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReferenceUseBody {
+    project_ref: ProjectReferenceBody,
+    name: String,
+    item: ReferenceItemBody,
+}
+
+fn reference_error(error: cineo_store::references::ReferenceError) -> Response {
+    match error.reason_code {
+        Some(reason_code) => Json(json!({
+            "ok": false,
+            "reason_code": reason_code,
+            "message": error.message
+        }))
+        .into_response(),
+        None => Json(json!({
+            "ok": false,
+            "error": {"code": error.code, "message": error.message}
+        }))
+        .into_response(),
+    }
+}
+
+async fn projects_references_read(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ReferencesReadBody>,
+) -> Response {
+    if !valid_project_id(&body.project_ref.project_id) {
+        return Json(json!({
+            "ok": false,
+            "error": {"code": "project_invalid", "message": "The project identity is invalid"}
+        }))
+        .into_response();
+    }
+    match cineo_store::references::read(
+        &state.layout.home,
+        &body.project_ref.project_id,
+        body.project_ref.directory.as_deref(),
+    ) {
+        Ok(value) => Json(json!({
+            "ok": true,
+            "reason_code": null,
+            "message": null,
+            "schema": value["schema"],
+            "revision": value["revision"],
+            "references": value["references"]
+        }))
+        .into_response(),
+        Err(error) => reference_error(error),
+    }
+}
+
+async fn projects_references_use(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ReferenceUseBody>,
+) -> Response {
+    if !valid_project_id(&body.project_ref.project_id) {
+        return Json(json!({
+            "ok": false,
+            "error": {"code": "project_invalid", "message": "The project identity is invalid"}
+        }))
+        .into_response();
+    }
+    if body.name.chars().count() > 400 || body.item.label.chars().count() > 200 {
+        return Json(json!({
+            "ok": false,
+            "error": {"code": "invalid_project", "message": "Project request is invalid"}
+        }))
+        .into_response();
+    }
+    let item = cineo_store::references::Item {
+        id: body.item.id,
+        kind: body.item.kind,
+        label: body.item.label,
+    };
+    match cineo_store::references::use_item(
+        &state.layout.home,
+        &body.project_ref.project_id,
+        body.project_ref.directory.as_deref(),
+        &body.name,
+        &item,
+        "artist",
+    ) {
+        Ok(value) => Json(json!({
+            "ok": true,
+            "reason_code": null,
+            "message": null,
+            "created": value["created"],
+            "added": value["added"],
+            "reference": value["reference"],
+            "schema": value["schema"],
+            "revision": value["revision"],
+            "references": value["references"]
+        }))
+        .into_response(),
+        Err(error) => reference_error(error),
     }
 }
 

@@ -3164,6 +3164,152 @@ async fn jobs_list_reconciles_a_missing_ready_output() {
     assert_eq!(reason.as_deref(), Some("output_missing"));
 }
 
+#[tokio::test]
+async fn jobs_dismiss_marks_only_failed_rows_and_lists_no_failure() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let bootstrap = state.auth.new_bootstrap();
+    let app = build_app(state.clone());
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/auth/bootstrap?token={bootstrap}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let film = home.path().join("plugin-data/film-suite");
+    std::fs::create_dir_all(&film).unwrap();
+    let database = film.join("generation-jobs.sqlite3");
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE studio_jobs (
+                studio_job_id TEXT PRIMARY KEY,
+                project_id TEXT,
+                state TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                requested_basename TEXT NOT NULL,
+                published_path TEXT,
+                request_json TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL,
+                running_at REAL,
+                completed_at REAL,
+                reason_code TEXT
+            );",
+        )
+        .unwrap();
+    let project_id = "prj_11111111111111111111111111111111";
+    let job_id = "studio:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    connection
+        .execute(
+            "INSERT INTO studio_jobs (studio_job_id, project_id, state, target_id, requested_basename, request_json, created_at, reason_code) \
+             VALUES (?1, ?2, 'failed', 'minimax-h3-t2v', 'bad.mp4', ?3, 10.0, 'render_failed')",
+            rusqlite::params![
+                job_id,
+                project_id,
+                serde_json::json!({"args": {"prompt": "A failed take"}}).to_string()
+            ],
+        )
+        .unwrap();
+    drop(connection);
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/jobs/dismiss")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "owner_scope": format!("film_owner:{project_id}"),
+                        "job_ids": [job_id]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["dismissed"][0], job_id);
+
+    let path = home
+        .path()
+        .join("hermes/film-suite/jobs-dismissed")
+        .join(format!("jobs-dismissed-{project_id}.json"));
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        raw,
+        format!(
+            "{{\"schema\": \"studio.jobs-dismissed/1\", \"owner_scope\": \"film_owner:{project_id}\", \"job_ids\": [\"{job_id}\"]}}"
+        )
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/jobs/list")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.jobs-list/1",
+                        "owner_scope": format!("film_owner:{project_id}"),
+                        "limit": 40,
+                        "include_dismissed": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let jobs: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(jobs["jobs"][0]["dismissed"], true);
+    assert_eq!(jobs["counts"]["failed"], 0);
+
+    let response = app
+        .oneshot(
+            request("POST", "/api/jobs/dismiss")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "owner_scope": format!("film_owner:{project_id}"),
+                        "job_ids": ["studio:cccccccccccccccccccccccccccccccc"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["reason_code"], "job_not_found");
+}
+
 #[allow(clippy::while_let_loop)]
 fn fake_comfy_image(png: Vec<u8>) -> String {
     use std::io::{Read, Write};
@@ -3537,4 +3683,266 @@ async fn image_edits_round_trip_scratch() {
     assert_eq!(stored["schema"], "studio.image-edits/1");
     assert_eq!(stored["revision"], 1);
     assert_eq!(stored["scope"], owner_scope);
+}
+
+#[tokio::test]
+async fn wan_catalog_answers_the_static_target() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let bootstrap = state.auth.new_bootstrap();
+    let app = build_app(state);
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/auth/bootstrap?token={bootstrap}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let response = app
+        .oneshot(
+            request("GET", "/api/wan/catalog")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["providers"][0]["id"], "wan-local");
+    let target = &value["providers"][0]["targets"][0];
+    assert_eq!(target["id"], "wan-2.2-ti2v-5b");
+    assert_eq!(target["controls"][0]["default"], 640);
+    assert_eq!(target["controls"][5]["default"], 42);
+    assert!(matches!(
+        target["health"]["state"].as_str(),
+        Some("ready" | "offline")
+    ));
+}
+
+#[tokio::test]
+async fn system_gpu_answers_the_finite_shape() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let bootstrap = state.auth.new_bootstrap();
+    let app = build_app(state);
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/auth/bootstrap?token={bootstrap}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let response = app
+        .oneshot(
+            request("GET", "/api/system/gpu")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["schema"], "studio.gpu-status/1");
+    assert!(value["available"].is_boolean());
+    assert!(value["gpus"].is_array());
+    assert_eq!(value["source"], "nvidia-smi");
+    assert_eq!(value["cached_seconds"], 2.0);
+}
+
+#[tokio::test]
+async fn project_references_round_trip_in_python_bytes() {
+    let home = tempfile::tempdir().unwrap();
+    let projects = tempfile::tempdir().unwrap();
+    let project_dir = projects.path().join("Reference film");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let created =
+        cineo_store::project::create_project(home.path(), &project_dir, "Reference film").unwrap();
+    let project_id = created.project_id.clone();
+
+    let state = state(home.path());
+    let bootstrap = state.auth.new_bootstrap();
+    let app = build_app(state);
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/auth/bootstrap?token={bootstrap}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/references/read")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"project_ref": {"project_id": project_id}}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["schema"], "studio.references/1");
+    assert_eq!(value["revision"], 0);
+    assert_eq!(value["references"].as_array().unwrap().len(), 0);
+
+    let item_id = "imgjob_0123456789abcdef0123456789abcdef";
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/references/use")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "name": "  MARA   Kane ",
+                        "item": {"id": item_id, "kind": "image", "label": " Mara "}
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["created"], true);
+    assert_eq!(value["added"], true);
+    assert_eq!(value["revision"], 1);
+    assert_eq!(value["reference"]["name"], "MARA Kane");
+    assert_eq!(value["reference"]["key"], "mara kane");
+    assert_eq!(value["reference"]["items"][0]["label"], "Mara");
+    assert_eq!(value["reference"]["items"][0]["by"], "artist");
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/references/use")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "name": "mara kane",
+                        "item": {"id": item_id, "kind": "image", "label": "Mara"}
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["created"], false);
+    assert_eq!(value["added"], false);
+    assert_eq!(value["revision"], 1);
+    assert_eq!(value["reference"]["items"].as_array().unwrap().len(), 1);
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/references/use")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "name": "MARA KANE",
+                        "item": {"id": "studio:0123456789abcdef0123456789abcdef", "kind": "video", "label": "Take 2"}
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["created"], false);
+    assert_eq!(value["added"], true);
+    assert_eq!(value["revision"], 2);
+    assert_eq!(value["reference"]["items"].as_array().unwrap().len(), 2);
+
+    let response = app
+        .oneshot(
+            request("POST", "/api/projects/references/read")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"project_ref": {"project_id": project_id}}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["revision"], 2);
+    assert_eq!(value["references"][0]["items"].as_array().unwrap().len(), 2);
+
+    let raw = std::fs::read_to_string(project_dir.join("state/references.json")).unwrap();
+    assert!(!raw.contains('\n'));
+    assert!(!raw.contains(", "));
+    assert!(raw.starts_with(
+        "{\"schema\":\"studio.references/1\",\"revision\":2,\"references\":[{\"name\":\"MARA Kane\",\"key\":\"mara kane\",\"items\":["
+    ));
+    let stored: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let at = stored["references"][0]["items"][0]["at"].as_str().unwrap();
+    assert_eq!(at.len(), 20);
+    assert!(at.ends_with('Z'));
 }
