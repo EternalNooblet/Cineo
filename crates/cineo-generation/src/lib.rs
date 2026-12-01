@@ -2187,13 +2187,16 @@ fn create_image_snapshot_job(
     }
     let state = job["state"].as_str().unwrap_or("submitting");
     let timestamp = now();
+    // Python stamps `submitted_at` once, when a prompt binds; a row recorded
+    // before the provider boundary keeps it NULL.
+    let submitted_at = provider_prompt_id.map(|_| timestamp);
     connection
         .execute(
             "INSERT INTO image_producer_jobs (
                 image_producer_job_id, idempotency_key, client_request_id,
                 request_snapshot_json, request_snapshot_sha256, provider_prompt_id,
                 job_json, state, created_at, submitted_at, updated_at
-            ) VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?8)",
+            ) VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?8)",
             rusqlite::params![
                 job_id,
                 idempotency_key,
@@ -2202,7 +2205,8 @@ fn create_image_snapshot_job(
                 provider_prompt_id,
                 serde_json::to_string(&job).unwrap_or_default(),
                 state,
-                timestamp
+                timestamp,
+                submitted_at
             ],
         )
         .map_err(|_| {
@@ -2402,9 +2406,10 @@ fn write_image_job(
     if let Some(prompt_id) = provider_prompt_id {
         connection
             .execute(
-                "UPDATE image_producer_jobs SET provider_prompt_id = ?2 \
+                "UPDATE image_producer_jobs SET provider_prompt_id = ?2, \
+                 submitted_at = COALESCE(submitted_at, ?3) \
                  WHERE image_producer_job_id = ?1",
-                rusqlite::params![job_id, prompt_id],
+                rusqlite::params![job_id, prompt_id, now()],
             )
             .ok()?;
     }
@@ -2841,6 +2846,17 @@ mod image_ledger_tests {
         );
 
         let job_id = job["image_producer_job_id"].as_str().unwrap();
+        let path = image_db(home.path(), false).unwrap();
+        let connection = Connection::open(&path).unwrap();
+        let submitted: Option<f64> = connection
+            .query_row(
+                "SELECT submitted_at FROM image_producer_jobs WHERE image_producer_job_id = ?1",
+                [job_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(submitted.is_none(), "an unbound submit has no submit time");
+        drop(connection);
         let bound = bind_image_job_prompt(home.path(), job_id, "prompt-1").unwrap();
         assert_eq!(bound["state"], "queued");
         assert_eq!(bound["provider"]["prompt_id"], "prompt-1");
@@ -2850,6 +2866,18 @@ mod image_ledger_tests {
             "prompt-1"
         );
         assert_eq!(bound["request_snapshot"], request);
+        let connection = Connection::open(&path).unwrap();
+        let submitted: Option<f64> = connection
+            .query_row(
+                "SELECT submitted_at FROM image_producer_jobs WHERE image_producer_job_id = ?1",
+                [job_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            submitted.is_some(),
+            "binding the prompt stamps the submit time"
+        );
 
         assert!(transition_image_job(home.path(), job_id, "published", None).is_none());
         let running = mark_image_job_running(home.path(), job_id).unwrap();
