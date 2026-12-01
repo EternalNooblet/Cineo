@@ -61,7 +61,7 @@ fn id(value: &Value, prefix: &str) -> Option<String> {
         || !text.starts_with(prefix)
         || !text[prefix.len()..]
             .bytes()
-            .all(|byte| byte.is_ascii_hexdigit())
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
     {
         return None;
     }
@@ -122,7 +122,11 @@ fn material_projection(state: &Value, revision: &Value) -> Option<(Option<Value>
         return None;
     }
     let sha = material.get("sha256").and_then(Value::as_str)?;
-    if sha.len() != 64 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if sha.len() != 64
+        || !sha
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
         return None;
     }
     let label = material.get("label").and_then(Value::as_str)?;

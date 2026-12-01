@@ -506,22 +506,22 @@ async fn box_prompt_compiles_the_native_flux3_prompt() {
             "width": 1024,
             "height": 1024,
             "boxes": [
-                {"id": "lighthouse", "intent": "change", "desc": "a lighthouse", "bbox": [100, 100, 200, 300]}
+                {"id": "lighthouse", "intent": "add", "desc": "a lighthouse", "bbox": [100, 100, 200, 300]}
             ],
-            "model": {"family": "qwen-image-2.1"}
+            "model": {"family": "flux2-klein"}
         }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
     assert_eq!(value["box_mode"], "mask");
-    assert_eq!(value["operation"], "replace");
-    assert_eq!(value["model"]["target_id"], "qwen-image-2.1-edit-pe-v3-v2");
+    assert_eq!(value["operation"], "fill");
+    assert_eq!(value["model"]["target_id"], "flux2-klein-9b-kv-edit-v1");
     assert_eq!(value["crop"], json!([0, 0, 512, 512]));
     assert_eq!(value["mask"]["bbox"], json!([100, 100, 200, 300]));
     assert_eq!(value["mask"]["feather_px"], 6.14);
     assert_eq!(
         value["instruction"],
-        "a lighthouse. Keep everything else in the picture exactly the same."
+        "Fill the grey area with a lighthouse. Keep everything else in the picture exactly the same."
     );
 
     let (status, value) = post(
