@@ -570,10 +570,7 @@ fn envelope(
 }
 
 pub async fn job(State(state): State<Arc<AppState>>, Json(body): Json<GeometryBody>) -> Response {
-    if body
-        .schema
-        .as_deref()
-        .is_some_and(|schema| schema != SCHEMA)
+    if body.schema.as_deref() != Some(SCHEMA)
         || !crate::valid_owner_scope(&body.owner_scope)
         || !valid_picture_job_id(&body.picture.image_producer_job_id)
         || body.wait_ms > WAIT_MAX_MS

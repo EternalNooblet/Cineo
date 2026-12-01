@@ -535,6 +535,20 @@ async fn geometry_job_answers_unknown_not_ready_and_engine_down() {
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let value = body(response).await;
     assert_eq!(value["error"]["code"], "invalid_geometry_request");
+
+    let response = post(
+        &app,
+        &cookie,
+        uri,
+        json!({
+            "owner_scope": owner_scope,
+            "picture": {"image_producer_job_id": job.image_producer_job_id}
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let value = body(response).await;
+    assert_eq!(value["error"]["code"], "invalid_geometry_request");
 }
 
 #[tokio::test]
