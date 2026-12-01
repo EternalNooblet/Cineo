@@ -629,6 +629,7 @@ pub fn render_film(
     quality: Quality,
     work_dir: &Path,
     cancel: Option<&dyn Fn() -> bool>,
+    delivery: Option<mix::Delivery>,
 ) -> Result<RenderResult, ExportError> {
     std::fs::create_dir_all(work_dir).map_err(|_| {
         ExportError::new("render_failed", "The render work folder could not be made.")
@@ -810,12 +811,29 @@ pub fn render_film(
     let mut loudness = None;
     if !plan.sound_tracks.is_empty() {
         let mix_folder = work_dir.join("audio");
-        let result = mix::render_mix(plan, &mix_folder, ffmpeg, cancel)?;
+        let result = mix::render_mix(
+            plan,
+            &mix_folder,
+            ffmpeg,
+            cancel,
+            delivery.unwrap_or_default(),
+        )?;
         let mix_path = result.files[0].1.clone();
         inputs.push("-i".to_string());
         inputs.push(mix_path.to_string_lossy().to_string());
+        let mut chain = format!("[{next_index}:a:0]asetpts=N/SR/TB");
+        if let Some(measured) = &result.loudnorm {
+            let target_lufs = result.target_lufs.unwrap_or(mix::TARGET_LUFS);
+            let true_peak = result.ceiling_dbtp - mix::CEILING_MARGIN;
+            chain.push_str(&format!(
+                ",{},aresample={AUDIO_RATE}",
+                mix::loudnorm_filter(measured, target_lufs, true_peak, result.lra_lu)
+            ));
+        } else if result.gain_db != 0.0 {
+            chain.push_str(&format!(",volume={}dB", result.gain_db));
+        }
         graph.push(format!(
-            "[{next_index}:a:0]asetpts=N/SR/TB,apad=whole_len={total_samples},atrim=end_sample={total_samples},asetpts=N/SR/TB[aout]"
+            "{chain},apad=whole_len={total_samples},atrim=end_sample={total_samples},asetpts=N/SR/TB[aout]"
         ));
         next_index += 1;
         mixed = Some(result);
@@ -945,31 +963,66 @@ pub fn render_film(
             &format!("The film has {measured} frames, the storyline {total}."),
         ));
     }
-    std::fs::rename(&temp, out_path).map_err(|_| {
+    let normalised = temp.with_file_name(format!(
+        ".{}.loud{}",
+        temp.file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("film"),
+        quality.suffix()
+    ));
+    let mut published = temp.clone();
+    if let Some(result) = &mixed {
+        let applied = if result.loudnorm.is_some() {
+            Some("loudnorm two-pass".to_string())
+        } else if result.gain_db != 0.0 {
+            Some(format!("gain {:+} dB (true-peak ceiling)", result.gain_db))
+        } else {
+            None
+        };
+        let after = if result.loudnorm.is_some() || delivery.is_some() {
+            Some(mix::measure(ffmpeg, &temp)?)
+        } else {
+            None
+        };
+        if let Some(after) = &after {
+            mix::check_ceiling(after, result.ceiling_dbtp)?;
+        }
+        loudness = Some(mix::report(result, after, applied.as_deref()));
+    } else if let Some(settings) = delivery {
+        let outcome = mix::normalise_file(
+            ffmpeg,
+            &temp,
+            &normalised,
+            settings,
+            &quality.audio_args(),
+            total_samples,
+            cancel,
+        )?;
+        if outcome.written {
+            published = normalised.clone();
+        }
+        let after = mix::measure(ffmpeg, &published)?;
+        if let Err(error) = mix::check_ceiling(&after, settings.ceiling_dbtp) {
+            let _ = std::fs::remove_file(&temp);
+            let _ = std::fs::remove_file(&normalised);
+            return Err(error);
+        }
+        loudness = Some(json!({
+            "target": {"integrated_lufs": settings.target_lufs, "true_peak_dbtp": settings.ceiling_dbtp},
+            "before": outcome.before,
+            "after": after,
+            "normalization": outcome.normalization,
+            "lra_target_lu": settings.lra_lu,
+            "warnings": outcome.warning.into_iter().collect::<Vec<_>>()
+        }));
+    }
+    std::fs::rename(&published, out_path).map_err(|_| {
         let _ = std::fs::remove_file(&temp);
+        let _ = std::fs::remove_file(&normalised);
         ExportError::new("render_failed", "The film could not be put in place.")
     })?;
-    if let Some(result) = &mixed {
-        let after = mix::measure(ffmpeg, out_path).ok();
-        loudness = Some(mix::report(result, after, None));
-        if let Some(after) = &loudness {
-            let peak = after
-                .get("after")
-                .and_then(|after| after.get("true_peak_dbtp"))
-                .and_then(Value::as_f64);
-            if peak.is_some_and(|peak| peak > result.ceiling_dbtp) {
-                let _ = std::fs::remove_file(out_path);
-                return Err(ExportError::with_details(
-                    "loudness_over_ceiling",
-                    &format!(
-                        "The film's true peak is {:+.1} dBTP, above the ceiling of {:+.1} dBTP; nothing was exported.",
-                        peak.unwrap_or(0.0),
-                        result.ceiling_dbtp
-                    ),
-                    json!({"true_peak_dbtp": peak, "ceiling_dbtp": result.ceiling_dbtp}),
-                ));
-            }
-        }
+    if published != temp {
+        let _ = std::fs::remove_file(&temp);
     }
     let mut digest = Sha256::new();
     {

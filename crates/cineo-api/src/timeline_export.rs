@@ -1886,6 +1886,7 @@ fn valid_export_body(body: &TimelineExportBody) -> bool {
         && body.range.as_ref().is_none_or(|range| {
             range.in_frame >= 0 && range.out_frame >= 1 && range.out_frame > range.in_frame
         })
+        && cineo_export::mix::Delivery::from_request(body.loudness.as_ref()).is_ok()
 }
 
 fn settings_of(body: &TimelineExportBody) -> Value {
@@ -1915,6 +1916,8 @@ async fn begin_export(state: Arc<AppState>, body: TimelineExportBody) -> Result<
         ));
     }
     let project_id = body.project_ref.project_id.clone();
+    let delivery = cineo_export::mix::Delivery::from_request(body.loudness.as_ref())
+        .map_err(|_| refusal("invalid_request", "The timeline request is invalid"))?;
     let manifest_roots = project_roots(&directory, &project_id)?;
     let mut export_root = cineo_store::project::project_folders(&directory, &project_id)
         .map_err(project_failure)?
@@ -2042,6 +2045,7 @@ async fn begin_export(state: Arc<AppState>, body: TimelineExportBody) -> Result<
             name.as_deref(),
             folder_name.as_deref(),
             Some(cancel),
+            delivery,
         )?;
         let _ = subtitles;
         progress(0.99, "manifest");

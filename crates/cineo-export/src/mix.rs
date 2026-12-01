@@ -1,7 +1,8 @@
 //! The sound mix of a cut with sound tracks A1-A3: stems and mix.wav.
 //!
-//! Ported from `core/dashboard/timeline_export/render_mix.py`, without the
-//! two-pass loudnorm stage (reported as an engine gap by the route).
+//! Ported from `core/dashboard/timeline_export/render_mix.py`: the mix is
+//! measured with ebur128 and the film's sound goes through two-pass loudnorm
+//! to the requested target (or only under the true-peak ceiling).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -16,9 +17,147 @@ use crate::ExportError;
 pub const AUDIO_RATE: i64 = 48000;
 pub const TARGET_LUFS: f64 = -14.0;
 pub const TARGET_TP: f64 = -1.0;
+pub const LOUDNORM_TP: f64 = -1.5; // 0.5 dB under the target for the AAC encode's inter-sample overshoot
 pub const CEILING_MARGIN: f64 = 0.5;
+pub const LOUDNORM_LRA: f64 = 50.0; // LRA "Off": the widest range keeps the mix's own dynamics (linear)
 pub const DEFAULT_LRA: f64 = 11.0;
 pub const ROLES: [&str; 3] = ["dialogue", "music", "effects"];
+
+/// Delivery loudness of a film: an optional integrated target, the true-peak
+/// ceiling and the loudness range (`None` = loudnorm's Off).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Delivery {
+    pub target_lufs: Option<f64>,
+    pub ceiling_dbtp: f64,
+    pub lra_lu: Option<f64>,
+}
+
+impl Default for Delivery {
+    /// The mix's own defaults when the request carries no loudness object:
+    /// -14 LUFS, -1 dBTP and an 11 LU range.
+    fn default() -> Self {
+        Self {
+            target_lufs: Some(TARGET_LUFS),
+            ceiling_dbtp: TARGET_TP,
+            lra_lu: Some(DEFAULT_LRA),
+        }
+    }
+}
+
+fn invalid(message: &str) -> ExportError {
+    ExportError::new("invalid_request", message)
+}
+
+fn request_number(value: &Value, low: f64, high: f64, name: &str) -> Result<f64, ExportError> {
+    let number = value
+        .as_f64()
+        .filter(|number| (low..=high).contains(number))
+        .ok_or_else(|| {
+            invalid(&format!(
+                "loudness.{name} must be a number in {low}..{high}."
+            ))
+        })?;
+    Ok(number)
+}
+
+impl Delivery {
+    /// Parse and validate a `loudness` request like `render_film._delivery`:
+    /// no object requests nothing; a `null` target asks for the ceiling only.
+    pub fn from_request(value: Option<&Value>) -> Result<Option<Self>, ExportError> {
+        let Some(value) = value else {
+            return Ok(None);
+        };
+        let Some(object) = value.as_object() else {
+            return Err(invalid(
+                "loudness takes target_lufs, ceiling_dbtp and lra_lu.",
+            ));
+        };
+        if object
+            .keys()
+            .any(|key| !matches!(key.as_str(), "target_lufs" | "ceiling_dbtp" | "lra_lu"))
+        {
+            return Err(invalid(
+                "loudness takes target_lufs, ceiling_dbtp and lra_lu.",
+            ));
+        }
+        let lra_lu = match object.get("lra_lu") {
+            None => Some(DEFAULT_LRA),
+            Some(Value::Null) => None,
+            Some(value) => Some(request_number(value, 1.0, 20.0, "lra_lu")?),
+        };
+        let target_lufs = match object.get("target_lufs") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(request_number(value, -40.0, -5.0, "target_lufs")?),
+        };
+        let ceiling_dbtp = match object.get("ceiling_dbtp") {
+            None => TARGET_TP,
+            Some(value) => request_number(value, -12.0, 0.0, "ceiling_dbtp")?,
+        };
+        Ok(Some(Self {
+            target_lufs,
+            ceiling_dbtp,
+            lra_lu,
+        }))
+    }
+}
+
+/// The pass-1 `loudnorm` measurement, verbatim as ffmpeg printed it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Loudnorm {
+    pub input_i: String,
+    pub input_tp: String,
+    pub input_lra: String,
+    pub input_thresh: String,
+    pub target_offset: String,
+}
+
+impl Loudnorm {
+    fn from_json(text: &str) -> Result<Self, ExportError> {
+        let start = text.rfind('{').ok_or_else(loudness_failed)?;
+        let end = text.rfind('}').ok_or_else(loudness_failed)?;
+        if end < start {
+            return Err(loudness_failed());
+        }
+        let values: Value =
+            serde_json::from_str(&text[start..=end]).map_err(|_| loudness_failed())?;
+        let field = |name: &str| -> Result<String, ExportError> {
+            values
+                .get(name)
+                .and_then(Value::as_str)
+                .filter(|value| numeric_text(value))
+                .map(str::to_string)
+                .ok_or_else(loudness_failed)
+        };
+        Ok(Self {
+            input_i: field("input_i")?,
+            input_tp: field("input_tp")?,
+            input_lra: field("input_lra")?,
+            input_thresh: field("input_thresh")?,
+            target_offset: field("target_offset")?,
+        })
+    }
+}
+
+fn loudness_failed() -> ExportError {
+    ExportError::new(
+        "loudness_failed",
+        "The loudness of the mix could not be measured.",
+    )
+}
+
+/// Python's `-?\\d+(\\.\\d+)?` check on loudnorm's JSON numbers.
+fn numeric_text(text: &str) -> bool {
+    let rest = text.strip_prefix('-').unwrap_or(text);
+    let (whole, fraction) = match rest.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (rest, None),
+    };
+    !whole.is_empty()
+        && whole.bytes().all(|byte| byte.is_ascii_digit())
+        && fraction.is_none_or(|fraction| {
+            !fraction.is_empty() && fraction.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
 
 pub fn samples(frames: i64, rate: Rational) -> i64 {
     Rational::whole(frames)
@@ -63,9 +202,13 @@ pub struct MixSource {
 pub struct MixResult {
     pub files: Vec<(String, PathBuf)>,
     pub loudness_before: Value,
+    pub loudnorm: Option<Loudnorm>,
     pub warnings: Vec<String>,
     pub target_lufs: Option<f64>,
     pub ceiling_dbtp: f64,
+    /// No target: the one gain (dB, never above 0) that keeps the mix under the ceiling.
+    pub gain_db: f64,
+    pub lra_lu: Option<f64>,
 }
 
 pub fn sources(plan: &Plan) -> Vec<MixSource> {
@@ -278,7 +421,11 @@ fn source_chain(
     }
 }
 
-fn quiet_run(args: &[String], cancel: Option<&dyn Fn() -> bool>) -> Result<(), ExportError> {
+fn quiet_run(
+    args: &[String],
+    cancel: Option<&dyn Fn() -> bool>,
+    what: &str,
+) -> Result<(), ExportError> {
     let mut child = Command::new(&args[0])
         .arg("-v")
         .arg("error")
@@ -307,7 +454,7 @@ fn quiet_run(args: &[String], cancel: Option<&dyn Fn() -> bool>) -> Result<(), E
                     .unwrap_or_default();
                 return Err(ExportError::with_details(
                     "render_failed",
-                    "The sound mix could not be written.",
+                    &format!("{what} could not be written."),
                     json!({"stderr": text.lines().rev().take(4).collect::<Vec<_>>()}),
                 ));
             }
@@ -315,7 +462,7 @@ fn quiet_run(args: &[String], cancel: Option<&dyn Fn() -> bool>) -> Result<(), E
             Err(_) => {
                 return Err(ExportError::new(
                     "render_failed",
-                    "The sound mix could not be written.",
+                    &format!("{what} could not be written."),
                 ))
             }
         }
@@ -329,7 +476,7 @@ fn quiet_run(args: &[String], cancel: Option<&dyn Fn() -> bool>) -> Result<(), E
             let _ = child.wait();
             return Err(ExportError::new(
                 "render_failed",
-                "The sound mix took too long.",
+                &format!("{what} took too long."),
             ));
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -342,6 +489,7 @@ pub fn render_mix(
     folder: &Path,
     ffmpeg: &Path,
     cancel: Option<&dyn Fn() -> bool>,
+    delivery: Delivery,
 ) -> Result<MixResult, ExportError> {
     std::fs::create_dir_all(folder).map_err(|_| {
         ExportError::new("render_failed", "The sound mix folder could not be made.")
@@ -469,7 +617,7 @@ pub fn render_mix(
             path.to_string_lossy().to_string(),
         ]);
     }
-    quiet_run(&command, cancel)?;
+    quiet_run(&command, cancel, "The sound mix")?;
     for (name, path) in &files {
         let got = count_samples_wav(ffmpeg, path)?;
         if got != total {
@@ -493,13 +641,205 @@ pub fn render_mix(
                 .unwrap_or(0.0)
         ));
     }
+    let mut loudnorm = None;
+    let mut gain_db = 0.0;
+    if before.get("integrated_lufs").is_none_or(Value::is_null) {
+        warnings.push("The mix is silent; film.mp4 is not loudness-normalised.".to_string());
+    } else if let Some(target_lufs) = delivery.target_lufs {
+        loudnorm = Some(loudnorm_pass1(
+            ffmpeg,
+            &files[0].1,
+            target_lufs,
+            delivery.ceiling_dbtp - CEILING_MARGIN,
+            delivery.lra_lu,
+        )?);
+    } else {
+        gain_db = ceiling_gain(
+            before.get("true_peak_dbtp").and_then(Value::as_f64),
+            delivery.ceiling_dbtp,
+        );
+    }
     Ok(MixResult {
         files,
         loudness_before: before,
+        loudnorm,
         warnings,
-        target_lufs: Some(TARGET_LUFS),
-        ceiling_dbtp: TARGET_TP,
+        target_lufs: delivery.target_lufs,
+        ceiling_dbtp: delivery.ceiling_dbtp,
+        gain_db,
+        lra_lu: delivery.lra_lu,
     })
+}
+
+/// The one gain (dB, never above 0) that puts a true peak CEILING_MARGIN under the ceiling.
+pub fn ceiling_gain(true_peak: Option<f64>, ceiling_dbtp: f64) -> f64 {
+    match true_peak {
+        None => 0.0,
+        Some(true_peak) => {
+            let gain = 0.0_f64.min(ceiling_dbtp - CEILING_MARGIN - true_peak);
+            (gain * 100.0).round() / 100.0
+        }
+    }
+}
+
+fn lra_setting(lra_lu: Option<f64>) -> f64 {
+    lra_lu.unwrap_or(LOUDNORM_LRA)
+}
+
+/// The pass-2 filter: one gain when the true-peak ceiling allows it
+/// (`linear=true`), else loudnorm's dynamic mode.
+pub fn loudnorm_filter(
+    measured: &Loudnorm,
+    target_lufs: f64,
+    true_peak: f64,
+    lra_lu: Option<f64>,
+) -> String {
+    format!(
+        "loudnorm=I={target_lufs}:TP={true_peak}:LRA={}:measured_I={}:measured_TP={}:measured_LRA={}:measured_thresh={}:offset={}:linear=true:print_format=json",
+        lra_setting(lra_lu),
+        measured.input_i,
+        measured.input_tp,
+        measured.input_lra,
+        measured.input_thresh,
+        measured.target_offset
+    )
+}
+
+/// Pass 1: measure the source with loudnorm's own meter for pass 2.
+pub fn loudnorm_pass1(
+    ffmpeg: &Path,
+    path: &Path,
+    target_lufs: f64,
+    true_peak: f64,
+    lra_lu: Option<f64>,
+) -> Result<Loudnorm, ExportError> {
+    let chain = format!(
+        "loudnorm=I={target_lufs}:TP={true_peak}:LRA={}:print_format=json",
+        lra_setting(lra_lu)
+    );
+    let text = ffmpeg_stderr(ffmpeg, path, &chain)?;
+    Loudnorm::from_json(&text)
+}
+
+/// A finished film file's audio, normalised to the delivery.
+#[derive(Debug)]
+pub struct Normalised {
+    pub before: Value,
+    pub normalization: String,
+    pub written: bool,
+    pub warning: Option<String>,
+}
+
+/// Delivery loudness on a rendered film whose sound is not a sound-track mix:
+/// measure its audio, then write `target` with the picture copied and the
+/// audio through two-pass loudnorm to the target (or, without a target, the
+/// one gain under the ceiling).
+#[allow(clippy::too_many_arguments)]
+pub fn normalise_file(
+    ffmpeg: &Path,
+    source: &Path,
+    target: &Path,
+    delivery: Delivery,
+    audio_args: &[String],
+    total_samples: i64,
+    cancel: Option<&dyn Fn() -> bool>,
+) -> Result<Normalised, ExportError> {
+    let before = measure(ffmpeg, source)?;
+    if before.get("integrated_lufs").is_none_or(Value::is_null) {
+        return Ok(Normalised {
+            before,
+            normalization: "none".to_string(),
+            written: false,
+            warning: Some("The film's sound is silent; it is not loudness-normalised.".to_string()),
+        });
+    }
+    let (chain, normalization) = match delivery.target_lufs {
+        None => {
+            let gain = ceiling_gain(
+                before.get("true_peak_dbtp").and_then(Value::as_f64),
+                delivery.ceiling_dbtp,
+            );
+            if gain == 0.0 {
+                return Ok(Normalised {
+                    before,
+                    normalization: "none".to_string(),
+                    written: false,
+                    warning: None,
+                });
+            }
+            (
+                format!("volume={gain}dB"),
+                format!("gain {gain:+} dB (true-peak ceiling)"),
+            )
+        }
+        Some(target_lufs) => {
+            let true_peak = delivery.ceiling_dbtp - CEILING_MARGIN;
+            let measured = loudnorm_pass1(ffmpeg, source, target_lufs, true_peak, delivery.lra_lu)?;
+            (
+                format!(
+                    "{},aresample={AUDIO_RATE}",
+                    loudnorm_filter(&measured, target_lufs, true_peak, delivery.lra_lu)
+                ),
+                "loudnorm two-pass".to_string(),
+            )
+        }
+    };
+    let mut command = vec![
+        ffmpeg.to_string_lossy().to_string(),
+        "-y".to_string(),
+        "-i".to_string(),
+        source.to_string_lossy().to_string(),
+        "-map".to_string(),
+        "0:v:0".to_string(),
+        "-map".to_string(),
+        "0:a:0".to_string(),
+        "-c:v".to_string(),
+        "copy".to_string(),
+        "-af".to_string(),
+        format!(
+            "{chain},apad=whole_len={total_samples},atrim=end_sample={total_samples},asetpts=N/SR/TB"
+        ),
+    ];
+    command.extend(audio_args.iter().cloned());
+    command.extend([
+        "-ar".to_string(),
+        AUDIO_RATE.to_string(),
+        "-ac".to_string(),
+        "2".to_string(),
+        "-movflags".to_string(),
+        "+faststart".to_string(),
+        "-map_metadata".to_string(),
+        "0".to_string(),
+        target.to_string_lossy().to_string(),
+    ]);
+    quiet_run(&command, cancel, "The film's sound")?;
+    Ok(Normalised {
+        before,
+        normalization,
+        written: true,
+        warning: None,
+    })
+}
+
+/// The written film's true peak must sit under the requested ceiling.
+pub fn check_ceiling(after: &Value, ceiling_dbtp: f64) -> Result<(), ExportError> {
+    let Some(peak) = after.get("true_peak_dbtp").and_then(Value::as_f64) else {
+        return Ok(());
+    };
+    if peak <= ceiling_dbtp {
+        return Ok(());
+    }
+    Err(ExportError::with_details(
+        "loudness_over_ceiling",
+        &format!(
+            "The film's true peak is {peak:+.1} dBTP, above the ceiling of {ceiling_dbtp:+.1} dBTP; nothing was exported."
+        ),
+        json!({
+            "true_peak_dbtp": peak,
+            "ceiling_dbtp": ceiling_dbtp,
+            "integrated_lufs": after.get("integrated_lufs").cloned().unwrap_or(Value::Null)
+        }),
+    ))
 }
 
 fn count_samples_wav(ffmpeg: &Path, path: &Path) -> Result<i64, ExportError> {
@@ -589,7 +929,7 @@ pub fn report(result: &MixResult, after: Option<Value>, applied: Option<&str>) -
         "before": result.loudness_before,
         "after": after,
         "normalization": applied.unwrap_or("none"),
-        "lra_target_lu": DEFAULT_LRA,
+        "lra_target_lu": result.lra_lu,
         "warnings": result.warnings
     })
 }
@@ -621,4 +961,95 @@ pub fn sound_tracks_manifest(plan: &Plan) -> Value {
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn delivery(value: Value) -> Delivery {
+        Delivery::from_request(Some(&value))
+            .expect("valid loudness")
+            .expect("requested loudness")
+    }
+
+    #[test]
+    fn delivery_defaults_match_python() {
+        assert_eq!(Delivery::from_request(None).unwrap(), None);
+        assert_eq!(
+            delivery(json!({})),
+            Delivery {
+                target_lufs: None,
+                ceiling_dbtp: -1.0,
+                lra_lu: Some(11.0),
+            }
+        );
+        assert_eq!(
+            delivery(json!({"target_lufs": -23, "ceiling_dbtp": -2, "lra_lu": null})),
+            Delivery {
+                target_lufs: Some(-23.0),
+                ceiling_dbtp: -2.0,
+                lra_lu: None,
+            }
+        );
+        assert_eq!(delivery(json!({"target_lufs": null})).target_lufs, None);
+    }
+
+    #[test]
+    fn delivery_refuses_out_of_range_values() {
+        for value in [
+            json!({"target_lufs": -4}),
+            json!({"target_lufs": -41}),
+            json!({"ceiling_dbtp": 1}),
+            json!({"ceiling_dbtp": -13}),
+            json!({"lra_lu": 0}),
+            json!({"lra_lu": 21}),
+            json!({"lra_lu": true}),
+            json!({"target_lufs": true}),
+            json!({"lra_lu": "11"}),
+            json!({"unknown": 1}),
+            json!(["target_lufs"]),
+        ] {
+            let error = Delivery::from_request(Some(&value)).unwrap_err();
+            assert_eq!(error.code, "invalid_request", "{value}");
+        }
+    }
+
+    #[test]
+    fn ceiling_gain_is_never_above_zero() {
+        assert_eq!(ceiling_gain(None, -1.0), 0.0);
+        assert_eq!(ceiling_gain(Some(-10.0), -1.0), 0.0);
+        assert_eq!(ceiling_gain(Some(0.0), -1.0), -1.5);
+        assert_eq!(ceiling_gain(Some(-6.06), -7.0), -1.44);
+    }
+
+    #[test]
+    fn loudnorm_filter_carries_the_measured_values() {
+        let measured = Loudnorm {
+            input_i: "-21.00".to_string(),
+            input_tp: "-3.00".to_string(),
+            input_lra: "5.00".to_string(),
+            input_thresh: "-31.00".to_string(),
+            target_offset: "-0.10".to_string(),
+        };
+        let filtered = loudnorm_filter(&measured, -14.0, -1.5, Some(11.0));
+        assert_eq!(
+            filtered,
+            "loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=-21.00:measured_TP=-3.00:measured_LRA=5.00:measured_thresh=-31.00:offset=-0.10:linear=true:print_format=json"
+        );
+        assert!(loudnorm_filter(&measured, -23.0, -1.5, None).contains(":LRA=50:"));
+    }
+
+    #[test]
+    fn above_ceiling_is_refused_with_the_python_facts() {
+        let after = json!({"integrated_lufs": -12.3, "true_peak_dbtp": -0.4});
+        let error = check_ceiling(&after, -1.0).unwrap_err();
+        assert_eq!(error.code, "loudness_over_ceiling");
+        assert_eq!(
+            error.details.unwrap(),
+            json!({"true_peak_dbtp": -0.4, "ceiling_dbtp": -1.0, "integrated_lufs": -12.3})
+        );
+        check_ceiling(&json!({"true_peak_dbtp": -1.0}), -1.0).unwrap();
+        check_ceiling(&json!({"true_peak_dbtp": null}), -1.0).unwrap();
+    }
 }
