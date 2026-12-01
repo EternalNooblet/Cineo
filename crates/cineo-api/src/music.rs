@@ -12,6 +12,7 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use crate::audio_stems;
 use crate::music_bridge;
 use crate::music_cache;
 use crate::music_contracts;
@@ -525,6 +526,481 @@ pub async fn interpretation_write(
         }
     }
     Json(out).into_response()
+}
+
+// --- Audio stems -------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioStemsBody {
+    path: String,
+    #[serde(default)]
+    approved_roots: Vec<String>,
+    #[serde(default)]
+    project_ref: Option<ProjectReferenceBody>,
+    #[serde(default = "default_split")]
+    split: String,
+}
+
+fn default_split() -> String {
+    "four".to_string()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioStemsSoundBody {
+    path: String,
+    #[serde(default)]
+    approved_roots: Vec<String>,
+    #[serde(default)]
+    project_ref: Option<ProjectReferenceBody>,
+    #[serde(default = "default_split")]
+    split: String,
+    audible: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioStemsToMediaBody {
+    path: String,
+    #[serde(default)]
+    approved_roots: Vec<String>,
+    project_ref: ProjectReferenceBody,
+    #[serde(default = "default_split")]
+    split: String,
+    #[serde(default)]
+    stems: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioStemsJobBody {
+    job_id: String,
+}
+
+fn stems_error(status: StatusCode, code: &str, message: &str) -> Response {
+    (
+        status,
+        Json(json!({"error": {"code": code, "message": message}})),
+    )
+        .into_response()
+}
+
+fn stems_source(
+    state: &AppState,
+    body: &AudioStemsBody,
+) -> Result<(PathBuf, String), Box<Response>> {
+    if body.path.is_empty() || body.path.chars().count() > 4096 {
+        return Err(Box::new(stems_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The stems request is invalid",
+        )));
+    }
+    if !audio_stems::SPLITS.contains(&body.split.as_str()) {
+        return Err(Box::new(stems_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "stems_split_unknown",
+            "Split is 'vocals_rest' or 'four'",
+        )));
+    }
+    let reference = body.project_ref.as_ref().map(|reference| {
+        (
+            reference.project_id.as_str(),
+            reference.directory.as_deref(),
+        )
+    });
+    let roots = cineo_store::roots::resolve_roots(
+        &state.layout.home,
+        reference,
+        &body.approved_roots,
+        std::slice::from_ref(&body.path),
+        true,
+        cineo_store::roots::Caller::Artist,
+    )
+    .map_err(|error| Box::new(folder_refusal(error)))?;
+    let Ok(candidate) = std::fs::canonicalize(&body.path) else {
+        return Err(Box::new(stems_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "stems_source_refused",
+            "The local video file does not exist.",
+        )));
+    };
+    let allowed = roots.iter().any(|root| {
+        cineo_store::roots::canonical(root)
+            .map(|root| candidate.starts_with(root))
+            .unwrap_or(false)
+    });
+    if !allowed || !candidate.is_file() {
+        return Err(Box::new(stems_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "stems_source_refused",
+            "The local video file does not exist.",
+        )));
+    }
+    let suffix = candidate
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if !matches!(
+        suffix.as_str(),
+        "wav" | "mp3" | "flac" | "opus" | "ogg" | "oga" | "m4a" | "aac"
+    ) {
+        return Err(Box::new(stems_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "stems_not_sound",
+            "Only a sound file has stems",
+        )));
+    }
+    let digest = match audio_stems::sha256_file(&candidate) {
+        Ok(digest) => digest,
+        Err(error) => {
+            return Err(Box::new(stems_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                error.code,
+                &error.message,
+            )))
+        }
+    };
+    Ok((candidate, digest))
+}
+
+fn stems_folder(state: &AppState, digest: &str, split: &str) -> Result<PathBuf, Box<Response>> {
+    audio_stems::split_dir(&state.layout.home, digest, split)
+        .ok_or_else(|| {
+            Box::new(stems_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "stems_failed",
+                "The separation failed",
+            ))
+        })
+}
+
+pub async fn stems_read(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<AudioStemsBody>,
+) -> Response {
+    if body.approved_roots.len() > 32 {
+        return stems_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The stems request is invalid",
+        );
+    }
+    let (_source, digest) = match stems_source(&state, &body) {
+        Ok(value) => value,
+        Err(response) => return *response,
+    };
+    let folder = match stems_folder(&state, &digest, &body.split) {
+        Ok(folder) => folder,
+        Err(response) => return *response,
+    };
+    let kept = audio_stems::stored(&folder);
+    Json(json!({
+        "ok": true,
+        "split": body.split,
+        "result": kept,
+        "splits": audio_stems::health(),
+        "labels": audio_stems::labels(),
+        "models": audio_stems::models()
+    }))
+    .into_response()
+}
+
+pub async fn stems_status(Json(body): Json<AudioStemsJobBody>) -> Response {
+    if body.job_id.len() != 36
+        || !body.job_id.starts_with("stm_")
+        || !body.job_id[4..].bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return stems_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The stems request is invalid",
+        );
+    }
+    Json(json!({
+        "ok": false,
+        "reason_code": "stems_job_unknown",
+        "message": "No such separation (it ended long ago or the backend restarted)."
+    }))
+    .into_response()
+}
+
+pub async fn stems_stop(Json(body): Json<AudioStemsJobBody>) -> Response {
+    if body.job_id.len() != 36
+        || !body.job_id.starts_with("stm_")
+        || !body.job_id[4..].bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return stems_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The stems request is invalid",
+        );
+    }
+    Json(json!({
+        "ok": false,
+        "reason_code": "stems_job_unknown",
+        "message": "No such separation."
+    }))
+    .into_response()
+}
+
+pub async fn stems_start(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<AudioStemsBody>,
+) -> Response {
+    if body.approved_roots.len() > 32 {
+        return stems_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The stems request is invalid",
+        );
+    }
+    let (_source, digest) = match stems_source(&state, &body) {
+        Ok(value) => value,
+        Err(response) => return *response,
+    };
+    let folder = match stems_folder(&state, &digest, &body.split) {
+        Ok(folder) => folder,
+        Err(response) => return *response,
+    };
+    if let Some(kept) = audio_stems::stored(&folder) {
+        return Json(json!({
+            "ok": true,
+            "job_id": null,
+            "split": body.split,
+            "status": "done",
+            "progress": 1.0,
+            "stage": "stored",
+            "result": kept
+        }))
+        .into_response();
+    }
+    let health = audio_stems::health();
+    let entry = &health[&body.split];
+    let reasons: Vec<&str> = entry["reasons"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    stems_error(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "stems_not_ready",
+        &reasons.join("; "),
+    )
+}
+
+pub async fn stems_sound(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<AudioStemsSoundBody>,
+) -> Response {
+    if body.audible.is_empty() || body.audible.len() > 4 {
+        return stems_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The stems request is invalid",
+        );
+    }
+    let request = AudioStemsBody {
+        path: body.path.clone(),
+        approved_roots: body.approved_roots.clone(),
+        project_ref: body.project_ref.clone(),
+        split: body.split.clone(),
+    };
+    let (_source, digest) = match stems_source(&state, &request) {
+        Ok(value) => value,
+        Err(response) => return *response,
+    };
+    let folder = match stems_folder(&state, &digest, &body.split) {
+        Ok(folder) => folder,
+        Err(response) => return *response,
+    };
+    let Some(kept) = audio_stems::stored(&folder) else {
+        return stems_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "stems_missing",
+            "Stems not separated",
+        );
+    };
+    let audible: Vec<String> = kept["stems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|stem| stem["id"].as_str())
+        .filter(|id| body.audible.iter().any(|value| value == id))
+        .map(ToString::to_string)
+        .collect();
+    match audio_stems::mix_audible(&folder, &kept, &audible) {
+        Ok(bytes) => Json(audio_stems::sound_response(&bytes, &audible)).into_response(),
+        Err(error) => stems_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            error.code,
+            &error.message,
+        ),
+    }
+}
+
+pub async fn stems_to_media(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<AudioStemsToMediaBody>,
+) -> Response {
+    if body.stems.as_ref().is_some_and(|stems| stems.len() > 4) {
+        return stems_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The stems request is invalid",
+        );
+    }
+    let request = AudioStemsBody {
+        path: body.path.clone(),
+        approved_roots: body.approved_roots.clone(),
+        project_ref: Some(body.project_ref.clone()),
+        split: body.split.clone(),
+    };
+    let (source, digest) = match stems_source(&state, &request) {
+        Ok(value) => value,
+        Err(response) => return *response,
+    };
+    let folder = match stems_folder(&state, &digest, &body.split) {
+        Ok(folder) => folder,
+        Err(response) => return *response,
+    };
+    let Some(kept) = audio_stems::stored(&folder) else {
+        return stems_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "stems_missing",
+            "Stems not separated",
+        );
+    };
+    let Some(directory) = music_project_directory(&state, &body.project_ref) else {
+        return stems_error(
+            StatusCode::NOT_FOUND,
+            "project_not_found",
+            "The project could not be read",
+        );
+    };
+    let folders = match cineo_store::project::project_folders(&directory, &body.project_ref.project_id)
+    {
+        Ok(folders) => folders,
+        Err(error) => {
+            return stems_error(
+                if error.code == "project_not_found" {
+                    StatusCode::NOT_FOUND
+                } else {
+                    StatusCode::SERVICE_UNAVAILABLE
+                },
+                &error.code,
+                "The project could not be read",
+            )
+        }
+    };
+    let project_name = cinneo_project_name(&directory, &body.project_ref.project_id);
+    let song = source
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .map(|stem| audio_stems::safe_name(stem, 48))
+        .unwrap_or_else(|| "song".to_string());
+    let target = folders.output_folder.join("Stems").join(&song);
+    if let Err(error) = std::fs::create_dir_all(&target) {
+        return stems_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "stems_failed",
+            &format!("The stems could not be copied: {error}"),
+        );
+    }
+    let wanted: Vec<Value> = kept["stems"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|stem| {
+            body.stems
+                .as_ref()
+                .is_none_or(|wanted| wanted.iter().any(|id| Some(id.as_str()) == stem["id"].as_str()))
+        })
+        .collect();
+    let mut rule_stem: Option<String> = None;
+    let mut added = Vec::new();
+    for stem in wanted {
+        let Some(id) = stem["id"].as_str() else {
+            continue;
+        };
+        let Some(label) = stem["label"].as_str() else {
+            continue;
+        };
+        let Ok(data) = std::fs::read(folder.join(format!("{id}.flac"))) else {
+            return stems_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "stems_missing",
+                "Stems not separated",
+            );
+        };
+        let existing = existing_stem(&target, label, &data);
+        let out_name = match existing {
+            Some(name) => name,
+            None => {
+                if rule_stem.is_none() {
+                    rule_stem = Some(cineo_store::naming::name_for(
+                        &directory,
+                        Some(&target),
+                        &project_name,
+                        "audio",
+                        None,
+                        None,
+                        chrono::Local::now(),
+                        "",
+                    ));
+                }
+                format!("{} · {label}.flac", rule_stem.clone().unwrap_or_default())
+            }
+        };
+        let out = target.join(&out_name);
+        if std::fs::read(&out).ok().as_deref() != Some(data.as_slice()) {
+            if cineo_store::atomic_write(&out, &data, 0o600).is_err() {
+                return stems_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "stems_failed",
+                    "The stems could not be copied",
+                );
+            }
+        }
+        added.push(json!({
+            "id": id,
+            "label": label,
+            "name": out_name,
+            "item_id": format!("file:{}", music_cache::sha256_bytes(&data))
+        }));
+    }
+    Json(json!({
+        "ok": true,
+        "folder": target.file_name().and_then(|name| name.to_str()).unwrap_or("Stems"),
+        "added": added
+    }))
+    .into_response()
+}
+
+fn existing_stem(target: &Path, label: &str, data: &[u8]) -> Option<String> {
+    let suffix = format!(" · {label}.flac");
+    let Ok(entries) = std::fs::read_dir(target) else {
+        return None;
+    };
+    let mut matches = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.ends_with(&suffix) && std::fs::read(entry.path()).ok().as_deref() == Some(data) {
+            matches.push(name);
+        }
+    }
+    matches.sort();
+    matches.into_iter().next()
+}
+
+fn cinneo_project_name(directory: &Path, project_id: &str) -> String {
+    cineo_store::project::read_project(directory, Some(project_id))
+        .map(|project| project.name)
+        .unwrap_or_else(|_| "Project".to_string())
 }
 
 // --- Bridge state, actions and acknowledgements -----------------------------

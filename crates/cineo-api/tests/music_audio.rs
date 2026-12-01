@@ -728,3 +728,186 @@ async fn music_bridge_snapshots_actions_and_acks() {
     .await;
     assert_eq!(value["actions"].as_array().unwrap().len(), 0);
 }
+
+#[tokio::test]
+async fn audio_stems_read_start_sound_and_to_media() {
+    use sha2::{Digest, Sha256};
+
+    let home = tempfile::tempdir().unwrap();
+    let (_projects, project_id, folder) = project(home.path(), "Stems film");
+    let media = folder.join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    let song = media.join("song.wav");
+    if !sine(&song, 0.5) {
+        return;
+    }
+    let mut digest = Sha256::new();
+    digest.update(std::fs::read(&song).unwrap());
+    let sha = hex::encode(digest.finalize());
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let reference = json!({"project_id": project_id});
+
+    let (status, value) = post_json(
+        &app,
+        &cookie,
+        "/api/audio/stems/read",
+        json!({"path": song.to_string_lossy(), "project_ref": reference, "split": "four"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["result"], Value::Null);
+    assert_eq!(value["labels"]["four"], "4 stems");
+    assert_eq!(value["models"]["four"], "HDEMUCS");
+    assert_eq!(value["splits"]["four"]["ready"], false);
+
+    let (status, value) = post_json(
+        &app,
+        &cookie,
+        "/api/audio/stems/start",
+        json!({"path": song.to_string_lossy(), "project_ref": reference, "split": "four"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(value["error"]["code"], "stems_not_ready");
+
+    let (status, value) = post_json(
+        &app,
+        &cookie,
+        "/api/audio/stems/status",
+        json!({"job_id": "stm_00000000000000000000000000000000"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["reason_code"], "stems_job_unknown");
+
+    let stem_folder = home
+        .path()
+        .join("hermes/film-suite/stems")
+        .join(&sha)
+        .join("four");
+    std::fs::create_dir_all(&stem_folder).unwrap();
+    for id in ["vocals", "drums"] {
+        let status = std::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=330:duration=0.5",
+                "-ar",
+                "44100",
+                "-ac",
+                "2",
+                "-c:a",
+                "flac",
+                "-y",
+                stem_folder.join(format!("{id}.flac")).to_str().unwrap(),
+            ])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !status {
+            return;
+        }
+    }
+    let result = json!({
+        "schema": "studio.audio-stems/1",
+        "split": "four",
+        "label": "4 stems",
+        "model_label": "HDEMUCS",
+        "sample_rate": 44100,
+        "channels": 2,
+        "seconds": 0.5,
+        "prompt_id": "p",
+        "took_seconds": 1.0,
+        "stems": [
+            {"id": "vocals", "label": "Vocals", "seconds": 0.5, "peaks": []},
+            {"id": "drums", "label": "Drums", "seconds": 0.5, "peaks": []}
+        ],
+        "measured": {},
+        "made_at": 1.0
+    });
+    std::fs::write(
+        stem_folder.join("result.json"),
+        serde_json::to_vec(&result).unwrap(),
+    )
+    .unwrap();
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/audio/stems/read",
+        json!({"path": song.to_string_lossy(), "project_ref": reference, "split": "four"}),
+    )
+    .await;
+    assert_eq!(value["result"]["split"], "four");
+    assert_eq!(value["result"]["stems"].as_array().unwrap().len(), 2);
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/audio/stems/start",
+        json!({"path": song.to_string_lossy(), "project_ref": reference, "split": "four"}),
+    )
+    .await;
+    assert_eq!(value["job_id"], Value::Null);
+    assert_eq!(value["stage"], "stored");
+    assert_eq!(value["status"], "done");
+
+    let (status, value) = post_json(
+        &app,
+        &cookie,
+        "/api/audio/stems/sound",
+        json!({
+            "path": song.to_string_lossy(),
+            "project_ref": reference,
+            "split": "four",
+            "audible": ["vocals"]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["mime"], "audio/flac");
+    assert_eq!(value["audible"], json!(["vocals"]));
+    assert!(!value["data_b64"].as_str().unwrap().is_empty());
+
+    let (status, value) = post_json(
+        &app,
+        &cookie,
+        "/api/audio/stems/sound",
+        json!({
+            "path": song.to_string_lossy(),
+            "project_ref": reference,
+            "split": "four",
+            "audible": ["other"]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(value["error"]["code"], "stems_all_muted");
+
+    let (status, value) = post_json(
+        &app,
+        &cookie,
+        "/api/audio/stems/to-media",
+        json!({"path": song.to_string_lossy(), "project_ref": reference, "split": "four"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["folder"], "song");
+    assert_eq!(value["added"].as_array().unwrap().len(), 2);
+    let vocals = value["added"][0]["name"].as_str().unwrap();
+    assert!(vocals.ends_with(" · Vocals.flac"));
+    assert!(folder.join("output/Stems/song").join(vocals).is_file());
+    assert!(value["added"][0]["item_id"]
+        .as_str()
+        .unwrap()
+        .starts_with("file:"));
+}

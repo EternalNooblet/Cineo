@@ -30,6 +30,7 @@ use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
 use url::Url;
 
+mod audio_stems;
 mod folders;
 mod image_catalog;
 mod image_loras;
@@ -410,6 +411,12 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/music/bridge/state", post(music::bridge_state))
         .route("/music/bridge/actions", post(music::bridge_actions))
         .route("/music/bridge/ack", post(music::bridge_ack))
+        .route("/audio/stems/start", post(music::stems_start))
+        .route("/audio/stems/status", post(music::stems_status))
+        .route("/audio/stems/stop", post(music::stems_stop))
+        .route("/audio/stems/read", post(music::stems_read))
+        .route("/audio/stems/sound", post(music::stems_sound))
+        .route("/audio/stems/to-media", post(music::stems_to_media))
         .route("/generation/catalog", get(generation_catalog))
         .route("/generation/video-steps", get(generation_video_steps))
         .route(
@@ -4284,6 +4291,7 @@ struct ProjectStateBody {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(Clone)]
 struct ProjectReferenceBody {
     project_id: String,
     #[serde(default)]
