@@ -41,6 +41,7 @@ mod media_probe;
 mod media_trim;
 mod misc;
 mod music;
+mod output_folder;
 mod recipe;
 mod review;
 mod suite_bridge;
@@ -304,6 +305,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/references/read", post(projects_references_read))
         .route("/projects/references/use", post(projects_references_use))
         .route("/projects/settings/naming", put(projects_settings_naming))
+        .route("/projects/settings/output", put(output_folder::write))
         .route("/projects/rename", post(projects_rename))
         .route("/projects/metadata", put(projects_metadata))
         .route(

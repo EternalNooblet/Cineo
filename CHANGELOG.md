@@ -4,6 +4,21 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.44.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/projects/settings/output`: reset to `<project>/output`, choose an
+  existing folder, store it relative when inside the project, and record the
+  machine-local output-folder consent.
+- Tests cover the chosen folder, the consent file and the reset.
+
+### Notes
+
+- Output-folder consent is recorded but not yet consulted when reading a
+  foreign project's output path; the approved-root resolver still confines
+  every write.
+
 ## [0.43.0] - 2026-12-01
 
 ### Added

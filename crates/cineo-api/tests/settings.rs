@@ -208,6 +208,60 @@ async fn project_settings_rename_metadata_and_state_extras() {
     assert!(roots
         .iter()
         .any(|root| root == approved.path().to_string_lossy().as_ref()));
+
+    let output = tempfile::tempdir().unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            csrf(request("PUT", "/api/projects/settings/output"))
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "output_folder": output.path().to_string_lossy()
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["ok"], true);
+    assert_eq!(
+        value["output_folder"],
+        output.path().to_string_lossy().as_ref()
+    );
+    assert_eq!(value["output_folder_default"], false);
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(folder.join("project.json")).unwrap()).unwrap();
+    assert_eq!(
+        manifest["output_folder"],
+        output.path().to_string_lossy().as_ref()
+    );
+    let consents = std::fs::read_to_string(
+        home.path()
+            .join("hermes/film-suite/output-folder-consents.json"),
+    )
+    .unwrap();
+    assert!(consents.contains(&project_id));
+
+    let response = app
+        .oneshot(
+            csrf(request("PUT", "/api/projects/settings/output"))
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "output_folder": null
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["output_folder_default"], true);
 }
 
 #[tokio::test]

@@ -471,6 +471,76 @@ pub fn write_metadata(
     }))
 }
 
+pub fn write_output_folder(
+    directory: &Path,
+    project_id: &str,
+    folder: Option<&str>,
+) -> Result<Value, ProjectError> {
+    use std::sync::Mutex;
+    static WRITE_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = WRITE_LOCK.lock().map_err(|_| {
+        ProjectError::new(
+            "project_unavailable",
+            "The project write lock is unavailable",
+        )
+    })?;
+    let directory = fs::canonicalize(directory).map_err(|_| {
+        ProjectError::new("project_unavailable", "The project folder is unavailable")
+    })?;
+    let mut manifest = read_manifest(&directory)?;
+    if manifest.get("project_id").and_then(Value::as_str) != Some(project_id) {
+        return Err(ProjectError::new(
+            "project_invalid",
+            "The project identity does not match",
+        ));
+    }
+    let stored = match folder.map(str::trim).filter(|value| !value.is_empty()) {
+        None => {
+            let output = directory.join("output");
+            fs::create_dir_all(&output).map_err(|_| {
+                ProjectError::new(
+                    "project_io_failed",
+                    "The output folder could not be created",
+                )
+            })?;
+            "output".to_string()
+        }
+        Some(folder) => {
+            let chosen = fs::canonicalize(folder).map_err(|_| {
+                ProjectError::new("invalid_project", "The output folder does not exist")
+            })?;
+            if !chosen.is_dir() {
+                return Err(ProjectError::new(
+                    "invalid_project",
+                    "The output folder does not exist",
+                ));
+            }
+            root_to_disk(&chosen, &directory)
+        }
+    };
+    let previous_updated = manifest
+        .get("updated_at")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let updated_at = next_timestamp(previous_updated);
+    let revision = manifest
+        .get("revision")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    manifest["output_folder"] = Value::String(stored);
+    manifest["revision"] = Value::from(revision + 1);
+    manifest["updated_at"] = Value::String(updated_at);
+    let payload = serde_json::to_vec(&manifest)
+        .map_err(|_| ProjectError::new("project_invalid", "The project manifest is invalid"))?;
+    crate::atomic_write(&directory.join("project.json"), &payload, 0o600).map_err(|_| {
+        ProjectError::new(
+            "project_io_failed",
+            "The project manifest could not be written",
+        )
+    })?;
+    Ok(manifest)
+}
+
 pub fn rename_project(
     directory: &Path,
     project_id: &str,
