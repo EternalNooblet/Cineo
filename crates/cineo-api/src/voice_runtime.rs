@@ -2300,6 +2300,9 @@ struct QueuedTake {
     target_id: String,
     seed: i64,
     client_request_id: String,
+    home: PathBuf,
+    workflow_root: PathBuf,
+    origin: String,
     state: String,
     error: Option<String>,
     directory: PathBuf,
@@ -2626,6 +2629,9 @@ fn generate_plan(
             target_id: body.target_id.clone(),
             seed,
             client_request_id,
+            home: PathBuf::new(),
+            workflow_root: PathBuf::new(),
+            origin: String::new(),
             state: "waiting".to_string(),
             error: None,
             directory: project.directory.clone(),
@@ -2667,18 +2673,19 @@ fn generate_plan(
 }
 
 fn enqueue_takes(home: &Path, workflow_root: &Path, origin: &str, mut queued: Vec<QueuedTake>) {
+    for item in &mut queued {
+        item.home = home.to_path_buf();
+        item.workflow_root = workflow_root.to_path_buf();
+        item.origin = origin.to_string();
+    }
     {
         let mut queue = voice_queue().lock().expect("voice queue");
         queue.waiting.append(&mut queued);
     }
-    wake_worker(
-        home.to_path_buf(),
-        workflow_root.to_path_buf(),
-        origin.to_string(),
-    );
+    wake_worker();
 }
 
-fn wake_worker(home: PathBuf, workflow_root: PathBuf, origin: String) {
+fn wake_worker() {
     let should_start = {
         let mut queue = voice_queue().lock().expect("voice queue");
         if queue.active {
@@ -2689,11 +2696,25 @@ fn wake_worker(home: PathBuf, workflow_root: PathBuf, origin: String) {
         }
     };
     if should_start {
-        tokio::spawn(run_worker(home, workflow_root, origin));
+        let spawned = std::thread::Builder::new()
+            .name("fs-voice-takes".to_string())
+            .spawn(|| {
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    voice_queue().lock().expect("voice queue").active = false;
+                    return;
+                };
+                runtime.block_on(run_worker());
+            });
+        if spawned.is_err() {
+            voice_queue().lock().expect("voice queue").active = false;
+        }
     }
 }
 
-async fn run_worker(home: PathBuf, workflow_root: PathBuf, origin: String) {
+async fn run_worker() {
     loop {
         let item = {
             let mut queue = voice_queue().lock().expect("voice queue");
@@ -2710,7 +2731,7 @@ async fn run_worker(home: PathBuf, workflow_root: PathBuf, origin: String) {
             item
         };
         let started = item.clone();
-        match run_take(&home, &workflow_root, &origin, item).await {
+        match run_take(item).await {
             Ok(()) => {}
             Err(error) => {
                 let mut queue = voice_queue().lock().expect("voice queue");
@@ -2867,13 +2888,10 @@ fn fail_take(home: &Path, project_id: &str, studio_job_id: &str, message: &str) 
     }
 }
 
-async fn run_take(
-    home: &Path,
-    workflow_root: &Path,
-    origin: &str,
-    item: QueuedTake,
-) -> Result<(), String> {
-    let target = cineo_voice::targets::load_target(workflow_root, &item.target_id)
+async fn run_take(item: QueuedTake) -> Result<(), String> {
+    let home = item.home.as_path();
+    let origin = item.origin.as_str();
+    let target = cineo_voice::targets::load_target(&item.workflow_root, &item.target_id)
         .map_err(|error| error.message)?;
     let folder = item
         .output
