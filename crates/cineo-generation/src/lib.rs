@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 
+pub mod take_facts;
+
 const IMAGE_SCHEMA: &str = "image-producer-jobs.sqlite3";
 const VIDEO_SCHEMA: &str = "generation-jobs.sqlite3";
 const JOBS_SCHEMA: &str = "studio.jobs-list/1";
@@ -18,7 +20,7 @@ pub struct GenerationError {
 }
 
 impl GenerationError {
-    fn new(code: &str, message: &str) -> Self {
+    pub fn new(code: &str, message: &str) -> Self {
         Self {
             code: code.to_string(),
             message: message.to_string(),

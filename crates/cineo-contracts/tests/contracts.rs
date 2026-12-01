@@ -132,6 +132,18 @@ fn generation_catalog_matches_the_python_projection() {
 }
 
 #[test]
+fn video_steps_match_the_python_projection() {
+    let steps = cineo_contracts::video_steps();
+    let steps = steps.as_array().unwrap();
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["schema"], "studio.video-step/1");
+    assert_eq!(steps[0]["id"], "minimax-h3-frames-v1");
+    assert_eq!(steps[0]["frame_grid"]["modulus"], 17);
+    assert_eq!(steps[1]["id"], "minimax-h3-references-v1");
+    assert_eq!(steps[1]["motion_guide"]["max"], 1);
+}
+
+#[test]
 fn route_tools_resolve_to_the_generated_route_table() {
     let routes = load_routes(&contracts().join("routes.json")).unwrap();
     let mounted: HashSet<(&str, &str)> = routes

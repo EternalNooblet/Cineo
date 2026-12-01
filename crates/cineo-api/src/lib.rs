@@ -319,6 +319,9 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/image/edits/read", post(image_edits_read))
         .route("/image/edits/write", post(image_edits_write))
         .route("/generation/catalog", get(generation_catalog))
+        .route("/generation/video-steps", get(generation_video_steps))
+        .route("/generation/take/freeze-check", post(take_freeze_check))
+        .route("/generation/take/lineage", post(take_lineage))
         .route("/jobs/list", post(jobs_list))
         .route("/jobs/dismiss", post(jobs_dismiss))
         .route("/submit", post(generation_submit))
@@ -3269,6 +3272,67 @@ async fn jobs_list(State(state): State<Arc<AppState>>, Json(body): Json<JobsList
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct TakeFactsBody {
+    owner_scope: String,
+    studio_job_id: String,
+}
+
+fn valid_studio_take_id(value: &str) -> bool {
+    value
+        .strip_prefix("studio:")
+        .is_some_and(|body| body.len() == 32 && body.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+fn take_facts_error(error: cineo_generation::GenerationError) -> Response {
+    Json(json!({
+        "error": error.message,
+        "reason_code": error.code
+    }))
+    .into_response()
+}
+
+async fn take_freeze_check(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<TakeFactsBody>,
+) -> Response {
+    if !valid_owner_scope(&body.owner_scope) || !valid_studio_take_id(&body.studio_job_id) {
+        return take_facts_error(cineo_generation::GenerationError::new(
+            "invalid_request",
+            "The take request is invalid.",
+        ));
+    }
+    match cineo_generation::take_facts::freeze_check(
+        &state.layout.home,
+        &body.owner_scope,
+        &body.studio_job_id,
+    ) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => take_facts_error(error),
+    }
+}
+
+async fn take_lineage(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<TakeFactsBody>,
+) -> Response {
+    if !valid_owner_scope(&body.owner_scope) || !valid_studio_take_id(&body.studio_job_id) {
+        return take_facts_error(cineo_generation::GenerationError::new(
+            "invalid_request",
+            "The take request is invalid.",
+        ));
+    }
+    match cineo_generation::take_facts::lineage(
+        &state.layout.home,
+        &body.owner_scope,
+        &body.studio_job_id,
+    ) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => take_facts_error(error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct JobsDismissBody {
     owner_scope: String,
     #[serde(default)]
@@ -4840,6 +4904,10 @@ async fn projects_timeline_revisions(
 
 async fn generation_catalog() -> Json<Value> {
     Json(cineo_contracts::generation_catalog())
+}
+
+async fn generation_video_steps() -> Json<Value> {
+    Json(json!({"steps": cineo_contracts::video_steps()}))
 }
 
 #[derive(Debug, Deserialize)]

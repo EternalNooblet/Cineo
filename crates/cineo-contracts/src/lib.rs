@@ -26,6 +26,13 @@ pub fn generation_catalog() -> serde_json::Value {
     .expect("the generation catalog contract is valid JSON")
 }
 
+/// The video-step manifests, generated from
+/// `core/dashboard/generation/video_steps.py`.
+pub fn video_steps() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../rust/contracts/video-steps.json"))
+        .expect("the video steps contract is valid JSON")
+}
+
 /// HTTP methods a route tool may dispatch with.
 pub const TOOL_METHODS: [&str; 3] = ["GET", "POST", "PUT"];
 

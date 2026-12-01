@@ -4,6 +4,23 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.33.0] - 2026-12-01
+
+### Added
+
+- Rust H3 take facts: `/api/generation/take/freeze-check` and
+  `/api/generation/take/lineage` read the video ledger and the write-once
+  `h3-take-facts/<sha256>.json` sidecars; parents, children, relation labels
+  and the unmeasured/not-continuable answers match the reference.
+- Rust `/api/generation/video-steps`, generated from the Python video-step
+  manifests and checked in as `rust/contracts/video-steps.json`.
+- Tests cover the sidecar reader, the lineage answers and both HTTP routes.
+
+### Notes
+
+- Media probe/frame routes wait on the approved-root resolver; the rest of the
+  generation lifecycle still proxies.
+
 ## [0.32.0] - 2026-12-01
 
 ### Added
