@@ -278,6 +278,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             "/projects/state",
             post(projects_state).put(projects_state_write),
         )
+        .route("/projects/script/read", post(projects_script_read))
         .route("/projects/timeline/read", post(projects_timeline_read))
         .fallback(any(proxy_handler));
 
@@ -628,6 +629,34 @@ async fn projects_open_recent(
     }
     match cineo_store::project::find_recent(&state.layout.home, &body.project_id) {
         Ok(directory) => open_response(&directory, Some(&body.project_id)),
+        Err(error) => project_error(&error.code, &error.message),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScriptReadBody {
+    project_ref: ProjectReferenceBody,
+    #[serde(default)]
+    view: Option<String>,
+}
+
+async fn projects_script_read(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptReadBody>,
+) -> Response {
+    let reference = body.project_ref;
+    if !valid_project_id(&reference.project_id) {
+        return project_error("project_invalid", "The project identity is invalid");
+    }
+    let view = body.view.as_deref().unwrap_or("structured");
+    match cineo_store::project::read_script(
+        &state.layout.home,
+        &reference.project_id,
+        reference.directory.as_deref(),
+        view,
+    ) {
+        Ok(value) => Json(value).into_response(),
         Err(error) => project_error(&error.code, &error.message),
     }
 }

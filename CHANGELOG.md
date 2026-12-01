@@ -4,6 +4,20 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-12-01
+
+### Added
+
+- Rust script reads from `script/script.json` and `script/script.fountain`, with
+  structured, fountain and both views for the script and project pages.
+- Project creation, recent listing, open/open-recent, state reads/writes and
+  timeline reads now run in Rust against the reference files.
+
+### Notes
+
+- Script writes, sample-project copy, timeline writes, media and generation
+  still proxy to Python.
+
 ## [0.11.0] - 2026-12-01
 
 ### Added

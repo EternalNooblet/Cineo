@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 const MANIFEST_SCHEMA: &str = "hermes-film-project/v1";
 const STATE_SCHEMA: &str = "hermes-film-shoot-state/v1";
@@ -526,6 +526,95 @@ fn default_state() -> Value {
         "h3Aspect": "",
         "h3Megapixels": ""
     })
+}
+
+pub fn read_script(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+    view: &str,
+) -> Result<Value, ProjectError> {
+    let directory = match directory.filter(|value| !value.trim().is_empty()) {
+        Some(directory) => PathBuf::from(directory),
+        None => find_recent(home, project_id)?,
+    };
+    let directory = fs::canonicalize(directory).map_err(|_| {
+        ProjectError::new("project_unavailable", "The project folder is unavailable")
+    })?;
+    let manifest = read_bounded(&directory.join("project.json"), MAX_MANIFEST_BYTES)
+        .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|_| ()))
+        .map_err(|_| ProjectError::new("project_invalid", "The project manifest is unavailable"))?;
+    if manifest.get("project_id").and_then(Value::as_str) != Some(project_id) {
+        return Err(ProjectError::new(
+            "project_invalid",
+            "The project identity does not match",
+        ));
+    }
+    let path = directory.join("script/script.json");
+    let Ok(raw) = read_bounded(&path, 8 * 1024 * 1024) else {
+        return Ok(json!({
+            "exists": false,
+            "revision": 0,
+            "updated_at": null,
+            "label": "",
+            "by": "artist",
+            "fountain": "",
+            "state": {"title_page": [], "scenes": {}, "order": [], "order_revision": 0, "numbers_locked": false},
+            "derived": {"numbers": {}, "pages": {"total": 0}, "shots": [], "lines": [], "characters": []}
+        }));
+    };
+    let envelope: Value = serde_json::from_str(&raw)
+        .map_err(|_| ProjectError::new("invalid_script", "The script document is invalid"))?;
+    if envelope.get("schema").and_then(Value::as_str) != Some("studio.script/1") {
+        return Err(ProjectError::new(
+            "invalid_script",
+            "The script document is invalid",
+        ));
+    }
+    if envelope.get("project_id").and_then(Value::as_str) != Some(project_id) {
+        return Err(ProjectError::new(
+            "invalid_script",
+            "The script belongs to another project",
+        ));
+    }
+    let state = envelope
+        .get("state")
+        .filter(|value| value.is_object())
+        .cloned()
+        .ok_or_else(|| ProjectError::new("invalid_script", "The script document is invalid"))?;
+    let fountain = read_bounded(&directory.join("script/script.fountain"), 8 * 1024 * 1024)
+        .unwrap_or_default();
+    let numbers: Value = state
+        .get("scenes")
+        .and_then(Value::as_object)
+        .map(|scenes| {
+            scenes
+                .iter()
+                .filter_map(|(id, scene)| {
+                    scene
+                        .get("number")
+                        .and_then(Value::as_str)
+                        .map(|number| (id.clone(), Value::String(number.to_string())))
+                })
+                .collect::<Map<String, Value>>()
+                .into()
+        })
+        .unwrap_or_else(|| json!({}));
+    let mut answer = json!({
+        "exists": true,
+        "revision": envelope.get("revision").and_then(Value::as_u64).unwrap_or(0),
+        "updated_at": envelope.get("updated_at").cloned().unwrap_or(Value::Null),
+        "label": envelope.get("label").and_then(Value::as_str).unwrap_or(""),
+        "by": envelope.get("by").and_then(Value::as_str).unwrap_or("artist"),
+        "derived": {"numbers": numbers, "pages": {"total": 0}, "shots": [], "lines": [], "characters": []}
+    });
+    if view != "structured" {
+        answer["fountain"] = Value::String(fountain);
+    }
+    if view != "fountain" {
+        answer["state"] = state;
+    }
+    Ok(answer)
 }
 
 fn read_bounded(path: &Path, limit: u64) -> Result<String, ()> {
