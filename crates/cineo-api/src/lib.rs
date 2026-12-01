@@ -66,6 +66,7 @@ mod image_workflows;
 mod lora_library;
 mod mcp;
 mod media_control;
+mod media_control_camera;
 mod media_control_depth;
 mod media_control_engine;
 mod media_control_jobs;

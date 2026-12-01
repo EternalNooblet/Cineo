@@ -1,7 +1,7 @@
 //! `/api/media/control/extract|status|stop`: the extraction job orchestration
 //! around the control-layer store. Pose, depth and edges run on ComfyUI through
 //! the graphs of `core/dashboard/control/extract.py`; line art runs locally
-//! through ffmpeg; the camera solve is still reported as unavailable.
+//! through ffmpeg and the camera solve on the CPU.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::media_control::{alive, own_file, public_item};
+use crate::media_control_camera::camera_facts;
 use crate::media_control_depth::{level_and_write, probe_media};
 use crate::media_control_engine::{
     check_comfy, comfy_graph, outputs, people_from_keypoints, run_comfy, ControlError, GraphSource,
@@ -535,6 +536,8 @@ async fn make_layer(
     }
     let made = if layer == "lineart" {
         make_lineart(source, range_in, range_out, &folder, &base)?
+    } else if layer == "camera" {
+        make_camera_layer(source, range_in, range_out, &folder, &base, people).await?
     } else {
         make_engine_layer(
             source, layer, range_in, range_out, &folder, &base, origin, people,
@@ -614,6 +617,69 @@ fn make_lineart(
         kind: source.kind.clone(),
         path: target,
         fields: Map::new(),
+    })
+}
+
+async fn make_camera_layer(
+    source: &Source,
+    range_in: Option<f64>,
+    range_out: Option<f64>,
+    folder: &Path,
+    base: &str,
+    people: &Option<PeopleFrames>,
+) -> Result<Made, ControlError> {
+    if source.kind != "video" {
+        return Err(ControlError::new(
+            "camera_picture",
+            "A picture has no camera move.",
+        ));
+    }
+    let source_path = source.path.clone();
+    let width = source.width;
+    let height = source.height;
+    let fps = source.fps;
+    let people = people.clone();
+    let facts = tokio::task::spawn_blocking(move || {
+        camera_facts(
+            &source_path,
+            width,
+            height,
+            fps,
+            range_in,
+            range_out,
+            people.as_ref(),
+        )
+    })
+    .await
+    .map_err(|_| ControlError::new("unexpected", "Extraction stopped."))??;
+    let target = folder.join(format!("{base}.json"));
+    let part = folder.join(format!("{base}.part.json"));
+    std::fs::write(
+        &part,
+        serde_json::to_string(&facts).unwrap_or_else(|_| "{}".to_string()),
+    )
+    .map_err(|_| ControlError::new("unreadable", "The layer could not be written."))?;
+    std::fs::rename(&part, &target)
+        .map_err(|_| ControlError::new("unreadable", "The layer could not be written."))?;
+    let mut fields = Map::new();
+    fields.insert(
+        "sentence".to_string(),
+        facts.get("sentence").cloned().unwrap_or(Value::Null),
+    );
+    fields.insert(
+        "camera".to_string(),
+        json!({
+            "moves": facts.get("moves").cloned().unwrap_or(Value::Null),
+            "confidence": facts.get("confidence").cloned().unwrap_or(Value::Null),
+            "reliable": facts.get("reliable").cloned().unwrap_or(Value::Null),
+            "shake": facts.get("shake").cloned().unwrap_or(Value::Null),
+            "subject_masked": facts.get("subject_masked").cloned().unwrap_or(Value::Null)
+        }),
+    );
+    Ok(Made {
+        kind: "text".to_string(),
+        path: target,
+        fields,
     })
 }
 
