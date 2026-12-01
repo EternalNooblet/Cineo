@@ -392,6 +392,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/image/edits/read", post(image_edits_read))
         .route("/image/edits/write", post(image_edits_write))
         .route("/recipe/read", post(recipe::read))
+        .route("/recipe/stamp", post(recipe::stamp))
+        .route("/recipe/backfill", post(recipe::backfill))
         .route("/settings", get(settings::read).put(settings::write))
         .route("/styles/search", post(styles::search_route))
         .route("/styles/detail", post(styles::detail_route))

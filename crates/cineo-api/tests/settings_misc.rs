@@ -876,3 +876,168 @@ async fn scene_analyse_map_and_camera_without_the_engine() {
     let value = json_body(response).await;
     assert_eq!(value["error"]["code"], "file_outside_roots");
 }
+
+fn make_clip(path: &std::path::Path, seconds: &str) -> bool {
+    std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("testsrc=size=64x48:rate=10:duration={seconds}"),
+            "-pix_fmt",
+            "yuv420p",
+            "-y",
+        ])
+        .arg(path)
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+#[tokio::test]
+async fn recipe_stamp_writes_the_sidecar_and_backfill_skips() {
+    let home = tempfile::tempdir().unwrap();
+    let projects = tempfile::tempdir().unwrap();
+    let folder = projects.path().join("Recipe film");
+    std::fs::create_dir_all(&folder).unwrap();
+    let created = cineo_store::project::create_project_with_roots(
+        home.path(),
+        &folder,
+        "Recipe film",
+        &[folder.to_string_lossy().to_string()],
+    )
+    .unwrap();
+    let project_id = created.project_id.clone();
+    let clip = folder.join("clip.mp4");
+    if !make_clip(&clip, "0.5") {
+        return;
+    }
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let body = json!({
+        "path": clip.to_string_lossy(),
+        "recipe": {
+            "providerId": "flux3-managed",
+            "targetId": "text-to-video",
+            "args": {"prompt": "A lighthouse at dusk", "seed": 7},
+            "filename": "clip.mp4"
+        },
+        "project_ref": {"project_id": project_id},
+        "approved_roots": [folder.to_string_lossy()],
+        "job_id": "legacy-1",
+        "shot": "sh-12345678",
+        "take": 2
+    });
+    let response = app
+        .clone()
+        .oneshot(post_request(&cookie, "/api/recipe/stamp", &body))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json_body(response).await;
+    assert_eq!(value["stamped"], true);
+    let sidecar = std::path::PathBuf::from(value["sidecar"].as_str().unwrap());
+    assert!(sidecar.is_file());
+    let document: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&sidecar).unwrap()).unwrap();
+    assert_eq!(document["schema"], "flux3.recipe/2");
+    assert_eq!(document["job_id"], "legacy-1");
+    assert_eq!(document["provider_job_id"], "legacy-1");
+    assert_eq!(document["shot"], "sh-12345678");
+    assert_eq!(document["take"], 2);
+    assert_eq!(document["entry"]["args"]["prompt"], "A lighthouse at dusk");
+    assert_eq!(document["entry"]["args"]["seed"], 7);
+    assert_eq!(
+        document["published_file_sha256"].as_str().unwrap().len(),
+        64
+    );
+    let embedded = cineo_media::derivation::read_embedded_recipe(&clip).unwrap();
+    assert_eq!(embedded["schema"], "flux3.recipe/2");
+    assert_eq!(embedded["job_id"], "legacy-1");
+
+    let response = app
+        .clone()
+        .oneshot(post_request(&cookie, "/api/recipe/stamp", &body))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json_body(response).await;
+    assert_eq!(value["stamped"], true, "the same stamp is idempotent");
+
+    let read = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/recipe/read",
+            &json!({"path": clip.to_string_lossy(), "project_ref": {"project_id": project_id}, "approved_roots": [folder.to_string_lossy()]}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(read.status(), StatusCode::OK);
+    let value = json_body(read).await;
+    assert_eq!(value["recipe"]["job_id"], "legacy-1");
+    assert_eq!(value["normalized_recipe"]["provider_id"], "flux3-managed");
+
+    let outside = projects.path().join("outside.mp4");
+    std::fs::write(&outside, b"outside").unwrap();
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/recipe/stamp",
+            &json!({
+                "path": outside.to_string_lossy(),
+                "recipe": {"providerId": "flux3-managed", "args": {"prompt": "x"}},
+                "project_ref": {"project_id": project_id},
+                "approved_roots": [folder.to_string_lossy()]
+            }),
+        ))
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert!(value["error"]
+        .as_str()
+        .unwrap()
+        .contains("outside every approved root"));
+
+    let second = folder.join("second.mp4");
+    if !make_clip(&second, "0.4") {
+        return;
+    }
+    let backfill = json!({
+        "jobs": [
+            {
+                "id": "legacy-2",
+                "savedPath": second.to_string_lossy(),
+                "entry": {"providerId": "flux3-managed", "targetId": "text-to-video", "args": {"prompt": "Second"}},
+                "shot": "sh-87654321"
+            },
+            {"id": "no-file"}
+        ],
+        "project_ref": {"project_id": project_id},
+        "approved_roots": [folder.to_string_lossy()]
+    });
+    let response = app
+        .clone()
+        .oneshot(post_request(&cookie, "/api/recipe/backfill", &backfill))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json_body(response).await;
+    assert_eq!(value["stamped"], 1);
+    assert_eq!(value["skipped"], 1);
+    assert_eq!(value["failed"], 0);
+    assert!(value["errors"].as_array().unwrap().is_empty());
+
+    let response = app
+        .oneshot(post_request(&cookie, "/api/recipe/backfill", &backfill))
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["stamped"], 0);
+    assert_eq!(value["skipped"], 2);
+}
