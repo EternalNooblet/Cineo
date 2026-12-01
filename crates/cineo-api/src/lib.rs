@@ -55,6 +55,7 @@ mod output_folder;
 mod recipe;
 mod review;
 mod sound_check;
+mod subtitles;
 mod suite_bridge;
 mod timeline_refs;
 mod video_support;
@@ -332,6 +333,18 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/review/read", post(review::read))
         .route("/projects/review/note", post(review::note))
         .route("/projects/review/decide", post(review::decide))
+        .route("/projects/subtitles/read", post(subtitles::read))
+        .route("/projects/subtitles/apply", post(subtitles::apply))
+        .route("/projects/subtitles/export", post(subtitles::export))
+        .route("/projects/subtitles/frame", post(subtitles::frame))
+        .route(
+            "/projects/subtitles/transcribe",
+            post(subtitles::transcribe),
+        )
+        .route(
+            "/projects/subtitles/transcribe/status",
+            post(subtitles::transcribe_status),
+        )
         .route("/projects/chain/list", post(chain::list))
         .route("/projects/chain/read", post(chain::read))
         .route("/projects/chain/apply", post(chain::apply))
