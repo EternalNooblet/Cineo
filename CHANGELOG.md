@@ -4,6 +4,26 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-01
+
+### Added
+
+- Rust backend shell at `cineo` with Axum static serving, health,
+  capabilities, runtime, auth, CSRF, SSE and the Python proxy fallback.
+- Generated Rust contracts for 252 effective HTTP paths, 208 MCP tools and 35
+  ComfyUI workflows under `rust/contracts/`.
+- Native Rust approved-folder routes and `cineo` CLI commands: `serve`, `open`,
+  `token`, `doctor`, `folders`, `mcp-config`, `version`.
+- Rust tests for auth/session/CSRF, static serving, folder round trips and
+  proxy path/auth forwarding.
+
+### Notes
+
+- The Python service remains the reference implementation. Unported routes
+  proxy to it with `CINEO_PYTHON_URL`; no Rust route writes Python-owned state
+  directly yet.
+- This is the Phase 1 shell from `rust-port.md`, not the final cutover.
+
 ## [0.6.0] - 2026-11-30
 
 ### Added

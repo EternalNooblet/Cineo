@@ -5,6 +5,27 @@ control room. This page is the human install path. For a complete machine build,
 including exact model files, hashes and ComfyUI verification, use
 [AI-SETUP.md](AI-SETUP.md).
 
+## Rust backend (Phase 1)
+
+The 0.7.0 tree also builds the Rust shell:
+
+```sh
+cargo build --release -p cineo
+target/release/cineo --home "$HOME/.cineo-rust" serve --port 8765
+```
+
+The shell serves the web app, auth, health, SSE, capabilities, runtime and
+approved folders. Every other route proxies to the Python reference while Phases
+2-10 are ported. Set the sidecar address:
+
+```sh
+export CINEO_PYTHON_URL="http://127.0.0.1:8766"
+```
+
+Run the Python sidecar with the same service token as the Rust shell
+(`CINEO_TOKEN`). The proxy replaces the browser cookie with that bearer, so the
+sidecar never needs the browser session.
+
 ## Before you start
 
 - Linux x86_64, with an NVIDIA GPU and driver for local generation.

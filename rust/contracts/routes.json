@@ -1,0 +1,1766 @@
+[
+  {
+    "name": "index",
+    "method": "GET",
+    "path": "/",
+    "area": "root",
+    "status": "python"
+  },
+  {
+    "name": "audio_stems_read",
+    "method": "POST",
+    "path": "/api/audio/stems/read",
+    "area": "audio",
+    "status": "python"
+  },
+  {
+    "name": "audio_stems_sound",
+    "method": "POST",
+    "path": "/api/audio/stems/sound",
+    "area": "audio",
+    "status": "python"
+  },
+  {
+    "name": "audio_stems_start",
+    "method": "POST",
+    "path": "/api/audio/stems/start",
+    "area": "audio",
+    "status": "python"
+  },
+  {
+    "name": "audio_stems_status",
+    "method": "POST",
+    "path": "/api/audio/stems/status",
+    "area": "audio",
+    "status": "python"
+  },
+  {
+    "name": "audio_stems_stop",
+    "method": "POST",
+    "path": "/api/audio/stems/stop",
+    "area": "audio",
+    "status": "python"
+  },
+  {
+    "name": "audio_stems_to_media",
+    "method": "POST",
+    "path": "/api/audio/stems/to-media",
+    "area": "audio",
+    "status": "python"
+  },
+  {
+    "name": "cancel",
+    "method": "POST",
+    "path": "/api/cancel",
+    "area": "cancel",
+    "status": "python"
+  },
+  {
+    "name": "capabilities",
+    "method": "GET",
+    "path": "/api/capabilities",
+    "area": "capabilities",
+    "status": "python"
+  },
+  {
+    "name": "film_suite_dependencies",
+    "method": "GET",
+    "path": "/api/dependencies",
+    "area": "dependencies",
+    "status": "python"
+  },
+  {
+    "name": "events_ping",
+    "method": "POST",
+    "path": "/api/events/ping",
+    "area": "events",
+    "status": "python"
+  },
+  {
+    "name": "folders_list",
+    "method": "GET",
+    "path": "/api/folders",
+    "area": "folders",
+    "status": "python"
+  },
+  {
+    "name": "folders_add",
+    "method": "POST",
+    "path": "/api/folders",
+    "area": "folders",
+    "status": "python"
+  },
+  {
+    "name": "folders_remove",
+    "method": "DELETE",
+    "path": "/api/folders/{folder_id}",
+    "area": "folders",
+    "status": "python"
+  },
+  {
+    "name": "generation_catalog",
+    "method": "GET",
+    "path": "/api/generation/catalog",
+    "area": "generation",
+    "status": "python"
+  },
+  {
+    "name": "h3_controls",
+    "method": "POST",
+    "path": "/api/generation/h3/controls",
+    "area": "generation",
+    "status": "python"
+  },
+  {
+    "name": "generation_health",
+    "method": "POST",
+    "path": "/api/generation/health",
+    "area": "generation",
+    "status": "python"
+  },
+  {
+    "name": "h3_sound_check",
+    "method": "POST",
+    "path": "/api/generation/sound/check",
+    "area": "generation",
+    "status": "python"
+  },
+  {
+    "name": "h3_take_finish",
+    "method": "POST",
+    "path": "/api/generation/take/finish",
+    "area": "generation",
+    "status": "python"
+  },
+  {
+    "name": "h3_take_freeze_check",
+    "method": "POST",
+    "path": "/api/generation/take/freeze-check",
+    "area": "generation",
+    "status": "python"
+  },
+  {
+    "name": "h3_take_lineage",
+    "method": "POST",
+    "path": "/api/generation/take/lineage",
+    "area": "generation",
+    "status": "python"
+  },
+  {
+    "name": "video_take_upscale",
+    "method": "POST",
+    "path": "/api/generation/take/upscale",
+    "area": "generation",
+    "status": "python"
+  },
+  {
+    "name": "video_take_upscale_settings",
+    "method": "POST",
+    "path": "/api/generation/take/upscale/settings",
+    "area": "generation",
+    "status": "python"
+  },
+  {
+    "name": "generation_video_step_support",
+    "method": "POST",
+    "path": "/api/generation/video-step/support",
+    "area": "generation",
+    "status": "python"
+  },
+  {
+    "name": "generation_video_steps",
+    "method": "GET",
+    "path": "/api/generation/video-steps",
+    "area": "generation",
+    "status": "python"
+  },
+  {
+    "name": "health",
+    "method": "GET",
+    "path": "/api/health",
+    "area": "health",
+    "status": "python"
+  },
+  {
+    "name": "core_health_route",
+    "method": "GET",
+    "path": "/api/health/core",
+    "area": "health",
+    "status": "python"
+  },
+  {
+    "name": "image_box_find",
+    "method": "POST",
+    "path": "/api/image/box/find",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_box_prompt",
+    "method": "POST",
+    "path": "/api/image/box/prompt",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_bridge_ack",
+    "method": "POST",
+    "path": "/api/image/bridge/ack",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_bridge_actions",
+    "method": "POST",
+    "path": "/api/image/bridge/actions",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_bridge_state",
+    "method": "POST",
+    "path": "/api/image/bridge/state",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_bridge_view",
+    "method": "POST",
+    "path": "/api/image/bridge/view",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_compose_submit",
+    "method": "POST",
+    "path": "/api/image/compose",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_edit_submit",
+    "method": "POST",
+    "path": "/api/image/edit",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_edit_capabilities",
+    "method": "GET",
+    "path": "/api/image/edit/capabilities",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_edit_result",
+    "method": "GET",
+    "path": "/api/image/edit/result",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_edit_status",
+    "method": "GET",
+    "path": "/api/image/edit/status",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_edits_read",
+    "method": "POST",
+    "path": "/api/image/edits/read",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_edits_write",
+    "method": "POST",
+    "path": "/api/image/edits/write",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_export",
+    "method": "POST",
+    "path": "/api/image/export",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_export_options",
+    "method": "GET",
+    "path": "/api/image/export/options",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_geometry_job",
+    "method": "POST",
+    "path": "/api/image/geometry-job",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_mask_capabilities",
+    "method": "GET",
+    "path": "/api/image/mask-capabilities",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_mask_job",
+    "method": "POST",
+    "path": "/api/image/mask-job",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_producer_preview",
+    "method": "POST",
+    "path": "/api/image/preview",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_preview_live",
+    "method": "GET",
+    "path": "/api/image/preview/live",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_recipe_read",
+    "method": "POST",
+    "path": "/api/image/recipe/read",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_source_catalog",
+    "method": "POST",
+    "path": "/api/image/sources/catalog",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_steps",
+    "method": "GET",
+    "path": "/api/image/steps",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_upscale_submit",
+    "method": "POST",
+    "path": "/api/image/upscale",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "image_upscale_capabilities",
+    "method": "GET",
+    "path": "/api/image/upscale/capabilities",
+    "area": "image",
+    "status": "python"
+  },
+  {
+    "name": "jobs_dismiss",
+    "method": "POST",
+    "path": "/api/jobs/dismiss",
+    "area": "jobs",
+    "status": "python"
+  },
+  {
+    "name": "jobs_list",
+    "method": "POST",
+    "path": "/api/jobs/list",
+    "area": "jobs",
+    "status": "python"
+  },
+  {
+    "name": "media_control_extract",
+    "method": "POST",
+    "path": "/api/media/control/extract",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_control_list",
+    "method": "POST",
+    "path": "/api/media/control/list",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_control_status",
+    "method": "POST",
+    "path": "/api/media/control/status",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_control_stop",
+    "method": "POST",
+    "path": "/api/media/control/stop",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_control_use",
+    "method": "POST",
+    "path": "/api/media/control/use",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_feed",
+    "method": "POST",
+    "path": "/api/media/feed",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_feed_poster",
+    "method": "POST",
+    "path": "/api/media/feed/poster",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_frame",
+    "method": "POST",
+    "path": "/api/media/frame",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_list",
+    "method": "POST",
+    "path": "/api/media/list",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_marks_read",
+    "method": "POST",
+    "path": "/api/media/marks/read",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_marks_write",
+    "method": "POST",
+    "path": "/api/media/marks/write",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_peaks",
+    "method": "POST",
+    "path": "/api/media/peaks",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_prepare",
+    "method": "POST",
+    "path": "/api/media/prepare",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_probe",
+    "method": "POST",
+    "path": "/api/media/probe",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_thumb",
+    "method": "POST",
+    "path": "/api/media/thumb",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_trim",
+    "method": "POST",
+    "path": "/api/media/trim",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "models_catalog",
+    "method": "POST",
+    "path": "/api/models/catalog",
+    "area": "models",
+    "status": "python"
+  },
+  {
+    "name": "models_missing",
+    "method": "GET",
+    "path": "/api/models/missing",
+    "area": "models",
+    "status": "python"
+  },
+  {
+    "name": "music_analyse_start",
+    "method": "POST",
+    "path": "/api/music/analyse/start",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_analyse_status",
+    "method": "POST",
+    "path": "/api/music/analyse/status",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_analyse_stop",
+    "method": "POST",
+    "path": "/api/music/analyse/stop",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_analyze",
+    "method": "POST",
+    "path": "/api/music/analyze",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_bridge_ack",
+    "method": "POST",
+    "path": "/api/music/bridge/ack",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_bridge_actions",
+    "method": "POST",
+    "path": "/api/music/bridge/actions",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_bridge_state",
+    "method": "POST",
+    "path": "/api/music/bridge/state",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_evidence_import_v6",
+    "method": "POST",
+    "path": "/api/music/evidence/import-v6",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_evidence_read",
+    "method": "POST",
+    "path": "/api/music/evidence/read",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_gen_generate",
+    "method": "POST",
+    "path": "/api/music/gen/generate",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_gen_takes",
+    "method": "POST",
+    "path": "/api/music/gen/takes",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_gen_targets",
+    "method": "POST",
+    "path": "/api/music/gen/targets",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_interpretation_write",
+    "method": "PUT",
+    "path": "/api/music/interpretation",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_interpretation_read",
+    "method": "POST",
+    "path": "/api/music/interpretation/read",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_map_preview",
+    "method": "POST",
+    "path": "/api/music/map/preview",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_map_resolve",
+    "method": "POST",
+    "path": "/api/music/map/resolve",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_open",
+    "method": "POST",
+    "path": "/api/music/open",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_peaks",
+    "method": "POST",
+    "path": "/api/music/peaks",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_range_write",
+    "method": "POST",
+    "path": "/api/music/range",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_range_read",
+    "method": "POST",
+    "path": "/api/music/range/read",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_song_map_read",
+    "method": "GET",
+    "path": "/api/music/song-map",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_song_map_start",
+    "method": "POST",
+    "path": "/api/music/song-map/start",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_song_map_status",
+    "method": "GET",
+    "path": "/api/music/song-map/status",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "music_waveform",
+    "method": "POST",
+    "path": "/api/music/waveform",
+    "area": "music",
+    "status": "python"
+  },
+  {
+    "name": "poll",
+    "method": "POST",
+    "path": "/api/poll",
+    "area": "poll",
+    "status": "python"
+  },
+  {
+    "name": "projects_chain_apply",
+    "method": "POST",
+    "path": "/api/projects/chain/apply",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_chain_list",
+    "method": "POST",
+    "path": "/api/projects/chain/list",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_chain_measure",
+    "method": "POST",
+    "path": "/api/projects/chain/measure",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_chain_plan",
+    "method": "POST",
+    "path": "/api/projects/chain/plan",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_chain_read",
+    "method": "POST",
+    "path": "/api/projects/chain/read",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_chain_shoot",
+    "method": "POST",
+    "path": "/api/projects/chain/shoot",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "browser_project_create",
+    "method": "POST",
+    "path": "/api/projects/create",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_elements_read",
+    "method": "POST",
+    "path": "/api/projects/elements/read",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_elements_write",
+    "method": "POST",
+    "path": "/api/projects/elements/write",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "film_image_execute",
+    "method": "POST",
+    "path": "/api/projects/film-image/execute",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "film_image_inspect",
+    "method": "POST",
+    "path": "/api/projects/film-image/inspect",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "film_image_prepare",
+    "method": "POST",
+    "path": "/api/projects/film-image/prepare",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "film_image_preview",
+    "method": "POST",
+    "path": "/api/projects/film-image/preview",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "film_image_preview_cancel",
+    "method": "POST",
+    "path": "/api/projects/film-image/preview/cancel",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "film_image_status",
+    "method": "POST",
+    "path": "/api/projects/film-image/status",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_folder_grants",
+    "method": "PUT",
+    "path": "/api/projects/folder-grants",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_producer_cancel",
+    "method": "POST",
+    "path": "/api/projects/image-producer/cancel",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_producer_catalog",
+    "method": "POST",
+    "path": "/api/projects/image-producer/catalog",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_producer_contexts",
+    "method": "POST",
+    "path": "/api/projects/image-producer/contexts",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_producer_import",
+    "method": "POST",
+    "path": "/api/projects/image-producer/import",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_producer_keep",
+    "method": "POST",
+    "path": "/api/projects/image-producer/keep",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_producer_lora_info",
+    "method": "POST",
+    "path": "/api/projects/image-producer/lora-info",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_producer_lora_thumbs",
+    "method": "POST",
+    "path": "/api/projects/image-producer/lora-thumbs",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_producer_loras",
+    "method": "POST",
+    "path": "/api/projects/image-producer/loras",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_producer_model_files",
+    "method": "POST",
+    "path": "/api/projects/image-producer/model-files",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_producer_picture",
+    "method": "POST",
+    "path": "/api/projects/image-producer/picture",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_producer_session",
+    "method": "POST",
+    "path": "/api/projects/image-producer/session",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_producer_stage_opening_frame",
+    "method": "POST",
+    "path": "/api/projects/image-producer/stage-opening-frame",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_producer_status",
+    "method": "POST",
+    "path": "/api/projects/image-producer/status",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_producer_submit",
+    "method": "POST",
+    "path": "/api/projects/image-producer/submit",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_workflow_health",
+    "method": "POST",
+    "path": "/api/projects/image-producer/workflow-health",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "image_workflow_submit",
+    "method": "POST",
+    "path": "/api/projects/image-producer/workflow-submit",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_loose_folders",
+    "method": "PUT",
+    "path": "/api/projects/loose/folders",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_metadata",
+    "method": "PUT",
+    "path": "/api/projects/metadata",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_open",
+    "method": "POST",
+    "path": "/api/projects/open",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_open_recent",
+    "method": "POST",
+    "path": "/api/projects/open-recent",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_previz_block",
+    "method": "POST",
+    "path": "/api/projects/previz/block",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_previz_camera",
+    "method": "POST",
+    "path": "/api/projects/previz/camera",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_previz_clip",
+    "method": "POST",
+    "path": "/api/projects/previz/clip",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_previz_figure",
+    "method": "POST",
+    "path": "/api/projects/previz/figure",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_previz_read",
+    "method": "POST",
+    "path": "/api/projects/previz/read",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_previz_review",
+    "method": "POST",
+    "path": "/api/projects/previz/review",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_previz_write",
+    "method": "POST",
+    "path": "/api/projects/previz/write",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_recent",
+    "method": "GET",
+    "path": "/api/projects/recent",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_references_read",
+    "method": "POST",
+    "path": "/api/projects/references/read",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_references_use",
+    "method": "POST",
+    "path": "/api/projects/references/use",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_rename",
+    "method": "POST",
+    "path": "/api/projects/rename",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_review_decide",
+    "method": "POST",
+    "path": "/api/projects/review/decide",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_review_note",
+    "method": "POST",
+    "path": "/api/projects/review/note",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_review_read",
+    "method": "POST",
+    "path": "/api/projects/review/read",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_review_start",
+    "method": "POST",
+    "path": "/api/projects/review/start",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_sample_open",
+    "method": "POST",
+    "path": "/api/projects/sample/open",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_aside",
+    "method": "POST",
+    "path": "/api/projects/script/aside",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_break_add",
+    "method": "POST",
+    "path": "/api/projects/script/break/add",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_break_remove",
+    "method": "POST",
+    "path": "/api/projects/script/break/remove",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_break_rename",
+    "method": "POST",
+    "path": "/api/projects/script/break/rename",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_card_place",
+    "method": "POST",
+    "path": "/api/projects/script/card/place",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_export",
+    "method": "POST",
+    "path": "/api/projects/script/export",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_import",
+    "method": "POST",
+    "path": "/api/projects/script/import",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_move",
+    "method": "POST",
+    "path": "/api/projects/script/move",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_numbers",
+    "method": "POST",
+    "path": "/api/projects/script/numbers",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_page_size",
+    "method": "POST",
+    "path": "/api/projects/script/page-size",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_read",
+    "method": "POST",
+    "path": "/api/projects/script/read",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_restore",
+    "method": "POST",
+    "path": "/api/projects/script/restore",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_review",
+    "method": "POST",
+    "path": "/api/projects/script/review",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_revisions",
+    "method": "POST",
+    "path": "/api/projects/script/revisions",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_scene_add",
+    "method": "POST",
+    "path": "/api/projects/script/scene/add",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_scene_delete",
+    "method": "POST",
+    "path": "/api/projects/script/scene/delete",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_scene_omit",
+    "method": "POST",
+    "path": "/api/projects/script/scene/omit",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_scene_write",
+    "method": "POST",
+    "path": "/api/projects/script/scene/write",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_title_page",
+    "method": "POST",
+    "path": "/api/projects/script/title-page",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_script_write",
+    "method": "POST",
+    "path": "/api/projects/script/write",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_settings_naming",
+    "method": "PUT",
+    "path": "/api/projects/settings/naming",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_settings_output",
+    "method": "PUT",
+    "path": "/api/projects/settings/output",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_shot_plan_read",
+    "method": "POST",
+    "path": "/api/projects/shot-plan/read",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_shot_plan_write",
+    "method": "POST",
+    "path": "/api/projects/shot-plan/write",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_state",
+    "method": "POST",
+    "path": "/api/projects/state",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_state_write",
+    "method": "PUT",
+    "path": "/api/projects/state",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_subtitles_apply",
+    "method": "POST",
+    "path": "/api/projects/subtitles/apply",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_subtitles_export",
+    "method": "POST",
+    "path": "/api/projects/subtitles/export",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_subtitles_frame",
+    "method": "POST",
+    "path": "/api/projects/subtitles/frame",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_subtitles_read",
+    "method": "POST",
+    "path": "/api/projects/subtitles/read",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_subtitles_transcribe",
+    "method": "POST",
+    "path": "/api/projects/subtitles/transcribe",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_subtitles_transcribe_status",
+    "method": "POST",
+    "path": "/api/projects/subtitles/transcribe/status",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_apply",
+    "method": "POST",
+    "path": "/api/projects/timeline/apply",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_audio_add",
+    "method": "POST",
+    "path": "/api/projects/timeline/audio/add",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_export",
+    "method": "POST",
+    "path": "/api/projects/timeline/export",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_export_cancel",
+    "method": "POST",
+    "path": "/api/projects/timeline/export/cancel",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_export_check",
+    "method": "POST",
+    "path": "/api/projects/timeline/export/check",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_export_queue",
+    "method": "POST",
+    "path": "/api/projects/timeline/export/queue",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_export_reveal",
+    "method": "POST",
+    "path": "/api/projects/timeline/export/reveal",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_export_status",
+    "method": "POST",
+    "path": "/api/projects/timeline/export/status",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_footage_add",
+    "method": "POST",
+    "path": "/api/projects/timeline/footage/add",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_peaks",
+    "method": "POST",
+    "path": "/api/projects/timeline/peaks",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_qc",
+    "method": "POST",
+    "path": "/api/projects/timeline/qc",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_read",
+    "method": "POST",
+    "path": "/api/projects/timeline/read",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_refs",
+    "method": "POST",
+    "path": "/api/projects/timeline/refs",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_revisions",
+    "method": "POST",
+    "path": "/api/projects/timeline/revisions",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_use_in_cut",
+    "method": "POST",
+    "path": "/api/projects/timeline/use-in-cut",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "projects_timeline_write",
+    "method": "POST",
+    "path": "/api/projects/timeline/write",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "project_export",
+    "method": "POST",
+    "path": "/api/projects/{project_id}/export",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "project_exports",
+    "method": "GET",
+    "path": "/api/projects/{project_id}/exports",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "project_export_file",
+    "method": "GET",
+    "path": "/api/projects/{project_id}/exports/{job_id}/file/{name}",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "project_media",
+    "method": "GET",
+    "path": "/api/projects/{project_id}/media",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "project_upload",
+    "method": "POST",
+    "path": "/api/projects/{project_id}/upload",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "project_uploads",
+    "method": "GET",
+    "path": "/api/projects/{project_id}/uploads",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "wan_submit",
+    "method": "POST",
+    "path": "/api/projects/{project_id}/wan",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "wan_jobs",
+    "method": "GET",
+    "path": "/api/projects/{project_id}/wan/jobs",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "wan_job",
+    "method": "GET",
+    "path": "/api/projects/{project_id}/wan/{job_id}",
+    "area": "projects",
+    "status": "python"
+  },
+  {
+    "name": "recipe_backfill",
+    "method": "POST",
+    "path": "/api/recipe/backfill",
+    "area": "recipe",
+    "status": "python"
+  },
+  {
+    "name": "recipe_read",
+    "method": "POST",
+    "path": "/api/recipe/read",
+    "area": "recipe",
+    "status": "python"
+  },
+  {
+    "name": "recipe_stamp",
+    "method": "POST",
+    "path": "/api/recipe/stamp",
+    "area": "recipe",
+    "status": "python"
+  },
+  {
+    "name": "runtime",
+    "method": "GET",
+    "path": "/api/runtime",
+    "area": "runtime",
+    "status": "python"
+  },
+  {
+    "name": "scene_analyse",
+    "method": "POST",
+    "path": "/api/scene/analyse",
+    "area": "scene",
+    "status": "python"
+  },
+  {
+    "name": "scene_camera",
+    "method": "POST",
+    "path": "/api/scene/camera",
+    "area": "scene",
+    "status": "python"
+  },
+  {
+    "name": "scene_map_get",
+    "method": "GET",
+    "path": "/api/scene/map",
+    "area": "scene",
+    "status": "python"
+  },
+  {
+    "name": "scene_map",
+    "method": "POST",
+    "path": "/api/scene/map",
+    "area": "scene",
+    "status": "python"
+  },
+  {
+    "name": "film_suite_settings_read",
+    "method": "GET",
+    "path": "/api/settings",
+    "area": "settings",
+    "status": "python"
+  },
+  {
+    "name": "film_suite_settings_write",
+    "method": "PUT",
+    "path": "/api/settings",
+    "area": "settings",
+    "status": "python"
+  },
+  {
+    "name": "film_suite_settings_test",
+    "method": "POST",
+    "path": "/api/settings/test",
+    "area": "settings",
+    "status": "python"
+  },
+  {
+    "name": "styles_categories_read",
+    "method": "POST",
+    "path": "/api/styles/categories/read",
+    "area": "styles",
+    "status": "python"
+  },
+  {
+    "name": "styles_categories_write",
+    "method": "POST",
+    "path": "/api/styles/categories/write",
+    "area": "styles",
+    "status": "python"
+  },
+  {
+    "name": "styles_detail",
+    "method": "POST",
+    "path": "/api/styles/detail",
+    "area": "styles",
+    "status": "python"
+  },
+  {
+    "name": "styles_search",
+    "method": "POST",
+    "path": "/api/styles/search",
+    "area": "styles",
+    "status": "python"
+  },
+  {
+    "name": "styles_thumbs",
+    "method": "POST",
+    "path": "/api/styles/thumbs",
+    "area": "styles",
+    "status": "python"
+  },
+  {
+    "name": "submit",
+    "method": "POST",
+    "path": "/api/submit",
+    "area": "submit",
+    "status": "python"
+  },
+  {
+    "name": "suite_bridge_ack",
+    "method": "POST",
+    "path": "/api/suite/bridge/ack",
+    "area": "suite",
+    "status": "python"
+  },
+  {
+    "name": "suite_bridge_actions",
+    "method": "POST",
+    "path": "/api/suite/bridge/actions",
+    "area": "suite",
+    "status": "python"
+  },
+  {
+    "name": "suite_bridge_state",
+    "method": "POST",
+    "path": "/api/suite/bridge/state",
+    "area": "suite",
+    "status": "python"
+  },
+  {
+    "name": "system_gpu",
+    "method": "GET",
+    "path": "/api/system/gpu",
+    "area": "system",
+    "status": "python"
+  },
+  {
+    "name": "voice_generate",
+    "method": "POST",
+    "path": "/api/voice/generate",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "voice_history_add",
+    "method": "POST",
+    "path": "/api/voice/history/add",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "voice_history_read",
+    "method": "POST",
+    "path": "/api/voice/history/read",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "voice_import",
+    "method": "POST",
+    "path": "/api/voice/import",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "voice_match",
+    "method": "POST",
+    "path": "/api/voice/match",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "voice_state_read",
+    "method": "POST",
+    "path": "/api/voice/state/read",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "voice_state_write",
+    "method": "POST",
+    "path": "/api/voice/state/write",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "voice_take_import",
+    "method": "POST",
+    "path": "/api/voice/take/import",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "voice_take_recut",
+    "method": "POST",
+    "path": "/api/voice/take/recut",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "voice_take_set",
+    "method": "POST",
+    "path": "/api/voice/take/set",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "voice_take_sound",
+    "method": "POST",
+    "path": "/api/voice/take/sound",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "voice_take_to_cut",
+    "method": "POST",
+    "path": "/api/voice/take/to-cut",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "voice_take_words",
+    "method": "POST",
+    "path": "/api/voice/take/words",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "voice_takes",
+    "method": "POST",
+    "path": "/api/voice/takes",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "voice_targets",
+    "method": "POST",
+    "path": "/api/voice/targets",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "voice_transcribe",
+    "method": "POST",
+    "path": "/api/voice/transcribe",
+    "area": "voice",
+    "status": "python"
+  },
+  {
+    "name": "wan_catalog",
+    "method": "GET",
+    "path": "/api/wan/catalog",
+    "area": "wan",
+    "status": "python"
+  },
+  {
+    "name": "auth_bootstrap",
+    "method": "GET",
+    "path": "/auth/bootstrap",
+    "area": "auth",
+    "status": "python"
+  },
+  {
+    "name": "auth_bootstrap_new",
+    "method": "POST",
+    "path": "/auth/bootstrap/new",
+    "area": "auth",
+    "status": "python"
+  },
+  {
+    "name": "auth_logout",
+    "method": "POST",
+    "path": "/auth/logout",
+    "area": "auth",
+    "status": "python"
+  },
+  {
+    "name": "events",
+    "method": "GET",
+    "path": "/events",
+    "area": "events",
+    "status": "python"
+  },
+  {
+    "name": "login",
+    "method": "GET",
+    "path": "/login",
+    "area": "login",
+    "status": "python"
+  },
+  {
+    "name": "login",
+    "method": "GET",
+    "path": "/login/",
+    "area": "login",
+    "status": "python"
+  },
+  {
+    "name": "media_stream",
+    "method": "GET",
+    "path": "/media/stream",
+    "area": "media",
+    "status": "python"
+  },
+  {
+    "name": "media_thumb",
+    "method": "GET",
+    "path": "/media/thumb",
+    "area": "media",
+    "status": "python"
+  }
+]

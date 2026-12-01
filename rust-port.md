@@ -1,6 +1,9 @@
 # Rust port plan
 
-Status: proposed engineering plan for Cineo 0.6.0.
+Status: Phase 0 and Phase 1 are implemented in Cineo 0.7.0. The Rust shell
+serves the web app, auth, health, SSE, capabilities, runtime and approved
+folders; unported routes proxy to the Python reference through
+`CINEO_PYTHON_URL`. Phases 2-10 remain.
 
 Goal: replace the Python backend with one Rust binary while keeping the web app,
 the HTTP API, the MCP surface and the on-disk project format unchanged.
@@ -28,7 +31,7 @@ GET  /*                 web/dist static files
 GET  /events            Server-sent events
 GET  /media/thumb       thumbnails
 GET  /media/stream      Range streaming
-*    /api/*             the 216 core routes plus the 27 host routes
+*    /api/*             the 227 core routes plus the 27 host routes
 *    /mcp               MCP over streamable HTTP
 ```
 
@@ -86,7 +89,7 @@ Measured at `v0.6.0`:
 | `core/dashboard/routes/scene` | 2 | 303 | 4 |
 | `core/dashboard/routes/styles` | 2 | 186 | 5 |
 | `local/cineo` | 13 | 4,031 | 27 host routes |
-| **Total Python** | **351** | **128,265** | **216 core + 27 host** |
+| **Total Python** | **351** | **128,265** | **216 decorators / 227 route objects + 27 host; 252 effective paths** |
 
 Other contract sizes:
 
@@ -965,7 +968,7 @@ Release commits are tagged `vX.Y.Z`.
 
 - One `cineo` Rust binary serves the unchanged web app.
 - No Python process is needed for app logic, API, MCP, CLI or state.
-- All 216 core routes and 27 host routes are verified or explicitly dropped.
+- All 227 core routes and 27 host routes are verified or explicitly dropped.
 - All 208 MCP tools match names, schemas, descriptions and results.
 - Existing projects open without migration.
 - Timeline and script fixtures are byte-identical.

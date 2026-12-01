@@ -1,0 +1,853 @@
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
+
+use axum::body::Body;
+use axum::extract::{OriginalUri, Query, Request, State};
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE,
+};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{any, delete, get, post};
+use axum::{Extension, Json, Router};
+use bytes::Bytes;
+use chrono::Utc;
+use cineo_contracts::{
+    COMPOSITE_TOOL_COUNT, CORE_PROFILE_TOOL_COUNT, CORE_ROUTE_COUNT, HOST_ROUTE_COUNT,
+    MCP_TOOL_COUNT, ROUTE_TOOL_COUNT,
+};
+use cineo_domain::{now_rfc3339, ErrorBody, UPSTREAM_COMMIT, UPSTREAM_VERSION};
+use cineo_store::{atomic_write, Config, Layout};
+use futures_util::{stream, TryStreamExt};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use subtle::ConstantTimeEq;
+use url::Url;
+
+pub const COOKIE_NAME: &str = "cineo_session";
+pub const CSRF_HEADER: &str = "x-cineo-csrf";
+pub const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
+pub const BOOTSTRAP_TTL: Duration = Duration::from_secs(5 * 60);
+
+const PUBLIC_PATHS: &[&str] = &[
+    "/",
+    "/login",
+    "/login/",
+    "/project",
+    "/project/",
+    "/script",
+    "/script/",
+    "/previz",
+    "/previz/",
+    "/jobs",
+    "/jobs/",
+    "/media",
+    "/media/",
+    "/settings",
+    "/settings/",
+    "/timeline",
+    "/timeline/",
+    "/deliver",
+    "/deliver/",
+    "/generate",
+    "/generate/",
+    "/api/health",
+    "/api/health/core",
+    "/api/runtime",
+    "/api/capabilities",
+    "/favicon.ico",
+    "/favicon.svg",
+];
+const PUBLIC_PREFIXES: &[&str] = &["/auth/", "/_astro/"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthKind {
+    Cookie,
+    Bearer,
+}
+
+pub struct Auth {
+    token: RwLock<Option<String>>,
+    sessions: Mutex<HashMap<String, Instant>>,
+    bootstrap: Mutex<HashMap<String, Instant>>,
+    session_ttl: Duration,
+    bootstrap_ttl: Duration,
+}
+
+impl Auth {
+    pub fn new() -> Self {
+        Self {
+            token: RwLock::new(None),
+            sessions: Mutex::new(HashMap::new()),
+            bootstrap: Mutex::new(HashMap::new()),
+            session_ttl: SESSION_TTL,
+            bootstrap_ttl: BOOTSTRAP_TTL,
+        }
+    }
+
+    pub fn token(&self, layout: &Layout) -> std::io::Result<String> {
+        if let Some(value) = self.token.read().expect("token lock").clone() {
+            return Ok(value);
+        }
+        let value = cineo_store::ensure_token(layout)?;
+        *self.token.write().expect("token lock") = Some(value.clone());
+        Ok(value)
+    }
+
+    pub fn validate_bearer(&self, layout: &Layout, header: Option<&HeaderValue>) -> bool {
+        let Some(header) = header.and_then(|value| value.to_str().ok()) else {
+            return false;
+        };
+        let Some(value) = header.strip_prefix("Bearer ") else {
+            return false;
+        };
+        let Ok(token) = self.token(layout) else {
+            return false;
+        };
+        value.trim().as_bytes().ct_eq(token.as_bytes()).into()
+    }
+
+    pub fn new_bootstrap(&self) -> String {
+        let token = cineo_store::random_token(24);
+        let now = Instant::now();
+        let mut values = self.bootstrap.lock().expect("bootstrap lock");
+        values.retain(|_, expiry| *expiry > now);
+        values.insert(token.clone(), now + self.bootstrap_ttl);
+        token
+    }
+
+    pub fn consume_bootstrap(&self, token: Option<&str>) -> bool {
+        let Some(token) = token else {
+            return false;
+        };
+        let mut values = self.bootstrap.lock().expect("bootstrap lock");
+        values
+            .remove(token)
+            .is_some_and(|expiry| expiry > Instant::now())
+    }
+
+    pub fn create_session(&self) -> String {
+        let session = cineo_store::random_token(32);
+        let now = Instant::now();
+        let mut values = self.sessions.lock().expect("session lock");
+        values.retain(|_, expiry| *expiry > now);
+        values.insert(session.clone(), now + self.session_ttl);
+        session
+    }
+
+    pub fn validate_session(&self, session: Option<&str>) -> bool {
+        let Some(session) = session else {
+            return false;
+        };
+        let mut values = self.sessions.lock().expect("session lock");
+        let Some(expiry) = values.get(session).copied() else {
+            return false;
+        };
+        if expiry <= Instant::now() {
+            values.remove(session);
+            return false;
+        }
+        true
+    }
+
+    pub fn revoke_session(&self, session: Option<&str>) {
+        if let Some(session) = session {
+            self.sessions.lock().expect("session lock").remove(session);
+        }
+    }
+}
+
+impl Default for Auth {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Clone)]
+pub struct Proxy {
+    pub base: String,
+    pub client: reqwest::Client,
+}
+
+impl Proxy {
+    pub fn new(base: &str) -> Result<Self, String> {
+        let url = Url::parse(base).map_err(|error| format!("invalid proxy URL: {error}"))?;
+        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+            return Err("proxy URL must be an http(s) origin".to_string());
+        }
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| format!("proxy client failed: {error}"))?;
+        Ok(Self {
+            base: base.trim_end_matches('/').to_string(),
+            client,
+        })
+    }
+}
+
+pub struct AppState {
+    pub config: Config,
+    pub layout: Layout,
+    pub auth: Auth,
+    pub proxy: Option<Proxy>,
+    pub web_dist: PathBuf,
+    pub started: Instant,
+    pub started_at: String,
+    pub testing: bool,
+}
+
+impl AppState {
+    pub fn new(config: Config, layout: Layout) -> Self {
+        Self {
+            web_dist: config.web_dist(),
+            proxy: config.proxy_url().and_then(|url| Proxy::new(&url).ok()),
+            config,
+            layout,
+            auth: Auth::new(),
+            started: Instant::now(),
+            started_at: now_rfc3339(),
+            testing: false,
+        }
+    }
+
+    pub fn version(&self) -> &'static str {
+        cineo_domain::version()
+    }
+
+    fn mcp_health(&self) -> Value {
+        json!({
+            "enabled": self.proxy.is_some(),
+            "profile": "full",
+            "tools": MCP_TOOL_COUNT,
+            "route_tools": ROUTE_TOOL_COUNT,
+            "composites": COMPOSITE_TOOL_COUNT,
+            "endpoint": "/mcp",
+            "error": Value::Null
+        })
+    }
+
+    fn mcp_capabilities(&self) -> Value {
+        json!({
+            "server": "cineo",
+            "version": self.version(),
+            "upstream": {"version": UPSTREAM_VERSION, "commit": UPSTREAM_COMMIT},
+            "profile": "full",
+            "enabled": self.proxy.is_some(),
+            "naming": {
+                "wire": "unprefixed (for example projects_list)",
+                "opencode": "cineo_<wire> (for example cineo_projects_list)"
+            },
+            "tools": {
+                "total": MCP_TOOL_COUNT,
+                "route_tools": ROUTE_TOOL_COUNT,
+                "composites": ["brief", "wait", "script_apply", "media_import", "export", "artifact_path", "help"],
+                "core_profile": CORE_PROFILE_TOOL_COUNT
+            },
+            "resources": ["cineo://capabilities", "cineo://projects", "cineo://jobs", "cineo://catalog/tools"],
+            "resource_templates": [
+                "cineo://project/{project_id}/brief",
+                "cineo://project/{project_id}/script",
+                "cineo://project/{project_id}/timeline",
+                "cineo://media/{ref}",
+                "cineo://docs/tools/{name}",
+                "cineo://skills/{name}"
+            ],
+            "endpoint": "/mcp"
+        })
+    }
+}
+
+pub fn build_app(state: Arc<AppState>) -> Router {
+    let api = Router::new()
+        .route("/health", get(health))
+        .route("/capabilities", get(capabilities))
+        .route("/runtime", get(runtime))
+        .route("/folders", get(folders_list).post(folders_add))
+        .route("/folders/{folder_id}", delete(folders_remove))
+        .fallback(any(proxy_handler));
+
+    let media = Router::new().fallback(any(proxy_handler));
+
+    Router::new()
+        .route("/auth/bootstrap", get(bootstrap))
+        .route("/auth/bootstrap/new", post(bootstrap_new))
+        .route("/auth/logout", post(logout))
+        .route("/events", get(events))
+        .route("/mcp", any(proxy_handler))
+        .nest("/api", api)
+        .nest("/media", media)
+        .fallback(any(static_handler))
+        .layer(middleware::from_fn_with_state(state.clone(), guard))
+        .with_state(state)
+}
+
+#[derive(Debug, Deserialize)]
+struct BootstrapQuery {
+    token: Option<String>,
+}
+
+async fn bootstrap(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<BootstrapQuery>,
+) -> Response {
+    if !state.auth.consume_bootstrap(query.token.as_deref()) {
+        return json_error(
+            StatusCode::UNAUTHORIZED,
+            "invalid_bootstrap",
+            "This sign-in link is invalid or was already used",
+        );
+    }
+    let session = state.auth.create_session();
+    let cookie = format!(
+        "{COOKIE_NAME}={session}; Max-Age={}; Path=/; HttpOnly; SameSite=Strict",
+        state.auth.session_ttl.as_secs()
+    );
+    Response::builder()
+        .status(StatusCode::FOUND)
+        .header(LOCATION, "/")
+        .header(SET_COOKIE, cookie)
+        .body(Body::empty())
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn bootstrap_new(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if !state.auth.validate_bearer(
+        &state.layout,
+        headers.get(axum::http::header::AUTHORIZATION),
+    ) {
+        return json_error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A bearer token is required",
+        );
+    }
+    let token = state.auth.new_bootstrap();
+    let host = headers
+        .get(HOST)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    let base = if host.is_empty() {
+        format!("http://{}:{}", state.config.host(), state.config.port())
+    } else {
+        format!("http://{host}")
+    };
+    Json(json!({"url": format!("{base}/auth/bootstrap?token={token}"), "expires_in": 300}))
+        .into_response()
+}
+
+async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let session = cookie_value(&headers, COOKIE_NAME);
+    state.auth.revoke_session(session.as_deref());
+    let mut response = Json(json!({"ok": true})).into_response();
+    let cookie = format!("{COOKIE_NAME}=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict");
+    if let Ok(value) = HeaderValue::from_str(&cookie) {
+        response.headers_mut().append(SET_COOKIE, value);
+    }
+    response
+}
+
+async fn health(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let comfy = comfy_status(&state).await;
+    let ffmpeg = command_available("ffmpeg");
+    Json(json!({
+        "ok": true,
+        "version": state.version(),
+        "upstream": {"version": UPSTREAM_VERSION, "commit": UPSTREAM_COMMIT},
+        "pid": std::process::id(),
+        "uptime_seconds": state.started.elapsed().as_secs_f64(),
+        "core": {"loaded": true, "routes": CORE_ROUTE_COUNT},
+        "state": {"ready": true},
+        "comfy": comfy,
+        "ffmpeg": ffmpeg,
+        "mcp": state.mcp_health(),
+        "auth": {"cookie": true, "bearer": true}
+    }))
+}
+
+async fn capabilities(State(state): State<Arc<AppState>>) -> Json<Value> {
+    Json(json!({
+        "version": state.version(),
+        "upstream": {"version": UPSTREAM_VERSION, "commit": UPSTREAM_COMMIT},
+        "core": {"loaded": true, "routes": CORE_ROUTE_COUNT},
+        "pages": [],
+        "generation": {"local_comfy": true, "paid": false},
+        "mcp": state.mcp_capabilities(),
+        "features": {"browser_ui": false, "media_stream": false, "sse": true}
+    }))
+}
+
+async fn runtime(State(state): State<Arc<AppState>>) -> Json<Value> {
+    Json(json!({
+        "version": state.version(),
+        "pid": std::process::id(),
+        "port": state.config.port(),
+        "host": state.config.host(),
+        "started_at": state.started_at,
+        "core": "loaded",
+        "mcp": {
+            "enabled": state.proxy.is_some(),
+            "profile": "full",
+            "endpoint": "/mcp"
+        }
+    }))
+}
+
+async fn events() -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
+    let hello = json!({
+        "events": ["hello", "jobs.changed", "media.changed", "project.changed",
+                   "script.changed", "timeline.changed", "shoot.changed"],
+        "v": 1,
+        "at": Utc::now().timestamp_millis()
+    });
+    let stream =
+        stream::once(async move { Ok(Event::default().event("hello").data(hello.to_string())) });
+    Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+}
+
+async fn folders_list(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let config = Config::load(Some(state.layout.home.clone()));
+    let folders: Vec<Value> = config
+        .folder_rows()
+        .into_iter()
+        .map(|row| json!({"id": row.id, "name": row.name, "available": row.available}))
+        .collect();
+    Json(json!({"folders": folders}))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FolderAddBody {
+    path: String,
+}
+
+async fn folders_add(
+    State(state): State<Arc<AppState>>,
+    auth: Extension<AuthKind>,
+    Json(body): Json<FolderAddBody>,
+) -> Response {
+    if auth.0 != AuthKind::Cookie {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "artist_only",
+            "Folder approval is the artist's action in the browser",
+        );
+    }
+    let mut config = Config::load(Some(state.layout.home.clone()));
+    match config.add_folder(Path::new(body.path.trim())) {
+        Ok(row) => Json(json!({
+            "ok": true,
+            "folder": {"id": row.id, "name": row.name, "available": row.available}
+        }))
+        .into_response(),
+        Err(error) => json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "folder_invalid",
+            &error.to_string(),
+        ),
+    }
+}
+
+async fn folders_remove(
+    State(state): State<Arc<AppState>>,
+    auth: Extension<AuthKind>,
+    axum::extract::Path(folder_id): axum::extract::Path<String>,
+) -> Response {
+    if auth.0 != AuthKind::Cookie {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "artist_only",
+            "Folder approval is the artist's action in the browser",
+        );
+    }
+    let mut config = Config::load(Some(state.layout.home.clone()));
+    match config.remove_folder(&folder_id) {
+        Ok(true) => Json(json!({"ok": true})).into_response(),
+        Ok(false) => json_error(
+            StatusCode::NOT_FOUND,
+            "folder_not_found",
+            "That approved folder was not found",
+        ),
+        Err(error) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "folder_write_failed",
+            &error.to_string(),
+        ),
+    }
+}
+
+async fn proxy_handler(
+    State(state): State<Arc<AppState>>,
+    OriginalUri(uri): OriginalUri,
+    request: Request,
+) -> Response {
+    let Some(proxy) = &state.proxy else {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "python_proxy_unavailable",
+            "This route has not been ported to Rust yet. Set CINEO_PYTHON_URL during the transition.",
+        );
+    };
+    let target = format!("{}{}", proxy.base, uri);
+    let (parts, body) = request.into_parts();
+    let method = match reqwest::Method::from_bytes(parts.method.as_str().as_bytes()) {
+        Ok(method) => method,
+        Err(_) => {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_method",
+                "Unsupported request method",
+            )
+        }
+    };
+    let mut headers = HeaderMap::new();
+    for (name, value) in &parts.headers {
+        if hop_by_hop(name.as_str()) || name == HOST || name == axum::http::header::AUTHORIZATION {
+            continue;
+        }
+        headers.append(name.clone(), value.clone());
+    }
+    // During the transition the Python sidecar trusts the same service token.
+    // Replace the browser cookie with the bearer the sidecar accepts.
+    if let Ok(token) = state.auth.token(&state.layout) {
+        if let Ok(value) = HeaderValue::from_str(&format!("Bearer {token}")) {
+            headers.insert(axum::http::header::AUTHORIZATION, value);
+        }
+    }
+    let body_stream = body
+        .into_data_stream()
+        .map_err(|error| std::io::Error::other(error.to_string()));
+    let body = reqwest::Body::wrap_stream(body_stream);
+    let response = match proxy
+        .client
+        .request(method, &target)
+        .headers(headers)
+        .body(body)
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(%target, %error, "python proxy request failed");
+            return json_error(
+                StatusCode::BAD_GATEWAY,
+                "python_proxy_failed",
+                "The Python sidecar did not answer",
+            );
+        }
+    };
+    let status =
+        StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let mut headers = HeaderMap::new();
+    for (name, value) in response.headers() {
+        if hop_by_hop(name.as_str()) {
+            continue;
+        }
+        headers.append(name.clone(), value.clone());
+    }
+    let body = Body::from_stream(response.bytes_stream());
+    (status, headers, body).into_response()
+}
+
+async fn static_handler(
+    State(state): State<Arc<AppState>>,
+    OriginalUri(uri): OriginalUri,
+    method: Method,
+) -> Response {
+    if method != Method::GET && method != Method::HEAD {
+        return json_error(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "method_not_allowed",
+            "Use GET",
+        );
+    }
+    if !state.web_dist.is_dir() {
+        return Html(format!(
+            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Cineo</title></head>\
+             <body style=\"font:15px/1.5 system-ui,sans-serif;max-width:40rem;margin:4rem auto;background:#111315;color:#e7e5e2\">\
+             <h1>Cineo {}</h1><p>The Rust server is running. Build the web app into <code>web/dist</code>.</p>\
+             <p>Upstream Continuo {}. Health: <a href=\"/api/health\">/api/health</a>.</p></body></html>",
+            state.version(),
+            UPSTREAM_VERSION
+        ))
+        .into_response();
+    }
+    let decoded = percent_encoding::percent_decode_str(uri.path())
+        .decode_utf8_lossy()
+        .to_string();
+    if decoded.split('/').any(|part| part == ".." || part == ".") {
+        return json_error(StatusCode::NOT_FOUND, "not_found", "Not found");
+    }
+    let mut relative = decoded.trim_start_matches('/').to_string();
+    if relative.is_empty() || relative.ends_with('/') {
+        relative.push_str("index.html");
+    }
+    let mut candidate = state.web_dist.join(&relative);
+    if candidate.is_dir() {
+        candidate = candidate.join("index.html");
+    }
+    if !candidate.is_file() && !relative.rsplit('/').next().unwrap_or("").contains('.') {
+        candidate = state.web_dist.join("index.html");
+    }
+    if !candidate.is_file() {
+        return json_error(StatusCode::NOT_FOUND, "not_found", "Not found");
+    }
+    let metadata = match tokio::fs::metadata(&candidate).await {
+        Ok(metadata) => metadata,
+        Err(_) => return json_error(StatusCode::NOT_FOUND, "not_found", "Not found"),
+    };
+    let mime = mime_guess::from_path(&candidate).first_or_octet_stream();
+    let mut response = Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, mime.as_ref())
+        .header(
+            CACHE_CONTROL,
+            if relative.ends_with("index.html") {
+                "no-cache"
+            } else {
+                "public, max-age=300"
+            },
+        )
+        .body(Body::empty())
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    if method == Method::HEAD {
+        response
+            .headers_mut()
+            .insert(CONTENT_LENGTH, HeaderValue::from(metadata.len()));
+        return response;
+    }
+    let bytes = match tokio::fs::read(&candidate).await {
+        Ok(bytes) => Bytes::from(bytes),
+        Err(_) => return json_error(StatusCode::NOT_FOUND, "not_found", "Not found"),
+    };
+    *response.body_mut() = Body::from(bytes);
+    response
+}
+
+async fn guard(State(state): State<Arc<AppState>>, mut request: Request, next: Next) -> Response {
+    let path = request.uri().path().to_string();
+    let host = request
+        .headers()
+        .get(HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(ToString::to_string);
+    if !host_allowed(host.as_deref(), &state) {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_host",
+            "Cineo only answers on loopback",
+        );
+    }
+    let bearer = state.auth.validate_bearer(
+        &state.layout,
+        request.headers().get(axum::http::header::AUTHORIZATION),
+    );
+    let cookie = cookie_value(request.headers(), COOKIE_NAME);
+    let cookie_ok = state.auth.validate_session(cookie.as_deref());
+    let auth = if bearer {
+        Some(AuthKind::Bearer)
+    } else if cookie_ok {
+        Some(AuthKind::Cookie)
+    } else {
+        None
+    };
+    if let Some(kind) = auth {
+        request.extensions_mut().insert(kind);
+    }
+    if !is_public(&path) && auth.is_none() {
+        return json_error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Sign in through the bootstrap URL printed by cineo serve",
+        );
+    }
+    let method = request.method().clone();
+    if method != Method::GET && method != Method::HEAD && method != Method::OPTIONS {
+        if auth == Some(AuthKind::Cookie)
+            && request
+                .headers()
+                .get(CSRF_HEADER)
+                .and_then(|value| value.to_str().ok())
+                != Some("1")
+        {
+            return json_error(
+                StatusCode::FORBIDDEN,
+                "csrf_required",
+                "X-Cineo-CSRF: 1 is required",
+            );
+        }
+        if auth == Some(AuthKind::Cookie) && !origin_matches(&request) {
+            return json_error(
+                StatusCode::FORBIDDEN,
+                "bad_origin",
+                "The request did not come from this service",
+            );
+        }
+    }
+    next.run(request).await
+}
+
+fn is_public(path: &str) -> bool {
+    PUBLIC_PATHS.contains(&path)
+        || PUBLIC_PREFIXES
+            .iter()
+            .any(|prefix| path.starts_with(prefix))
+}
+
+fn host_allowed(host: Option<&str>, state: &AppState) -> bool {
+    let Some(host) = host else {
+        return false;
+    };
+    let Ok(authority) = host.parse::<axum::http::uri::Authority>() else {
+        return false;
+    };
+    let name = authority
+        .host()
+        .trim_matches(['[', ']'])
+        .to_ascii_lowercase();
+    let mut allowed = vec!["127.0.0.1", "localhost", "::1"];
+    let configured = state.config.host().to_ascii_lowercase();
+    allowed.push(configured.as_str());
+    if state.testing {
+        allowed.push("testserver");
+    }
+    allowed.iter().any(|candidate| *candidate == name)
+}
+
+fn origin_matches(request: &Request) -> bool {
+    let Some(origin) = request
+        .headers()
+        .get(ORIGIN)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return true;
+    };
+    let Some(host) = request
+        .headers()
+        .get(HOST)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    let scheme = request.uri().scheme_str().unwrap_or("http");
+    let Ok(origin) = Url::parse(origin) else {
+        return false;
+    };
+    let Ok(expected) = Url::parse(&format!("{scheme}://{host}")) else {
+        return false;
+    };
+    origin.scheme() == expected.scheme()
+        && origin.host_str().map(str::to_ascii_lowercase)
+            == expected.host_str().map(str::to_ascii_lowercase)
+        && origin.port_or_known_default() == expected.port_or_known_default()
+}
+
+fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    for header in headers.get_all(COOKIE) {
+        let Ok(text) = header.to_str() else {
+            continue;
+        };
+        for part in text.split(';') {
+            let part = part.trim();
+            if let Some((key, value)) = part.split_once('=') {
+                if key.trim() == name {
+                    return Some(value.trim().to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn json_error(status: StatusCode, code: &str, message: &str) -> Response {
+    (status, Json(ErrorBody::new(code, message))).into_response()
+}
+
+fn hop_by_hop(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "connection"
+            | "keep-alive"
+            | "proxy-authenticate"
+            | "proxy-authorization"
+            | "te"
+            | "trailer"
+            | "transfer-encoding"
+            | "upgrade"
+    )
+}
+
+async fn comfy_status(state: &AppState) -> Value {
+    let configured = state.config.comfy_url();
+    if configured.is_none() {
+        return json!({"configured": false, "reachable": false, "reason": "not_configured"});
+    }
+    if std::env::var_os("FILM_SUITE_COMFY_NO_PROBE").is_some() {
+        return json!({"configured": true, "reachable": false, "reason": "probe_disabled"});
+    }
+    let url = configured.expect("configured");
+    let Ok(mut parsed) = Url::parse(url.trim()) else {
+        return json!({"configured": true, "reachable": false, "reason": "invalid_address"});
+    };
+    parsed.set_path("/system_stats");
+    let client = reqwest::Client::new();
+    let answer = tokio::time::timeout(Duration::from_millis(400), client.get(parsed).send()).await;
+    let Ok(Ok(response)) = answer else {
+        return json!({"configured": true, "reachable": false, "reason": "unreachable"});
+    };
+    let reachable = response
+        .json::<Value>()
+        .await
+        .map(|value| value.get("system").is_some_and(Value::is_object))
+        .unwrap_or(false);
+    json!({
+        "configured": true,
+        "reachable": reachable,
+        "reason": if reachable { Value::Null } else { Value::String("not_comfy".into()) }
+    })
+}
+
+fn command_available(name: &str) -> bool {
+    std::process::Command::new(name)
+        .arg("-version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+/// Write a runtime advertisement in the same shape the Python service uses.
+pub fn write_runtime(state: &AppState) -> std::io::Result<()> {
+    state.layout.write_runtime(&json!({
+        "version": state.version(),
+        "pid": std::process::id(),
+        "host": state.config.host(),
+        "port": state.config.port(),
+        "started_at": state.started_at,
+        "core": "loaded",
+        "mcp": {"enabled": state.proxy.is_some(), "profile": "full"}
+    }))
+}
+
+/// Write a token with 0600 permissions, used by the CLI's rotation command.
+pub fn write_token(layout: &Layout, token: &str) -> std::io::Result<()> {
+    atomic_write(&layout.token_file(), format!("{token}\n").as_bytes(), 0o600)
+}
+
+/// Keep `/api/health/core` and `/api/*` proxy behavior visible in tests.
+pub fn route_count() -> usize {
+    CORE_ROUTE_COUNT + HOST_ROUTE_COUNT
+}
+
+#[allow(dead_code)]
+fn _path_without_root(path: &Path) -> PathBuf {
+    path.components()
+        .filter(|component| !matches!(component, Component::RootDir))
+        .collect()
+}

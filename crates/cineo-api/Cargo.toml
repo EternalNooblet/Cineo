@@ -1,0 +1,30 @@
+[package]
+name = "cineo-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+axum.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+cineo-contracts = { path = "../cineo-contracts" }
+cineo-domain = { path = "../cineo-domain" }
+cineo-store = { path = "../cineo-store" }
+futures-util.workspace = true
+http-body-util.workspace = true
+mime_guess.workspace = true
+percent-encoding = "2"
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+tempfile.workspace = true
+tower.workspace = true

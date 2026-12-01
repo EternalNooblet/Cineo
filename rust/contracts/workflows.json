@@ -1,0 +1,520 @@
+[
+  {
+    "id": "anima-turbo-create-v1",
+    "operation": "create",
+    "family": "anima",
+    "provider_id": null,
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "audio-stems-v1",
+    "operation": null,
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "drama3-clone-v1",
+    "operation": "speak_clone",
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": [
+      {
+        "folder": "diffusion_models",
+        "name": "drama3_fp8experts_bf16.safetensors"
+      },
+      {
+        "folder": "vae",
+        "name": "drama3_codec.safetensors"
+      }
+    ],
+    "status": "unclassified"
+  },
+  {
+    "id": "flux2-klein-9b-kv-edit-v1",
+    "operation": null,
+    "family": "flux2-klein",
+    "provider_id": "comfyui-local",
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "flux2-klein-9b-t2i-v1",
+    "operation": "create",
+    "family": "flux2_klein",
+    "provider_id": null,
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "flux3-klein-box-edit-v1",
+    "operation": null,
+    "family": "flux3-klein",
+    "provider_id": "comfyui-local",
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "flux3-klein-sd-create-v1",
+    "operation": "create",
+    "family": "flux3_klein",
+    "provider_id": null,
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "flux3-klein-sd-edit-v1",
+    "operation": null,
+    "family": "flux3-klein",
+    "provider_id": "comfyui-local",
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "foundation1-loop-v1",
+    "operation": null,
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": [
+      {
+        "folder": "checkpoints",
+        "name": "Foundation-1.2-Samples.safetensors"
+      },
+      {
+        "folder": "checkpoints",
+        "name": "Foundation-1.2-Keybeds.safetensors"
+      },
+      {
+        "folder": "text_encoders",
+        "name": "t5-base.safetensors"
+      }
+    ],
+    "status": "unclassified"
+  },
+  {
+    "id": "ideogram4-create-v1",
+    "operation": "create",
+    "family": "ideogram4",
+    "provider_id": null,
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "krea2-edit-kroma-v1",
+    "operation": null,
+    "family": "krea2",
+    "provider_id": "comfyui-local",
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "krea2-edit-turbo-v1",
+    "operation": null,
+    "family": "krea2",
+    "provider_id": "comfyui-local",
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "krea2-general-edit-v2",
+    "operation": "edit",
+    "family": "krea2",
+    "provider_id": null,
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "krea2-identity-edit-v2",
+    "operation": "edit",
+    "family": "krea2",
+    "provider_id": null,
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "krea2-raw-t2i-create",
+    "operation": null,
+    "family": null,
+    "provider_id": null,
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "krea2-turbo-t2i-create",
+    "operation": "create",
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": {
+      "diffusion_model": {
+        "filename": "krea2_turbo_int8_convrot.safetensors",
+        "folder": "diffusion_models",
+        "pointer": "/289/inputs/unet_name",
+        "source_node": 289
+      },
+      "text_encoder": {
+        "filename": "qwen3vl_4b_fp8_scaled.safetensors",
+        "folder": "text_encoders",
+        "pointer": "/291/inputs/clip_name",
+        "source_node": 291
+      },
+      "vae": {
+        "filename": "qwen_image_vae.safetensors",
+        "folder": "vae",
+        "pointer": "/292/inputs/vae_name",
+        "source_node": 292
+      }
+    },
+    "status": "unclassified"
+  },
+  {
+    "id": "minimax-h3-bridge-mctx-v1",
+    "operation": null,
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": {
+      "diffusion_model": {
+        "folder": "diffusion_models",
+        "filename": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "assertion_pointer": "/1/inputs/unet_name"
+      },
+      "text_encoder": {
+        "folder": "text_encoders",
+        "filename": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "assertion_pointer": "/2/inputs/clip_name"
+      },
+      "video_vae": {
+        "folder": "vae",
+        "filename": "minimax_h3_video_vae_int8_convrot.safetensors",
+        "assertion_pointer": "/3/inputs/vae_name"
+      },
+      "audio_vae": {
+        "folder": "vae",
+        "filename": "minimax_h3_audio_vae_fp32.safetensors",
+        "assertion_pointer": "/4/inputs/vae_name"
+      }
+    },
+    "status": "unclassified"
+  },
+  {
+    "id": "minimax-h3-extend-mctx-v1",
+    "operation": null,
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": {
+      "diffusion_model": {
+        "folder": "diffusion_models",
+        "filename": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "assertion_pointer": "/1/inputs/unet_name"
+      },
+      "text_encoder": {
+        "folder": "text_encoders",
+        "filename": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "assertion_pointer": "/2/inputs/clip_name"
+      },
+      "video_vae": {
+        "folder": "vae",
+        "filename": "minimax_h3_video_vae_int8_convrot.safetensors",
+        "assertion_pointer": "/3/inputs/vae_name"
+      },
+      "audio_vae": {
+        "folder": "vae",
+        "filename": "minimax_h3_audio_vae_fp32.safetensors",
+        "assertion_pointer": "/4/inputs/vae_name"
+      }
+    },
+    "status": "unclassified"
+  },
+  {
+    "id": "minimax-h3-finish-v1",
+    "operation": null,
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": {
+      "video_vae": {
+        "folder": "vae",
+        "filename": "minimax_h3_video_vae_int8_convrot.safetensors",
+        "assertion_pointer": "/3/inputs/vae_name"
+      },
+      "audio_vae": {
+        "folder": "vae",
+        "filename": "minimax_h3_audio_vae_fp32.safetensors",
+        "assertion_pointer": "/4/inputs/vae_name"
+      },
+      "latent_upscaler": {
+        "folder": "latent_upscale_models",
+        "filename": "minimax_h3_latent_upscaler_3d_fp16.safetensors",
+        "assertion_pointer": "/42/inputs/model_name"
+      },
+      "frame_interpolation": {
+        "folder": "frame_interpolation",
+        "filename": "rife_v4.26.safetensors",
+        "assertion_pointer": "/50/inputs/model_name"
+      }
+    },
+    "status": "unclassified"
+  },
+  {
+    "id": "minimax-h3-frames-v1",
+    "operation": null,
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": {
+      "diffusion_model": {
+        "folder": "diffusion_models",
+        "filename": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "assertion_pointer": "/1/inputs/unet_name"
+      },
+      "text_encoder": {
+        "folder": "text_encoders",
+        "filename": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "assertion_pointer": "/2/inputs/clip_name"
+      },
+      "video_vae": {
+        "folder": "vae",
+        "filename": "minimax_h3_video_vae_int8_convrot.safetensors",
+        "assertion_pointer": "/3/inputs/vae_name"
+      },
+      "audio_vae": {
+        "folder": "vae",
+        "filename": "minimax_h3_audio_vae_fp32.safetensors",
+        "assertion_pointer": "/4/inputs/vae_name"
+      },
+      "turbo_lora": {
+        "folder": "loras",
+        "filename": "minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors",
+        "assertion_pointer": "/6/inputs/lora_name"
+      }
+    },
+    "status": "unclassified"
+  },
+  {
+    "id": "minimax-h3-image-create-v1",
+    "operation": "create",
+    "family": "minimax_h3_image",
+    "provider_id": null,
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "minimax-h3-prepend-mctx-v1",
+    "operation": null,
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": {
+      "diffusion_model": {
+        "folder": "diffusion_models",
+        "filename": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "assertion_pointer": "/1/inputs/unet_name"
+      },
+      "text_encoder": {
+        "folder": "text_encoders",
+        "filename": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "assertion_pointer": "/2/inputs/clip_name"
+      },
+      "video_vae": {
+        "folder": "vae",
+        "filename": "minimax_h3_video_vae_int8_convrot.safetensors",
+        "assertion_pointer": "/3/inputs/vae_name"
+      },
+      "audio_vae": {
+        "folder": "vae",
+        "filename": "minimax_h3_audio_vae_fp32.safetensors",
+        "assertion_pointer": "/4/inputs/vae_name"
+      }
+    },
+    "status": "unclassified"
+  },
+  {
+    "id": "minimax-h3-references-v1",
+    "operation": null,
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": {
+      "diffusion_model": {
+        "folder": "diffusion_models",
+        "filename": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "assertion_pointer": "/1/inputs/unet_name"
+      },
+      "text_encoder": {
+        "folder": "text_encoders",
+        "filename": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "assertion_pointer": "/2/inputs/clip_name"
+      },
+      "video_vae": {
+        "folder": "vae",
+        "filename": "minimax_h3_video_vae_int8_convrot.safetensors",
+        "assertion_pointer": "/3/inputs/vae_name"
+      },
+      "audio_vae": {
+        "folder": "vae",
+        "filename": "minimax_h3_audio_vae_fp32.safetensors",
+        "assertion_pointer": "/4/inputs/vae_name"
+      },
+      "turbo_lora": {
+        "folder": "loras",
+        "filename": "minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors",
+        "assertion_pointer": "/6/inputs/lora_name"
+      },
+      "control_patch": {
+        "folder": "model_patches",
+        "filename": "minimax_h3_fun_controlnet_union_2.0_pruned_int8_convrot.safetensors",
+        "assertion_pointer": "/80/inputs/name"
+      }
+    },
+    "status": "unclassified"
+  },
+  {
+    "id": "minimax-h3-t2v",
+    "operation": null,
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": {
+      "diffusion_model": {
+        "folder": "diffusion_models",
+        "filename": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "assertion_pointer": "/105:6/inputs/unet_name"
+      },
+      "text_encoder": {
+        "folder": "text_encoders",
+        "filename": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "assertion_pointer": "/105:13/inputs/clip_name"
+      },
+      "video_vae": {
+        "folder": "vae",
+        "filename": "minimax_h3_video_vae_fp16.safetensors",
+        "assertion_pointer": "/105:11/inputs/vae_name"
+      },
+      "audio_vae": {
+        "folder": "vae",
+        "filename": "minimax_h3_audio_vae_fp32.safetensors",
+        "assertion_pointer": "/105:24/inputs/vae_name"
+      }
+    },
+    "status": "unclassified"
+  },
+  {
+    "id": "moss-image-sft-create-v1",
+    "operation": "create",
+    "family": "moss_image",
+    "provider_id": null,
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "omnivoice-clone-v1",
+    "operation": "speak_clone",
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": [
+      {
+        "folder": "omnivoice",
+        "name": "OmniVoice/model.safetensors"
+      }
+    ],
+    "status": "unclassified"
+  },
+  {
+    "id": "omnivoice-design-v1",
+    "operation": "speak_design",
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": [
+      {
+        "folder": "omnivoice",
+        "name": "OmniVoice/model.safetensors"
+      }
+    ],
+    "status": "unclassified"
+  },
+  {
+    "id": "p-h3-image-lora-edit-v1",
+    "operation": "edit",
+    "family": "p_h3_image",
+    "provider_id": null,
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "p-h3-image-lora-t2i-v1",
+    "operation": "create",
+    "family": "p_h3_image",
+    "provider_id": null,
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "qwen-image-2.1-create-pe-v3-v2",
+    "operation": "create",
+    "family": "qwen_image_2_1",
+    "provider_id": null,
+    "models": null,
+    "status": "active"
+  },
+  {
+    "id": "qwen-image-2.1-edit-pe-v3",
+    "operation": null,
+    "family": "qwen-image-2.1",
+    "provider_id": "comfyui-local",
+    "models": null,
+    "status": "unclassified"
+  },
+  {
+    "id": "qwen-image-2.1-edit-pe-v3-v2",
+    "operation": "edit",
+    "family": "qwen_image_2_1",
+    "provider_id": null,
+    "models": null,
+    "status": "active"
+  },
+  {
+    "id": "relayvsr-video-upscale-v1",
+    "operation": null,
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": {
+      "unet": {
+        "folder": "diffusion_models",
+        "filename": "relayvsr_x4_int8_convrot.safetensors",
+        "assertion_pointer": "/5/inputs/unet_name"
+      },
+      "vae": {
+        "folder": "vae",
+        "filename": "relayvsr_flash_vae_x4_fp32.safetensors",
+        "assertion_pointer": "/8/inputs/vae_name"
+      }
+    },
+    "status": "unclassified"
+  },
+  {
+    "id": "sa3-small-music-v1",
+    "operation": null,
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": [
+      {
+        "folder": "checkpoints",
+        "name": "stable_audio_3_small_music.safetensors"
+      },
+      {
+        "folder": "text_encoders",
+        "name": "t5gemma_b_b_ul2.safetensors"
+      }
+    ],
+    "status": "unclassified"
+  },
+  {
+    "id": "yue2-song-v1",
+    "operation": null,
+    "family": null,
+    "provider_id": "comfyui-local",
+    "models": [
+      {
+        "folder": "checkpoints",
+        "name": "yue2_3b_int8_convrot.safetensors"
+      }
+    ],
+    "status": "unclassified"
+  }
+]
