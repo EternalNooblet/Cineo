@@ -1,0 +1,218 @@
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use cineo_api::{build_app, AppState};
+use cineo_store::{Config, Layout};
+use http_body_util::BodyExt;
+use serde_json::json;
+use tower::ServiceExt;
+
+fn state(home: &Path) -> Arc<AppState> {
+    let config = Config::load(Some(home.to_path_buf()));
+    config.ensure_file().unwrap();
+    let layout = Layout::new(home);
+    layout.create().unwrap();
+    let mut state = AppState::new(config, layout);
+    state.testing = true;
+    Arc::new(state)
+}
+
+async fn cookie(app: &axum::Router, state: &AppState) -> String {
+    let bootstrap = state.auth.new_bootstrap();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/auth/bootstrap?token={bootstrap}"))
+                .header(header::HOST, "127.0.0.1:8765")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+fn ffmpeg_available() -> bool {
+    Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
+#[tokio::test]
+async fn media_probe_and_frame_routes_over_generated_media() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let projects = tempfile::tempdir().unwrap();
+    let folder = projects.path().join("Media film");
+    std::fs::create_dir_all(&folder).unwrap();
+    let created = cineo_store::project::create_project(home.path(), &folder, "Media film").unwrap();
+    let project_id = created.project_id.clone();
+    let media = folder.join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    let sound = media.join("tone.wav");
+    let video = media.join("clip.mp4");
+    assert!(Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=0.5",
+            "-ar",
+            "48000",
+            "-ac",
+            "1",
+            "-y",
+            sound.to_str().unwrap(),
+        ])
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=64x48:rate=10:duration=0.5",
+            "-pix_fmt",
+            "yuv420p",
+            "-y",
+            video.to_str().unwrap(),
+        ])
+        .status()
+        .unwrap()
+        .success());
+
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let post = |uri: &str, body: serde_json::Value| {
+        Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(header::HOST, "127.0.0.1:8765")
+            .header(header::COOKIE, &cookie)
+            .header("x-cineo-csrf", "1")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+
+    let response = app
+        .clone()
+        .oneshot(post(
+            "/api/media/probe",
+            json!({
+                "path": sound.to_string_lossy(),
+                "project_ref": {"project_id": project_id}
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["kind"], "audio");
+    assert_eq!(value["sample_rate"], 48000);
+    assert_eq!(value["channels"], 1);
+    assert!(value["item_id"].as_str().unwrap().starts_with("file:"));
+
+    let response = app
+        .clone()
+        .oneshot(post(
+            "/api/media/probe",
+            json!({
+                "path": video.to_string_lossy(),
+                "project_ref": {"project_id": project_id}
+            }),
+        ))
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["fps"], 10.0);
+    assert_eq!(value["frame_count"], 5);
+    assert_eq!(value["duration"], 0.5);
+
+    let response = app
+        .clone()
+        .oneshot(post(
+            "/api/media/frame",
+            json!({
+                "path": video.to_string_lossy(),
+                "frame": 2,
+                "fps": 10.0,
+                "width": 32,
+                "project_ref": {"project_id": project_id}
+            }),
+        ))
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["frame"], 2);
+    assert_eq!(value["width"], 32);
+    assert!(value["data_url"]
+        .as_str()
+        .unwrap()
+        .starts_with("data:image/jpeg;base64,"));
+
+    let response = app
+        .clone()
+        .oneshot(post(
+            "/api/media/frame",
+            json!({
+                "path": video.to_string_lossy(),
+                "frame": 50,
+                "fps": 10.0,
+                "project_ref": {"project_id": project_id}
+            }),
+        ))
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(value["error"]
+        .as_str()
+        .unwrap()
+        .contains("outside the clip"));
+
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::copy(&video, outside.path().join("outside.mp4")).unwrap();
+    let response = app
+        .oneshot(post(
+            "/api/media/probe",
+            json!({
+                "path": outside.path().join("outside.mp4").to_string_lossy(),
+                "project_ref": {"project_id": project_id}
+            }),
+        ))
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["reason_code"], "folder_not_approved");
+}

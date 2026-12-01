@@ -185,6 +185,93 @@ fn state_output(directory: &Path) -> Option<String> {
     }
 }
 
+/// The folders a project contributes to the approved-root resolver.
+#[derive(Debug, Clone)]
+pub struct ProjectFolders {
+    pub directory: PathBuf,
+    pub approved_roots: Vec<String>,
+    pub output_folder: PathBuf,
+    pub media_folder: PathBuf,
+}
+
+/// Read the manifest folders of one project (absolute, relative roots resolved
+/// against the project folder) plus its output and media folder paths.
+/// A relative root that tries to leave the project folder makes the manifest
+/// invalid, exactly as `_root_from_disk` does in the Python reference.
+pub fn project_folders(
+    directory: &Path,
+    expected_id: &str,
+) -> Result<ProjectFolders, ProjectError> {
+    let directory = fs::canonicalize(directory).map_err(|_| {
+        ProjectError::new("project_unavailable", "The project folder is unavailable")
+    })?;
+    let manifest = read_manifest(&directory)?;
+    if manifest.get("project_id").and_then(Value::as_str) != Some(expected_id) {
+        return Err(ProjectError::new(
+            "project_invalid",
+            "The project identity does not match",
+        ));
+    }
+    let stored = manifest
+        .get("approved_roots")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            ProjectError::new("project_invalid", "manifest approved roots are invalid")
+        })?;
+    if stored.len() > 64 {
+        return Err(ProjectError::new(
+            "project_invalid",
+            "manifest approved roots are invalid",
+        ));
+    }
+    let mut approved_roots = Vec::with_capacity(stored.len());
+    for root in stored {
+        let value = root.as_str().ok_or_else(|| {
+            ProjectError::new("project_invalid", "manifest approved roots are invalid")
+        })?;
+        if value.is_empty() || value.chars().count() > 32767 || value.contains('\0') {
+            return Err(ProjectError::new(
+                "project_invalid",
+                "manifest approved roots are invalid",
+            ));
+        }
+        let text = value.replace('\\', "/");
+        let absolute = Path::new(value).is_absolute()
+            || text.starts_with('/')
+            || (text.len() >= 2
+                && text.as_bytes()[0].is_ascii_alphabetic()
+                && text.as_bytes()[1] == b':');
+        if absolute {
+            approved_roots.push(value.to_string());
+            continue;
+        }
+        let parts: Vec<&str> = text
+            .split('/')
+            .filter(|part| !part.is_empty() && *part != ".")
+            .collect();
+        if parts.contains(&"..") {
+            return Err(ProjectError::new(
+                "project_invalid",
+                "manifest approved roots are invalid",
+            ));
+        }
+        let folder = if parts.is_empty() {
+            directory.clone()
+        } else {
+            directory.join(parts.iter().collect::<PathBuf>())
+        };
+        approved_roots.push(folder.to_string_lossy().to_string());
+    }
+    let legacy = state_output(&directory);
+    let (output_folder, _default) = output_folder(&manifest, &directory, legacy.as_deref());
+    Ok(ProjectFolders {
+        directory: directory.clone(),
+        approved_roots,
+        output_folder,
+        media_folder: directory.join("media"),
+    })
+}
+
 pub fn output_folder(
     manifest: &Value,
     directory: &Path,
@@ -216,6 +303,20 @@ pub fn output_folder(
 
 /// The extra fields `POST /projects/state` answers: folders, output, offline roots
 /// and the naming rule.
+pub fn approved_roots(directory: &Path, project_id: &str) -> Result<Vec<String>, ProjectError> {
+    let directory = fs::canonicalize(directory).map_err(|_| {
+        ProjectError::new("project_unavailable", "The project folder is unavailable")
+    })?;
+    let manifest = read_manifest(&directory)?;
+    if manifest.get("project_id").and_then(Value::as_str) != Some(project_id) {
+        return Err(ProjectError::new(
+            "project_invalid",
+            "The project identity does not match",
+        ));
+    }
+    Ok(manifest_roots(&manifest, &directory))
+}
+
 pub fn project_state_extras(directory: &Path, project_id: &str) -> Result<Value, ProjectError> {
     let manifest = read_manifest(directory)?;
     if manifest.get("project_id").and_then(Value::as_str) != Some(project_id) {

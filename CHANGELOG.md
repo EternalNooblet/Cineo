@@ -4,6 +4,25 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.34.0] - 2026-12-01
+
+### Added
+
+- Rust approved-root resolver: project manifest roots plus output/media,
+  Loose-work fallback, request narrowing (artist drops, Hermes refuses),
+  revoked-folder removal, symlink/traversal refusal and offline-root handling.
+- Rust `/api/media/probe` and `/api/media/frame`: confined paths, ffprobe
+  video/sound facts, frame bounds and JPEG data URLs.
+- Rust take review: `projects/review/start|read|note|decide` over append-only
+  `studio.take-review/1` JSON Lines with sorted Python separators, file
+  hashing and ledger take resolution.
+- Tests cover roots, probe/frame over generated media, and the review routes.
+
+### Notes
+
+- Media list/trim/prepare/peaks and the image producer remain proxied; the
+  Loose-work list is read-only in Rust (no seeding).
+
 ## [0.33.0] - 2026-12-01
 
 ### Added

@@ -30,6 +30,8 @@ use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
 use url::Url;
 
+mod media_probe;
+mod review;
 mod suite_bridge;
 
 pub const COOKIE_NAME: &str = "cineo_session";
@@ -293,6 +295,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             "/projects/timeline/revisions",
             post(projects_timeline_revisions),
         )
+        .route("/projects/review/start", post(review::start))
+        .route("/projects/review/read", post(review::read))
+        .route("/projects/review/note", post(review::note))
+        .route("/projects/review/decide", post(review::decide))
         .route("/projects/script/read", post(projects_script_read))
         .route("/projects/script/write", post(projects_script_write))
         .route("/projects/script/scene/add", post(script_scene_add))
@@ -328,6 +334,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/poll", post(generation_poll))
         .route("/cancel", post(generation_cancel))
         .route("/projects/{project_id}/media", get(projects_media))
+        .route("/media/probe", post(media_probe::probe))
+        .route("/media/frame", post(media_probe::frame))
         .route("/media/feed", post(media_feed))
         .route("/media/marks/read", post(media_marks_read))
         .route("/media/marks/write", post(media_marks_write))

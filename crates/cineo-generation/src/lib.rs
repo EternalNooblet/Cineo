@@ -631,6 +631,29 @@ pub fn dismiss_jobs(
     }))
 }
 
+pub fn published_take_path(
+    home: &Path,
+    project_id: &str,
+    job_id: &str,
+) -> Option<std::path::PathBuf> {
+    let path = first_file(home, VIDEO_SCHEMA)?;
+    let connection = open(&path)?;
+    let published: Option<String> = connection
+        .query_row(
+            "SELECT published_path FROM studio_jobs \
+             WHERE studio_job_id = ?1 AND project_id = ?2 AND state = 'ready'",
+            rusqlite::params![job_id, project_id],
+            |row| row.get(0),
+        )
+        .ok();
+    let published = published?;
+    if published.is_empty() {
+        return None;
+    }
+    let path = std::path::PathBuf::from(published);
+    path.is_file().then_some(path)
+}
+
 pub fn reconcile_ready_outputs(home: &Path) -> Vec<String> {
     let Some(path) = first_file(home, VIDEO_SCHEMA) else {
         return Vec::new();

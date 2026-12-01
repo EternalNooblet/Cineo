@@ -13,12 +13,13 @@ members = [
     "crates/cineo-media",
     "crates/cineo-generation",
     "crates/cineo-plan",
+    "crates/cineo-review",
     "crates/cineo-timeline",
     "crates/cineo-voice",
 ]
 
 [workspace.package]
-version = "0.33.0"
+version = "0.34.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.85"

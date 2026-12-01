@@ -17,6 +17,7 @@ pub const LEGACY_ID: &str = "flux3-console";
 pub mod naming;
 pub mod project;
 pub mod references;
+pub mod roots;
 
 #[derive(Debug, Clone)]
 pub struct Config {
