@@ -50,6 +50,7 @@ mod media_thumb;
 mod media_trim;
 mod misc;
 mod music;
+mod music_bridge;
 mod music_cache;
 mod music_contracts;
 mod music_evidence;
@@ -406,6 +407,9 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/music/waveform", post(music::waveform))
         .route("/music/map/resolve", post(music::map_resolve))
         .route("/music/map/preview", post(music::map_preview))
+        .route("/music/bridge/state", post(music::bridge_state))
+        .route("/music/bridge/actions", post(music::bridge_actions))
+        .route("/music/bridge/ack", post(music::bridge_ack))
         .route("/generation/catalog", get(generation_catalog))
         .route("/generation/video-steps", get(generation_video_steps))
         .route(

@@ -12,6 +12,7 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use crate::music_bridge;
 use crate::music_cache;
 use crate::music_contracts;
 use crate::music_evidence;
@@ -524,6 +525,113 @@ pub async fn interpretation_write(
         }
     }
     Json(out).into_response()
+}
+
+// --- Bridge state, actions and acknowledgements -----------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicBridgeStateBody {
+    window_id: String,
+    state: Value,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicBridgeActionsBody {
+    window_id: String,
+    #[serde(default)]
+    since: f64,
+    #[serde(default)]
+    context_epoch: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicBridgeAckBody {
+    window_id: String,
+    action_id: String,
+    ack: Value,
+}
+
+fn bridge_error(error: &music_bridge::BridgeError) -> &'static str {
+    let message = error.0.as_str();
+    if message.contains("fields are invalid")
+        || message.contains("is invalid")
+        || message.contains("must be")
+        || message.contains("out of range")
+        || message.contains("needs")
+        || message.contains("schema")
+    {
+        "invalid_music_request"
+    } else {
+        "music_state_unavailable"
+    }
+}
+
+pub async fn bridge_state(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MusicBridgeStateBody>,
+) -> Response {
+    let store = match music_bridge::MusicBridgeStore::new(&state.layout.home) {
+        Ok(store) => store,
+        Err(_) => return neutral_error("music_state_unavailable"),
+    };
+    match store.write_snapshot(&body.window_id, &body.state) {
+        Ok(record) => Json(json!({
+            "ok": true,
+            "schema": music_bridge::STATE_SCHEMA,
+            "window_id": record["window_id"],
+            "revision": record["revision"],
+            "observed_at": record["observed_at"]
+        }))
+        .into_response(),
+        Err(error) => neutral_error(bridge_error(&error)),
+    }
+}
+
+pub async fn bridge_actions(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MusicBridgeActionsBody>,
+) -> Response {
+    if body.since < 0.0 || body.since.is_nan() {
+        return neutral_error("invalid_music_request");
+    }
+    if body
+        .context_epoch
+        .as_deref()
+        .is_some_and(|epoch| epoch.chars().count() > 160)
+    {
+        return neutral_error("invalid_music_request");
+    }
+    let store = match music_bridge::MusicBridgeStore::new(&state.layout.home) {
+        Ok(store) => store,
+        Err(_) => return neutral_error("music_state_unavailable"),
+    };
+    match store.pending_actions(&body.window_id, body.since, body.context_epoch.as_deref()) {
+        Ok(actions) => Json(json!({"ok": true, "actions": actions})).into_response(),
+        Err(error) => neutral_error(bridge_error(&error)),
+    }
+}
+
+pub async fn bridge_ack(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MusicBridgeAckBody>,
+) -> Response {
+    let store = match music_bridge::MusicBridgeStore::new(&state.layout.home) {
+        Ok(store) => store,
+        Err(_) => return neutral_error("music_state_unavailable"),
+    };
+    match store.ack_action(&body.window_id, &body.action_id, &body.ack) {
+        Ok(record) => Json(json!({
+            "ok": true,
+            "schema": music_bridge::ACK_SCHEMA,
+            "action_id": record["action_id"],
+            "window_id": record["window_id"]
+        }))
+        .into_response(),
+        Err(error) => neutral_error(bridge_error(&error)),
+    }
 }
 
 // --- Map preview and resolve ------------------------------------------------

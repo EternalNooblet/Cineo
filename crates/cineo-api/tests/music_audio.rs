@@ -588,3 +588,143 @@ async fn map_preview_and_resolve_use_imported_evidence() {
         vec!["legacy_evidence_loss", "catalog_snapshot_absent"]
     );
 }
+
+fn bridge_state(text: &str) -> Value {
+    json!({
+        "schema": "studio.music-ui-state/1",
+        "context_key": "ctx",
+        "context_epoch": "epoch-1",
+        "project_id": null,
+        "active_tab": "song",
+        "surface_visible": true,
+        "track": {"selected": false, "name": null, "sha256": null, "duration": null},
+        "analysis": {"status": "none", "available": false, "duration": null},
+        "selection": null,
+        "transport": {"status": "idle", "ready": true, "playing": false, "logical_time": 0.0, "media_duration": null, "error_code": null},
+        "notice": {"tone": "info", "text": text}
+    })
+}
+
+#[tokio::test]
+async fn music_bridge_snapshots_actions_and_acks() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let window = format!("win_{}", "a".repeat(32));
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/bridge/state",
+        json!({"window_id": window, "state": bridge_state("one")}),
+    )
+    .await;
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["revision"], 1);
+    assert_eq!(value["schema"], "studio.music-ui-state/1");
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/bridge/state",
+        json!({"window_id": window, "state": bridge_state("one")}),
+    )
+    .await;
+    assert_eq!(value["revision"], 1);
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/bridge/state",
+        json!({"window_id": window, "state": bridge_state("two")}),
+    )
+    .await;
+    assert_eq!(value["revision"], 2);
+
+    let mut invalid = bridge_state("one");
+    invalid["active_tab"] = json!("");
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/bridge/state",
+        json!({"window_id": window, "state": invalid}),
+    )
+    .await;
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["reason_code"], "invalid_music_request");
+
+    let action = format!("act_{}", "b".repeat(32));
+    let pending = home
+        .path()
+        .join("hermes/plugins/film-suite/music-bridge/actions")
+        .join(&window)
+        .join("pending");
+    std::fs::create_dir_all(&pending).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    std::fs::write(
+        pending.join(format!("{action}.json")),
+        serde_json::to_vec(&json!({
+            "schema": "studio.music-ui-action/1",
+            "action_id": action,
+            "window_id": window,
+            "action": "play",
+            "payload": {},
+            "expected_revision": null,
+            "context_epoch": "epoch-1",
+            "created_at": now,
+            "expires_at": now + 10.0
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/bridge/actions",
+        json!({"window_id": window, "context_epoch": "epoch-1"}),
+    )
+    .await;
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(value["actions"][0]["action"], "play");
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/bridge/ack",
+        json!({
+            "window_id": window,
+            "action_id": action,
+            "ack": {
+                "ok": true,
+                "reason_code": null,
+                "message": null,
+                "applied": null,
+                "revision": 2,
+                "context_epoch": "epoch-1"
+            }
+        }),
+    )
+    .await;
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["schema"], "studio.music-ui-ack/1");
+    assert_eq!(
+        value["action_id"],
+        format!("act_{}", "b".repeat(32))
+    );
+    assert!(!pending.join(format!("{action}.json")).exists());
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/bridge/actions",
+        json!({"window_id": window}),
+    )
+    .await;
+    assert_eq!(value["actions"].as_array().unwrap().len(), 0);
+}
