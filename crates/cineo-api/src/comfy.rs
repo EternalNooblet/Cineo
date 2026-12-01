@@ -355,7 +355,6 @@ pub fn unreachable_reason(config: &cineo_store::Config) -> String {
     }
 }
 
-#[allow(dead_code)]
 pub async fn engine_state(config: &cineo_store::Config, answered: Option<bool>) -> Value {
     let origin = match comfy_origin(config).await {
         Ok(origin) => origin,

@@ -1089,6 +1089,9 @@ pub async fn categories_write(
     {
         return StyleError::invalid().response();
     }
+    if body.categories.len() > MAX_CATEGORIES {
+        return StyleError::invalid().response();
+    }
     if let Err(error) = require_project(&state, body.project_id.as_deref()) {
         return error.response();
     }

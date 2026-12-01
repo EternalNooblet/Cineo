@@ -788,6 +788,23 @@ async fn scene_analyse_map_and_camera_without_the_engine() {
             &json!({
                 "project_ref": {"project_id": project_id},
                 "path": clip.to_string_lossy(),
+                "media_id": "not-a-media-id"
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let value = json_body(response).await;
+    assert_eq!(value["error"]["code"], "invalid_request");
+
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/scene/analyse",
+            &json!({
+                "project_ref": {"project_id": project_id},
+                "path": clip.to_string_lossy(),
                 "media_id": format!("file:{}", "0".repeat(64))
             }),
         ))

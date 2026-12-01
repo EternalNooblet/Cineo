@@ -961,7 +961,11 @@ pub async fn analyse(
             .iter()
             .any(|part| !PARTS.contains(&part.as_str()))
     {
-        return Json(json!({"error": {"code": "invalid_request", "message": "The scene request is invalid.", "retryable": false}})).into_response();
+        return (
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": {"code": "invalid_request", "message": "The scene request is invalid.", "retryable": false}})),
+        )
+            .into_response();
     }
     let file = match scene_file(
         &state,
@@ -1142,7 +1146,11 @@ pub async fn map_post(
             .as_deref()
             .is_some_and(|value| !media_id_valid(value))
     {
-        return scene_error("invalid_request", "The scene request is invalid.");
+        return (
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": {"code": "invalid_request", "message": "The scene request is invalid.", "retryable": false}})),
+        )
+            .into_response();
     }
     Json(map_sync(
         &state,
@@ -1380,7 +1388,11 @@ pub async fn camera(
             .is_some_and(|value| value.is_empty() || value.len() > 4096)
         || body.approved_roots.len() > 64
     {
-        return scene_error("invalid_request", "The camera request is invalid.");
+        return (
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": {"code": "invalid_request", "message": "The camera request is invalid."}})),
+        )
+            .into_response();
     }
     if body.path.as_deref().is_some_and(|path| {
         path.starts_with('\\')

@@ -384,6 +384,7 @@ fn engine_file_names(infos: &[Value]) -> HashSet<String> {
                                 .extension()
                                 .and_then(|extension| extension.to_str())
                                 .is_some_and(|extension| {
+                                    let extension = extension.to_ascii_lowercase();
                                     MODEL_SUFFIXES
                                         .iter()
                                         .any(|suffix| suffix.trim_start_matches('.') == extension)
