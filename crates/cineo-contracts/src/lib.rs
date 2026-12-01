@@ -80,6 +80,15 @@ pub fn image_workflows() -> serde_json::Value {
         .expect("the image workflow contract is valid JSON")
 }
 
+/// The per-family image edit capabilities, copied from
+/// `core/dashboard/generation/image_edit_capabilities.v1.json`.
+pub fn image_edit_capabilities() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../rust/contracts/image-edit-capabilities.json"
+    ))
+    .expect("the image edit capabilities contract is valid JSON")
+}
+
 /// The 208 MCP tool contracts, embedded so the binary needs no checkout.
 pub fn tools() -> Vec<ToolContract> {
     serde_json::from_str(include_str!("../../../rust/contracts/tools.json"))
