@@ -22,7 +22,7 @@ pub struct ImageCatalogBody {
     kind: Option<String>,
 }
 
-fn models_root(state: &AppState) -> Option<PathBuf> {
+pub(crate) fn models_root(state: &AppState) -> Option<PathBuf> {
     if let Some(folder) = state
         .config
         .setting("comfy_models")
@@ -33,7 +33,7 @@ fn models_root(state: &AppState) -> Option<PathBuf> {
     state.config.comfy_root().map(|root| root.join("models"))
 }
 
-fn installed(models: Option<&Path>, role: &str, name: &str) -> bool {
+pub(crate) fn installed(models: Option<&Path>, role: &str, name: &str) -> bool {
     let Some(models) = models else {
         return false;
     };

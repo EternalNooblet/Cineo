@@ -219,6 +219,69 @@ async fn take_freeze_check_and_lineage_routes() {
         .clone()
         .oneshot(
             Request::builder()
+                .method("POST")
+                .uri("/api/projects/image-producer/model-files")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "schema": "studio.image-producer-operation/1",
+                        "kind": "image_producer_model_files"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["schema"], "studio.image-model-files/1");
+    assert!(matches!(
+        value["state"].as_str(),
+        Some("ready" | "unreachable")
+    ));
+    if value["state"] == "unreachable" {
+        assert_eq!(value["roles"], serde_json::Value::Null);
+        assert_eq!(value["local"].as_object().unwrap().len(), 3);
+    }
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/projects/image-producer/loras")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "schema": "studio.image-producer-operation/1",
+                        "kind": "image_producer_loras"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["schema"], "studio.image-loras/1");
+    assert!(matches!(
+        value["state"].as_str(),
+        Some("ready" | "unreachable")
+    ));
+    assert!(value["loras"].is_array());
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
                 .method("GET")
                 .uri("/api/image/export/options")
                 .header(header::HOST, "127.0.0.1:8765")

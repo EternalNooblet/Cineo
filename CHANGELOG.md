@@ -4,6 +4,23 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.49.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/projects/image-producer/model-files`: live ComfyUI loader lists
+  when the engine answers, and the per-role local folder scan when it does not,
+  with known catalog variants tagged.
+- Rust `/api/projects/image-producer/loras`: live LoraLoader options plus the
+  builder catalog, installed/known/folder state and the unreachable fallback.
+- `ComfyClient::object_info`; tests cover the unreachable local shape and the
+  LoRA list contract.
+
+### Notes
+
+- LoRA thumbnails, local safetensors metadata, Civitai records and
+  `extra_model_paths.yaml` are not ported; live lists need a reachable engine.
+
 ## [0.48.0] - 2026-12-01
 
 ### Added

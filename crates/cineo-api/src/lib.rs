@@ -32,6 +32,8 @@ use url::Url;
 
 mod folders;
 mod image_catalog;
+mod image_loras;
+mod image_model_files;
 mod image_options;
 mod mcp;
 mod media_control;
@@ -355,6 +357,11 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             "/projects/image-producer/catalog",
             post(image_catalog::catalog),
         )
+        .route(
+            "/projects/image-producer/model-files",
+            post(image_model_files::model_files),
+        )
+        .route("/projects/image-producer/loras", post(image_loras::loras))
         .route("/image/edits/read", post(image_edits_read))
         .route("/image/edits/write", post(image_edits_write))
         .route("/recipe/read", post(recipe::read))
