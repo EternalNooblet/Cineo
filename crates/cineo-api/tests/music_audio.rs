@@ -1293,3 +1293,66 @@ async fn interpretation_write_validates_against_evidence() {
         candidate
     );
 }
+
+#[tokio::test]
+async fn evidence_import_uses_the_owned_recording_catalog() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let sha = "76f4f2925e2c4cc9c22c829162d8738d3bb523c1a60e01d8c528bc50a77604e6";
+    let mut payload = v6_payload(sha);
+    payload["duration"] = json!(120.0);
+    payload["tempo_global"]["bpm"] = json!(138.0);
+    payload["tempo_global"]["candidates"][0]["bpm"] = json!(138.0);
+    payload["beats"] = json!([0.5, 1.0]);
+    payload["sections"] = json!([{"start": 0.0, "end": 10.0, "label": "intro", "confidence": 0.5}]);
+    payload["accents"] = json!([{"time": 1.0, "strength": 0.9, "salience": 2.0}]);
+    payload["energy"] = json!([{"time": 0.0, "value": 0.2}]);
+    payload["peaks"] = json!([[-0.5, 0.5], [0.0, 0.2]]);
+    payload["identified_recording"] = json!({
+        "id": "von-dutch-ag-cook-remix",
+        "title": "Von dutch a. g. cook remix featuring addison rae",
+        "match": {"sha256": sha},
+        "evidence": {"from": "catalog"}
+    });
+    let cache_dir = home.path().join("hermes/film-suite/analysis");
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    std::fs::write(
+        cache_dir.join(format!("{sha}.json")),
+        serde_json::to_vec(&payload).unwrap(),
+    )
+    .unwrap();
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/evidence/import-v6",
+        json!({"track_sha256": sha}),
+    )
+    .await;
+    assert_eq!(value["ok"], true);
+    assert_eq!(
+        value["evidence_id"],
+        "e52c71a751a327272d29e22401900644568e532be14a5633308907f9e90a3b85"
+    );
+    assert_eq!(
+        value["waveform_id"],
+        "fb701a1c088bd0e810902875d916710f59e231c3101bf76b713f115a4d49107a"
+    );
+    let (_, read) = post_json(
+        &app,
+        &cookie,
+        "/api/music/evidence/read",
+        json!({"track_sha256": sha, "evidence_id": value["evidence_id"]}),
+    )
+    .await;
+    assert_eq!(
+        read["evidence"]["families"]["catalog_facts"]["match"],
+        "sha256"
+    );
+    assert_eq!(
+        read["evidence"]["families"]["catalog_facts"]["tempo"]["bpm"],
+        138.0
+    );
+}
