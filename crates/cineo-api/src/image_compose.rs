@@ -458,8 +458,10 @@ fn done(job: &Value) -> bool {
         .is_some_and(|state| DONE.contains(&state))
 }
 
-/// Poll history until the job is terminal or 20 s pass, publishing the one
-/// PreviewImage output exactly like `/projects/image-producer/status`.
+/// Poll history and queue until the job is terminal or 20 s pass, publishing
+/// the one PreviewImage output exactly like `/projects/image-producer/status`.
+/// A prompt no engine owns after the second read is `job_lost`, not a silent
+/// queued row (Python's coordinator asks once more before it settles one).
 async fn wait_for_terminal(
     state: &AppState,
     client: &cineo_generation::ComfyClient,
@@ -483,42 +485,65 @@ async fn wait_for_terminal(
             return job;
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if let Ok(Ok(history)) = tokio::time::timeout(remaining, client.history(&prompt_id)).await {
-            if let Some(entry) = history.get(&prompt_id) {
-                let status = entry.get("status");
-                let status_str = status
-                    .and_then(|status| status.get("status_str"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let completed = status
-                    .and_then(|status| status.get("completed"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                if matches!(status_str, "error" | "failed") {
-                    if let Some(updated) = cineo_generation::mark_image_job_failed(
-                        &state.layout.home,
-                        &job_id,
-                        "execution_failed",
-                    ) {
-                        job = updated;
-                    }
-                } else if status_str == "success" || completed {
-                    if !history_identity_matches(&history, &prompt_id, &job) {
+        let polled =
+            tokio::time::timeout(remaining, crate::image_provider_poll(client, &prompt_id)).await;
+        match polled {
+            Ok(crate::ProviderPoll::History(history)) => {
+                if let Some(entry) = history.get(&prompt_id) {
+                    let status = entry.get("status");
+                    let status_str = status
+                        .and_then(|status| status.get("status_str"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let completed = status
+                        .and_then(|status| status.get("completed"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    if matches!(status_str, "error" | "failed") {
                         if let Some(updated) = cineo_generation::mark_image_job_failed(
                             &state.layout.home,
                             &job_id,
-                            "output_invalid",
+                            cineo_generation::comfy_failure_reason(entry),
                         ) {
                             job = updated;
                         }
-                    } else if let Some(output) = compose_output(&history, &prompt_id) {
-                        match client.view(&output).await {
-                            Ok(bytes) => match cineo_generation::publish_image_job(
+                    } else if status_str == "success" || completed {
+                        if !history_identity_matches(&history, &prompt_id, &job) {
+                            if let Some(updated) = cineo_generation::mark_image_job_failed(
                                 &state.layout.home,
                                 &job_id,
-                                &bytes,
+                                "output_invalid",
                             ) {
-                                Ok(updated) => job = updated,
+                                job = updated;
+                            }
+                        } else if let Some(output) = compose_output(&history, &prompt_id) {
+                            if job.get("state").and_then(Value::as_str) == Some("queued") {
+                                if let Some(updated) = cineo_generation::mark_image_job_running(
+                                    &state.layout.home,
+                                    &job_id,
+                                ) {
+                                    job = updated;
+                                }
+                            }
+                            match client.view(&output).await {
+                                Ok(bytes) => match cineo_generation::publish_image_job(
+                                    &state.layout.home,
+                                    &job_id,
+                                    &bytes,
+                                ) {
+                                    Ok(updated) => job = updated,
+                                    Err(error) => {
+                                        if let Some(updated) =
+                                            cineo_generation::mark_image_job_failed(
+                                                &state.layout.home,
+                                                &job_id,
+                                                &error.code,
+                                            )
+                                        {
+                                            job = updated;
+                                        }
+                                    }
+                                },
                                 Err(error) => {
                                     if let Some(updated) = cineo_generation::mark_image_job_failed(
                                         &state.layout.home,
@@ -528,24 +553,32 @@ async fn wait_for_terminal(
                                         job = updated;
                                     }
                                 }
-                            },
-                            Err(error) => {
-                                if let Some(updated) = cineo_generation::mark_image_job_failed(
-                                    &state.layout.home,
-                                    &job_id,
-                                    &error.code,
-                                ) {
-                                    job = updated;
-                                }
                             }
+                        } else if let Some(updated) = cineo_generation::mark_image_job_failed(
+                            &state.layout.home,
+                            &job_id,
+                            "output_invalid",
+                        ) {
+                            job = updated;
                         }
-                    } else if let Some(updated) = cineo_generation::mark_image_job_failed(
-                        &state.layout.home,
-                        &job_id,
-                        "output_invalid",
-                    ) {
+                    }
+                }
+            }
+            Ok(crate::ProviderPoll::Running) => {
+                if job.get("state").and_then(Value::as_str) == Some("queued") {
+                    if let Some(updated) =
+                        cineo_generation::mark_image_job_running(&state.layout.home, &job_id)
+                    {
                         job = updated;
                     }
+                }
+            }
+            Ok(crate::ProviderPoll::Queued | crate::ProviderPoll::Transport) | Err(_) => {}
+            Ok(crate::ProviderPoll::Missing) => {
+                if let Some(updated) =
+                    cineo_generation::mark_image_job_lost(&state.layout.home, &job_id)
+                {
+                    job = updated;
                 }
             }
         }

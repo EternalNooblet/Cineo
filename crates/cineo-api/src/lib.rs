@@ -4337,6 +4337,80 @@ async fn projects_image_submit(
     }
 }
 
+#[derive(Debug)]
+pub(crate) enum ProviderPoll {
+    History(Value),
+    Running,
+    Queued,
+    Missing,
+    Transport,
+}
+
+fn queue_poll_state(queue: &Value, prompt_id: &str) -> Option<&'static str> {
+    for (key, kind) in [("queue_running", "running"), ("queue_pending", "queued")] {
+        if queue
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|item| item.get(1).and_then(Value::as_str) == Some(prompt_id))
+        {
+            return Some(kind);
+        }
+    }
+    None
+}
+
+fn history_is_terminal(entry: &Value) -> bool {
+    let status = entry.get("status");
+    let status_str = status
+        .and_then(|status| status.get("status_str"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let completed = status
+        .and_then(|status| status.get("completed"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    matches!(status_str, "error" | "failed" | "success") || completed
+}
+
+async fn provider_poll_once(
+    client: &cineo_generation::ComfyClient,
+    prompt_id: &str,
+) -> ProviderPoll {
+    match client.history(prompt_id).await {
+        Ok(history) => {
+            if history.get(prompt_id).is_some_and(history_is_terminal) {
+                return ProviderPoll::History(history);
+            }
+            match client.queue().await {
+                Ok(queue) => match queue_poll_state(&queue, prompt_id) {
+                    Some("running") => ProviderPoll::Running,
+                    Some(_) => ProviderPoll::Queued,
+                    None => ProviderPoll::Missing,
+                },
+                Err(_) => ProviderPoll::Transport,
+            }
+        }
+        Err(_) => ProviderPoll::Transport,
+    }
+}
+
+/// Python's image coordinator reads history first, then the queue, and asks
+/// once more before it calls an unowned prompt lost (a run that finishes
+/// between the two reads is in neither answer).
+pub(crate) async fn image_provider_poll(
+    client: &cineo_generation::ComfyClient,
+    prompt_id: &str,
+) -> ProviderPoll {
+    let first = provider_poll_once(client, prompt_id).await;
+    if matches!(first, ProviderPoll::Missing) {
+        provider_poll_once(client, prompt_id).await
+    } else {
+        first
+    }
+}
+
 async fn projects_image_status(
     State(state): State<Arc<AppState>>,
     Json(body): Json<ImageStatusBody>,
@@ -4372,85 +4446,116 @@ async fn projects_image_status(
             "Generation job is unknown",
         );
     }
-    if matches!(
-        job.get("state").and_then(Value::as_str),
-        Some("accepted" | "submitting" | "queued" | "running")
-    ) {
+    let ledger_state = job
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if matches!(ledger_state.as_str(), "queued" | "running") {
         if let Some(prompt_id) = job
             .get("provider")
             .and_then(|value| value.get("prompt_id"))
             .and_then(Value::as_str)
+            .map(ToString::to_string)
         {
             let origin = state
                 .config
                 .comfy_url()
                 .unwrap_or_else(|| "http://127.0.0.1:8188".to_string());
             if let Ok(client) = cineo_generation::ComfyClient::new(&origin) {
-                if let Ok(history) = client.history(prompt_id).await {
-                    if let Some(entry) = history.get(prompt_id) {
-                        let completed = entry
-                            .get("status")
-                            .and_then(|status| status.get("completed"))
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        let failed = entry
-                            .get("status")
-                            .and_then(|status| status.get("status_str"))
-                            .and_then(Value::as_str)
-                            == Some("error");
-                        if completed && failed {
-                            if let Some(updated) = cineo_generation::mark_image_job_failed(
-                                &state.layout.home,
-                                &body.image_producer_job_id,
-                                "execution_failed",
-                            ) {
-                                job = updated;
-                            }
-                        } else if completed {
-                            if let Some(output) = image_output(&history, prompt_id) {
-                                match client.view(&output).await {
-                                    Ok(bytes) => {
-                                        match cineo_generation::publish_image_job(
-                                            &state.layout.home,
-                                            &body.image_producer_job_id,
-                                            &bytes,
-                                        ) {
-                                            Ok(updated) => job = updated,
-                                            Err(error) => {
-                                                if let Some(updated) =
-                                                    cineo_generation::mark_image_job_failed(
-                                                        &state.layout.home,
-                                                        &body.image_producer_job_id,
-                                                        &error.code,
-                                                    )
-                                                {
-                                                    job = updated;
+                match image_provider_poll(&client, &prompt_id).await {
+                    ProviderPoll::History(history) => {
+                        if let Some(entry) = history.get(&prompt_id) {
+                            let status_str = entry
+                                .get("status")
+                                .and_then(|status| status.get("status_str"))
+                                .and_then(Value::as_str)
+                                .unwrap_or_default();
+                            let completed = entry
+                                .get("status")
+                                .and_then(|status| status.get("completed"))
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            if matches!(status_str, "error" | "failed") {
+                                if let Some(updated) = cineo_generation::mark_image_job_failed(
+                                    &state.layout.home,
+                                    &body.image_producer_job_id,
+                                    cineo_generation::comfy_failure_reason(entry),
+                                ) {
+                                    job = updated;
+                                }
+                            } else if status_str == "success" || completed {
+                                if job.get("state").and_then(Value::as_str) == Some("queued") {
+                                    if let Some(updated) = cineo_generation::mark_image_job_running(
+                                        &state.layout.home,
+                                        &body.image_producer_job_id,
+                                    ) {
+                                        job = updated;
+                                    }
+                                }
+                                if let Some(output) = image_output(&history, &prompt_id) {
+                                    match client.view(&output).await {
+                                        Ok(bytes) => {
+                                            match cineo_generation::publish_image_job(
+                                                &state.layout.home,
+                                                &body.image_producer_job_id,
+                                                &bytes,
+                                            ) {
+                                                Ok(updated) => job = updated,
+                                                Err(error) => {
+                                                    if let Some(updated) =
+                                                        cineo_generation::mark_image_job_failed(
+                                                            &state.layout.home,
+                                                            &body.image_producer_job_id,
+                                                            &error.code,
+                                                        )
+                                                    {
+                                                        job = updated;
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
-                                    Err(error) => {
-                                        if let Some(updated) =
-                                            cineo_generation::mark_image_job_failed(
-                                                &state.layout.home,
-                                                &body.image_producer_job_id,
-                                                &error.code,
-                                            )
-                                        {
-                                            job = updated;
+                                        Err(error) => {
+                                            if let Some(updated) =
+                                                cineo_generation::mark_image_job_failed(
+                                                    &state.layout.home,
+                                                    &body.image_producer_job_id,
+                                                    &error.code,
+                                                )
+                                            {
+                                                job = updated;
+                                            }
                                         }
                                     }
+                                } else if let Some(updated) =
+                                    cineo_generation::mark_image_job_failed(
+                                        &state.layout.home,
+                                        &body.image_producer_job_id,
+                                        "output_invalid",
+                                    )
+                                {
+                                    job = updated;
                                 }
-                            } else if let Some(updated) = cineo_generation::mark_image_job_failed(
+                            }
+                        }
+                    }
+                    ProviderPoll::Running => {
+                        if job.get("state").and_then(Value::as_str) == Some("queued") {
+                            if let Some(updated) = cineo_generation::mark_image_job_running(
                                 &state.layout.home,
                                 &body.image_producer_job_id,
-                                "output_invalid",
                             ) {
                                 job = updated;
                             }
-                        } else {
-                            let running = job["state"].as_str() == Some("running");
-                            let _ = running;
+                        }
+                    }
+                    ProviderPoll::Queued | ProviderPoll::Transport => {}
+                    ProviderPoll::Missing => {
+                        if let Some(updated) = cineo_generation::mark_image_job_lost(
+                            &state.layout.home,
+                            &body.image_producer_job_id,
+                        ) {
+                            job = updated;
                         }
                     }
                 }
@@ -4469,8 +4574,10 @@ async fn projects_image_status(
         "render_spec": null,
         "picture": if state_now == "published" { "available" } else { "pending" }
     });
-    if let Some(reason) = job.get("failure_reason") {
-        answer["failure_reason"] = reason.clone();
+    for optional in ["failure_reason", "quarantine_reason"] {
+        if let Some(reason) = job.get(optional).filter(|value| !value.is_null()) {
+            answer[optional] = reason.clone();
+        }
     }
     Json(answer).into_response()
 }
