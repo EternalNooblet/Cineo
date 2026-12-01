@@ -467,7 +467,9 @@ pub fn validate_state(state: &Value) -> Result<Value, BridgeError> {
         let ok = object["project_id"].as_str().is_some_and(|project| {
             project.len() == 36
                 && project.starts_with("prj_")
-                && project[4..].bytes().all(|byte| byte.is_ascii_hexdigit())
+                && project[4..]
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         });
         if !ok {
             return Err(fail("project_id is invalid"));
@@ -774,7 +776,9 @@ impl MusicBridgeStore {
         if revision < 0 {
             return Err(fail("ack revision is invalid"));
         }
-        let context_epoch = ack["context_epoch"].as_str().unwrap_or("");
+        let Some(context_epoch) = ack["context_epoch"].as_str() else {
+            return Err(fail("ack context_epoch is invalid"));
+        };
         if context_epoch.chars().count() > 160 {
             return Err(fail("ack context_epoch is invalid"));
         }

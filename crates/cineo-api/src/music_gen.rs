@@ -4,8 +4,9 @@
 //! ledger and generation planning. Takes run one at a time on the local
 //! ComfyUI; without a reachable engine a planned take fails by name.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
@@ -424,6 +425,11 @@ pub fn now() -> f64 {
         .unwrap_or(0.0)
 }
 
+fn live_takes() -> &'static Mutex<HashSet<String>> {
+    static LIVE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    LIVE.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
 pub fn project_takes(
     dir: &Path,
     project_id: &str,
@@ -444,7 +450,9 @@ pub fn project_takes(
         let mut state = take["state"].as_str().unwrap_or("failed").to_string();
         let mut error = take.get("error").cloned().unwrap_or(Value::Null);
         let mut code = take.get("code").cloned().unwrap_or(Value::Null);
-        if state == "waiting" || state == "running" {
+        if (state == "waiting" || state == "running")
+            && !live_takes().lock().expect("music takes").contains(&take_id)
+        {
             state = "failed".to_string();
             error = Value::String("The take was stopped".to_string());
             code = Value::String("take_interrupted".to_string());
@@ -707,6 +715,13 @@ pub fn generate(
     write_state(&state_dir, &request.project_id, &body)?;
     let project_id = request.project_id.clone();
     let ids: Vec<String> = rows.keys().cloned().collect();
+    let ids_for_live = ids.clone();
+    {
+        let mut live = live_takes().lock().expect("music takes");
+        for id in &ids {
+            live.insert(id.clone());
+        }
+    }
     let state_dir_for_worker = state_dir.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -729,6 +744,10 @@ pub fn generate(
                 }
             }
             let _ = write_state(&state_dir_for_worker, &project_id, &body);
+        }
+        let mut live = live_takes().lock().expect("music takes");
+        for id in ids_for_live {
+            live.remove(&id);
         }
     });
     let _ = project_name;
