@@ -190,7 +190,7 @@ async fn call_route(state: &AppState, method: &str, path: &str, arguments: &Valu
     }
 }
 
-async fn call_upstream(state: &AppState, upstream: &str, arguments: &Value) -> Value {
+pub(crate) async fn call_upstream(state: &AppState, upstream: &str, arguments: &Value) -> Value {
     let Some(tool) = tool_by_upstream(upstream) else {
         return error("unknown_tool", &format!("No upstream tool {upstream}"));
     };

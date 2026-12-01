@@ -33,6 +33,7 @@ use url::Url;
 mod audio_stems;
 mod chain;
 mod comfy;
+mod delivery;
 mod film_image;
 mod folders;
 mod image_box;
@@ -82,6 +83,7 @@ mod timeline_refs;
 mod video_support;
 mod video_upscale;
 mod voice_runtime;
+mod wan;
 
 pub const COOKIE_NAME: &str = "cineo_session";
 pub const CSRF_HEADER: &str = "x-cineo-csrf";
@@ -254,6 +256,7 @@ pub struct AppState {
     pub started: Instant,
     pub started_at: String,
     pub testing: bool,
+    pub media_refs: delivery::MediaRefs,
 }
 
 impl AppState {
@@ -267,6 +270,7 @@ impl AppState {
             started: Instant::now(),
             started_at: now_rfc3339(),
             testing: false,
+            media_refs: delivery::MediaRefs::new(),
         }
     }
 
@@ -355,6 +359,15 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/review/read", post(review::read))
         .route("/projects/review/note", post(review::note))
         .route("/projects/review/decide", post(review::decide))
+        .route(
+            "/projects/{project_id}/upload",
+            post(delivery::upload)
+                .layer(DefaultBodyLimit::max(delivery::UPLOAD_LIMIT + 1024 * 1024)),
+        )
+        .route("/projects/{project_id}/uploads", get(delivery::uploads))
+        .route("/projects/{project_id}/wan", post(wan::submit))
+        .route("/projects/{project_id}/wan/jobs", get(wan::jobs))
+        .route("/projects/{project_id}/wan/{job_id}", get(wan::job))
         .route("/projects/subtitles/read", post(subtitles::read))
         .route("/projects/subtitles/apply", post(subtitles::apply))
         .route("/projects/subtitles/export", post(subtitles::export))
@@ -1040,6 +1053,43 @@ fn image_import_error(error: cineo_media::MediaError) -> Response {
         .into_response()
 }
 
+pub(crate) fn import_picture(
+    home: &Path,
+    owner_scope: &str,
+    operation_id: &str,
+    data: &[u8],
+    file_name: &str,
+) -> Result<Value, cineo_media::MediaError> {
+    let (job, replayed) =
+        cineo_media::import_image(home, owner_scope, operation_id, data, file_name)?;
+    // The Python import opens the scope's working context before the
+    // ledger admission; Keep and Contexts build on that same work.
+    let _ = crate::image_state::ensure_working_context(home, owner_scope, operation_id);
+    Ok(json!({
+        "schema": "studio.image-producer-operation/1",
+        "kind": "image_import_result",
+        "owner_scope": owner_scope,
+        "operation_id": operation_id,
+        "image_producer_job_id": job.image_producer_job_id,
+        "state": "published",
+        "replayed": replayed,
+        "width": job.width,
+        "height": job.height,
+        "imported": {
+            "schema": "studio.image-import/1",
+            "file_name": job.file_name,
+            "source_sha256": job.source_sha256,
+            "picture_sha256": job.picture_sha256,
+            "source_format": job.source_format,
+            "bit_depth": job.bit_depth,
+            "orientation": 1,
+            "icc": null,
+            "alpha": job.alpha
+        },
+        "render_spec": null
+    }))
+}
+
 fn valid_operation_id(value: &str) -> bool {
     value.len() == 38
         && value.starts_with("imgop_")
@@ -1067,6 +1117,37 @@ pub(crate) fn valid_take_id(value: &str) -> bool {
                 byte.is_ascii_hexdigit()
             }
         })
+}
+
+fn media_suffix(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some(
+            "png"
+                | "jpg"
+                | "jpeg"
+                | "webp"
+                | "gif"
+                | "tif"
+                | "tiff"
+                | "mp4"
+                | "mov"
+                | "webm"
+                | "mkv"
+                | "m4v"
+                | "avi"
+                | "wav"
+                | "mp3"
+                | "flac"
+                | "opus"
+                | "ogg"
+                | "m4a"
+                | "aac"
+        )
+    )
 }
 
 fn project_roots(directory: &Path) -> Vec<PathBuf> {
@@ -1266,46 +1347,14 @@ async fn projects_image_import(
             }
         }
     };
-    match cineo_media::import_image(
+    match import_picture(
         &state.layout.home,
         &body.owner_scope,
         &body.operation_id,
         &data,
         &file_name,
     ) {
-        Ok((job, replayed)) => {
-            // The Python import opens the scope's working context before the
-            // ledger admission; Keep and Contexts build on that same work.
-            let _ = image_state::ensure_working_context(
-                &state.layout.home,
-                &body.owner_scope,
-                &body.operation_id,
-            );
-            Json(json!({
-                "schema": "studio.image-producer-operation/1",
-                "kind": "image_import_result",
-                "owner_scope": body.owner_scope,
-                "operation_id": body.operation_id,
-                "image_producer_job_id": job.image_producer_job_id,
-                "state": "published",
-                "replayed": replayed,
-                "width": job.width,
-                "height": job.height,
-                "imported": {
-                    "schema": "studio.image-import/1",
-                    "file_name": job.file_name,
-                    "source_sha256": job.source_sha256,
-                    "picture_sha256": job.picture_sha256,
-                    "source_format": job.source_format,
-                    "bit_depth": job.bit_depth,
-                    "orientation": 1,
-                    "icc": null,
-                    "alpha": job.alpha
-                },
-                "render_spec": null
-            }))
-            .into_response()
-        }
+        Ok(value) => Json(value).into_response(),
         Err(error) => image_import_error(error),
     }
 }
@@ -2313,6 +2362,14 @@ fn video_poster(path: &Path) -> Option<Vec<u8>> {
 }
 
 async fn serve_file(path: PathBuf, request: Request) -> Response {
+    serve_file_named(path, request, None).await
+}
+
+pub(crate) async fn serve_file_named(
+    path: PathBuf,
+    request: Request,
+    download_name: Option<&str>,
+) -> Response {
     use std::io::SeekFrom;
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
@@ -2367,6 +2424,15 @@ async fn serve_file(path: PathBuf, request: Request) -> Response {
         CACHE_CONTROL,
         HeaderValue::from_static("private, max-age=60"),
     );
+    if let Some(name) = download_name {
+        let safe: String = name
+            .chars()
+            .filter(|character| !matches!(character, '"' | '\\' | '\r' | '\n'))
+            .collect();
+        if let Ok(value) = HeaderValue::from_str(&format!("attachment; filename=\"{safe}\"")) {
+            headers.insert(axum::http::header::CONTENT_DISPOSITION, value);
+        }
+    }
     if status == StatusCode::PARTIAL_CONTENT {
         headers.insert(
             axum::http::header::CONTENT_RANGE,
@@ -2455,6 +2521,16 @@ async fn media_stream(
             ),
         };
     }
+    if let Some(entry) = state.media_refs.get(&query.reference) {
+        if media_suffix(&entry.path) && entry.path.is_file() {
+            return serve_file(entry.path, request).await;
+        }
+        return json_error(
+            StatusCode::NOT_FOUND,
+            "media_not_found",
+            "That media reference is not available",
+        );
+    }
     if state.proxy.is_some() {
         return proxy_handler(State(state), OriginalUri(uri), request).await;
     }
@@ -2493,6 +2569,43 @@ async fn media_thumb(
                     ),
                 }
             }
+            _ => json_error(
+                StatusCode::NOT_FOUND,
+                "media_not_found",
+                "That thumbnail is not available",
+            ),
+        };
+    }
+    if let Some(entry) = state.media_refs.get(&query.reference) {
+        return match entry.media_kind.as_str() {
+            "image" => {
+                if let Some(bytes) = cineo_media::thumbnail_file(&entry.path, 480, 82) {
+                    media_bytes(bytes, "image/jpeg", false)
+                } else {
+                    match std::fs::read(&entry.path) {
+                        Ok(bytes) => media_bytes(
+                            bytes,
+                            mime_guess::from_path(&entry.path)
+                                .first_or_octet_stream()
+                                .as_ref(),
+                            false,
+                        ),
+                        Err(_) => json_error(
+                            StatusCode::NOT_FOUND,
+                            "media_not_found",
+                            "That thumbnail is not available",
+                        ),
+                    }
+                }
+            }
+            "video" => match video_poster(&entry.path) {
+                Some(bytes) => media_bytes(bytes, "image/jpeg", false),
+                None => json_error(
+                    StatusCode::NOT_FOUND,
+                    "media_not_found",
+                    "That thumbnail is not available",
+                ),
+            },
             _ => json_error(
                 StatusCode::NOT_FOUND,
                 "media_not_found",
