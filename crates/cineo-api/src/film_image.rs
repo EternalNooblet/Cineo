@@ -521,6 +521,12 @@ fn project_directory(state: &AppState, project_id: &str) -> Result<PathBuf, Stri
     std::fs::canonicalize(&directory).map_err(|_| "project_unavailable".to_string())
 }
 
+fn preflight(state: &AppState, project_id: &str) -> Result<(), String> {
+    project_directory(state, project_id)?;
+    load_enrollment(&profile_home(state))?;
+    Ok(())
+}
+
 fn binding_root(directory: &Path) -> PathBuf {
     directory.join("state").join("image-bindings")
 }
@@ -925,6 +931,9 @@ pub async fn preview(
         );
     }
     let project_id = body.target_scope.project_id.clone();
+    if let Err(code) = preflight(&state, &project_id) {
+        return error_envelope(&code);
+    }
     match preview_sync(&state, &body) {
         Ok(value) => Json(value).into_response(),
         Err((reason, target)) => {
@@ -1067,6 +1076,9 @@ pub async fn prepare(
             &body.target_scope.project_id,
             None,
         );
+    }
+    if let Err(code) = preflight(&state, &body.target_scope.project_id) {
+        return error_envelope(&code);
     }
     match prepare_sync(&state, &body) {
         Ok(value) => Json(value).into_response(),
@@ -1218,6 +1230,9 @@ pub async fn execute(
             &body.target_scope.project_id,
             None,
         );
+    }
+    if let Err(code) = preflight(&state, &body.target_scope.project_id) {
+        return error_envelope(&code);
     }
     match execute_sync(&state, &body).await {
         Ok(value) => Json(value).into_response(),
@@ -1629,6 +1644,9 @@ pub async fn cancel(
             None,
         );
     }
+    if let Err(code) = preflight(&state, &body.target_scope.project_id) {
+        return error_envelope(&code);
+    }
     match cancel_sync(&state, &body) {
         Ok(value) => Json(value).into_response(),
         Err((reason, target)) => operation_error(
@@ -1724,6 +1742,15 @@ pub async fn status(
         || body.operation_kind != ADOPT_KIND
     {
         return operation_error(ADOPT_KIND, "image_operation_conflict", None, "", None);
+    }
+    let Some(project_id) = body.owner_scope.strip_prefix("film_owner:") else {
+        return error_envelope("image_state_unavailable");
+    };
+    if project_id == "scratch" {
+        return error_envelope("image_state_unavailable");
+    }
+    if let Err(code) = preflight(&state, project_id) {
+        return error_envelope(&code);
     }
     match status_sync(&state, &body) {
         Ok(value) => Json(value).into_response(),
