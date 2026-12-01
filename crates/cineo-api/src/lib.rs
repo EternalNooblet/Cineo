@@ -37,6 +37,10 @@ mod film_image;
 mod folders;
 mod image_box;
 mod image_catalog;
+mod image_edit;
+mod image_edit_contract;
+mod image_edit_service;
+mod image_edit_store;
 mod image_loras;
 mod image_mask_caps;
 mod image_mask_jobs;
@@ -409,6 +413,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/image/steps", get(image_producer::steps))
         .route("/image/box/prompt", post(image_box::prompt))
         .route("/image/box/find", post(image_box::find))
+        .route("/image/edit", post(image_edit::submit))
+        .route("/image/edit/capabilities", get(image_edit::capabilities))
+        .route("/image/edit/status", get(image_edit::status))
+        .route("/image/edit/result", get(image_edit::result))
         .route("/image/sources/catalog", post(image_sources::catalog))
         .route("/image/recipe/read", post(image_recipe::read))
         .route(

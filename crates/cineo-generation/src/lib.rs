@@ -1828,6 +1828,133 @@ pub fn submit_image_job(home: &Path, input: &ImageSubmit) -> Result<Value, Gener
     Ok(job)
 }
 
+/// The canonical JSON of a request snapshot (the hash the job identity uses).
+pub fn canonical_snapshot(value: &Value) -> String {
+    canonical(value)
+}
+
+pub struct ImageEditSubmit<'a> {
+    pub owner_scope: &'a str,
+    pub operation_id: &'a str,
+    pub request_snapshot: &'a Value,
+    pub provider_prompt_id: &'a str,
+    pub target_id: &'a str,
+    pub capability_manifest_sha256: &'a str,
+    pub api_graph_sha256: &'a str,
+}
+
+/// Record one edit variant in the image ledger. The snapshot is the caller's
+/// built edit snapshot; its canonical bytes are the job identity.
+pub fn submit_image_edit_job(
+    home: &Path,
+    input: &ImageEditSubmit<'_>,
+) -> Result<Value, GenerationError> {
+    ensure_image_schema(home)?;
+    let path = image_db(home, false)?;
+    let connection = open_write(&path).ok_or_else(|| {
+        GenerationError::new("ledger_unavailable", "The image ledger is unavailable")
+    })?;
+    if let Ok(mut statement) =
+        connection.prepare("SELECT job_json FROM image_producer_jobs WHERE idempotency_key = ?1")
+    {
+        if let Ok(raw) = statement.query_row([input.operation_id], |row| row.get::<_, String>(0)) {
+            if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+                return Ok(value);
+            }
+        }
+    }
+    let basis = input
+        .request_snapshot
+        .get("context_basis")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let policy = input
+        .request_snapshot
+        .get("attach_policy")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let snapshot_hash = hex::encode(Sha256::digest(canonical(input.request_snapshot).as_bytes()));
+    let identity = canonical(&json!({
+        "idempotency_key": input.operation_id,
+        "request_snapshot": input.request_snapshot,
+        "capability_manifest_sha256": input.capability_manifest_sha256,
+        "api_graph_sha256": input.api_graph_sha256,
+        "context_basis": basis,
+        "attach_policy": policy
+    }));
+    let job_id = format!(
+        "imgjob_{}",
+        &hex::encode(Sha256::digest(identity.as_bytes()))[..32]
+    );
+    let job = json!({
+        "schema": "studio.image-producer-job/1",
+        "image_producer_job_id": job_id,
+        "idempotency_key": input.operation_id,
+        "client_request_id": input.operation_id,
+        "request_snapshot": input.request_snapshot,
+        "request_snapshot_sha256": snapshot_hash,
+        "capability_manifest_sha256": input.capability_manifest_sha256,
+        "api_graph_sha256": input.api_graph_sha256,
+        "context_basis": basis,
+        "attach_policy": policy,
+        "provider": {
+            "provider_id": "local-comfyui",
+            "target_id": input.target_id,
+            "client_request_id": input.operation_id,
+            "prompt_id": input.provider_prompt_id
+        },
+        "submit_intent": {
+            "attempt": 1,
+            "client_request_id": input.operation_id,
+            "request_snapshot_sha256": snapshot_hash
+        },
+        "submit_reconciliation": {
+            "status": "bound",
+            "attempt": 1,
+            "client_request_id": input.operation_id,
+            "request_snapshot_sha256": snapshot_hash,
+            "provider_prompt_id": input.provider_prompt_id
+        },
+        "state": "queued",
+        "attempt": 1,
+        "submission_count": 1,
+        "artifact": null,
+        "revision_count": 0,
+        "retry_keys": [],
+        "quarantine_record_ids": []
+    });
+    let timestamp = now();
+    connection
+        .execute(
+            "INSERT INTO image_producer_jobs (
+                image_producer_job_id, idempotency_key, client_request_id,
+                request_snapshot_json, request_snapshot_sha256, provider_prompt_id,
+                job_json, state, created_at, submitted_at, updated_at
+            ) VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?7, ?7)",
+            rusqlite::params![
+                job_id,
+                input.operation_id,
+                canonical(input.request_snapshot),
+                snapshot_hash,
+                input.provider_prompt_id,
+                serde_json::to_string(&job).unwrap_or_default(),
+                timestamp
+            ],
+        )
+        .map_err(|_| {
+            GenerationError::new("ledger_unavailable", "The image job could not be recorded")
+        })?;
+    let owners = owners_db(home, false)?;
+    if let Some(owner_connection) = open_write(&owners) {
+        let context = job["context_basis"]["context_id"].as_str().unwrap_or("");
+        let _ = owner_connection.execute(
+            "INSERT OR IGNORE INTO image_context_owners (context_id, owner_scope) VALUES (?1, ?2)",
+            rusqlite::params![context, input.owner_scope],
+        );
+    }
+    Ok(job)
+}
+
 pub fn read_image_job(home: &Path, job_id: &str) -> Option<Value> {
     let path = image_db(home, false).ok()?;
     let connection = open(&path)?;
