@@ -1988,6 +1988,16 @@ pub struct ImageUpscaleSubmit<'a> {
     pub api_graph_sha256: &'a str,
 }
 
+pub struct ImageComposeSubmit<'a> {
+    pub owner_scope: &'a str,
+    pub idempotency_key: &'a str,
+    pub request_snapshot: &'a Value,
+    pub provider_prompt_id: &'a str,
+    pub target_id: &'a str,
+    pub capability_manifest_sha256: &'a str,
+    pub api_graph_sha256: &'a str,
+}
+
 fn snapshot_basis_policy(request_snapshot: &Value) -> (Value, Value) {
     (
         request_snapshot
@@ -2149,6 +2159,24 @@ pub fn submit_image_edit_job(
 pub fn submit_image_upscale_job(
     home: &Path,
     input: &ImageUpscaleSubmit<'_>,
+) -> Result<Value, GenerationError> {
+    insert_image_snapshot_job(
+        home,
+        input.owner_scope,
+        input.idempotency_key,
+        input.request_snapshot,
+        input.provider_prompt_id,
+        input.target_id,
+        input.capability_manifest_sha256,
+        input.api_graph_sha256,
+    )
+}
+
+/// Record one composed-picture passthrough in the image ledger. The compose
+/// operation id is its idempotency key, exactly like the Python route.
+pub fn submit_image_compose_job(
+    home: &Path,
+    input: &ImageComposeSubmit<'_>,
 ) -> Result<Value, GenerationError> {
     insert_image_snapshot_job(
         home,
