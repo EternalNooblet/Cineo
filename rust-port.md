@@ -31,7 +31,7 @@ cargo test --workspace
 .venv/bin/python -m pytest tests -q
 ```
 
-Current baseline: 105 Rust tests (1 ignored ffmpeg integration) and 44 Python
+Current baseline: 106 Rust tests (1 ignored ffmpeg integration) and 44 Python
 tests pass. The Rust routes are registered before the Python proxy fallback;
 unported paths still proxy through `CINEO_PYTHON_URL`.
 
@@ -56,6 +56,7 @@ Implemented slices:
   review start/read/note/decide; Loose-work folders and folder grants.
 - Native MCP transport and the 208-tool catalog; route tools dispatch through
   the HTTP API, with brief/wait/script_apply/media_import/help native.
+- Music song IN-OUT marks (`music/range` read/write).
 - Tool contracts carry method/path/core/composite dispatch data; the static
   generation catalog is generated from Python and checked in.
 

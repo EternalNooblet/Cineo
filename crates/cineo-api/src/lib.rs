@@ -36,6 +36,7 @@ mod media_list;
 mod media_peaks;
 mod media_poster;
 mod media_probe;
+mod music;
 mod review;
 mod suite_bridge;
 
@@ -331,6 +332,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/export", post(projects_script_export))
         .route("/image/edits/read", post(image_edits_read))
         .route("/image/edits/write", post(image_edits_write))
+        .route("/music/range", post(music::write))
+        .route("/music/range/read", post(music::read))
         .route("/generation/catalog", get(generation_catalog))
         .route("/generation/video-steps", get(generation_video_steps))
         .route("/generation/take/freeze-check", post(take_freeze_check))

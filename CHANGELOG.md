@@ -4,6 +4,19 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.38.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/music/range` and `/api/music/range/read`: the per-project song
+  IN-OUT marks with clear, bounds, six-decimal rounding, the 500-song cap and
+  Python-default JSON bytes.
+- Tests cover write/read, an inverted span and clearing the mark.
+
+### Notes
+
+- The music analysis, bridge, evidence and generation routes still proxy.
+
 ## [0.37.0] - 2026-12-01
 
 ### Added
