@@ -276,6 +276,7 @@ dependencies = [
  "cineo-plan",
  "cineo-review",
  "cineo-store",
+ "cineo-timeline",
  "cineo-voice",
  "fs2",
  "futures-util",
@@ -455,8 +456,13 @@ dependencies = [
 name = "cineo-voice"
 version = "0.55.0"
 dependencies = [
+ "cineo-media",
+ "hex",
+ "regex",
  "serde_json",
+ "sha2",
  "thiserror",
+ "uuid",
 ]
 
 [[package]]
