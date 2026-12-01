@@ -36,6 +36,7 @@ mod media_list;
 mod media_peaks;
 mod media_poster;
 mod media_probe;
+mod media_trim;
 mod music;
 mod review;
 mod suite_bridge;
@@ -346,6 +347,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/{project_id}/media", get(projects_media))
         .route("/media/list", post(media_list::list))
         .route("/media/peaks", post(media_peaks::peaks))
+        .route("/media/trim", post(media_trim::trim))
         .route("/media/feed/poster", post(media_poster::poster))
         .route("/media/probe", post(media_probe::probe))
         .route("/media/frame", post(media_probe::frame))

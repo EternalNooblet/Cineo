@@ -52,7 +52,7 @@ Implemented slices:
 - Voice document routes: state read/write, take/set, match, history.
 - Suite bridge state/actions/ack; GPU and Wan catalog; generation catalog.
 - H3 take facts: freeze-check and lineage reads; static video-step manifests.
-- Approved-root resolver; media list/probe/frame/peaks/poster routes; take
+- Approved-root resolver; media list/probe/frame/peaks/poster/trim routes; take
   review start/read/note/decide; Loose-work folders and folder grants.
 - Native MCP transport and the 208-tool catalog; route tools dispatch through
   the HTTP API, with brief/wait/script_apply/media_import/help native.
@@ -62,7 +62,7 @@ Implemented slices:
 
 Ordered next work:
 
-1. Media trim/prepare/control routes (list/probe/frame/peaks/poster are now
+1. Media prepare/control routes (list/probe/frame/peaks/poster/trim are now
    in place).
 2. Remaining image-producer routes: edit job/status/result, compose, mask,
    upscale, preview, bridge, recipe, sources catalog, steps and image export.

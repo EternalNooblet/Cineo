@@ -246,6 +246,44 @@ async fn media_probe_and_frame_routes_over_generated_media() {
     assert!(value["peaks"][0][0].as_f64().unwrap() >= -1.0);
     assert!(value["peaks"][0][1].as_f64().unwrap() <= 1.0);
 
+    let cut = media.join("cut.mp4");
+    let response = app
+        .clone()
+        .oneshot(post(
+            "/api/media/trim",
+            json!({
+                "src": video.to_string_lossy(),
+                "start": 0.1,
+                "end": 0.4,
+                "dest": cut.to_string_lossy(),
+                "frame_accurate": true,
+                "project_ref": {"project_id": project_id}
+            }),
+        ))
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["trimmed"], true);
+    assert_eq!(value["frame_accurate"], true);
+    assert!(value["duration"].as_f64().unwrap() > 0.2);
+    assert_eq!(value["source_sha256"].as_str().unwrap().len(), 64);
+    assert!(cut.is_file());
+    let comment = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format_tags=comment",
+            "-of",
+            "default=nw=1",
+            cut.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let comment = String::from_utf8_lossy(&comment.stdout);
+    assert!(comment.contains("studio.derivation/1"));
+
     let response = app
         .clone()
         .oneshot(post(

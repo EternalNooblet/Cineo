@@ -4,6 +4,19 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.39.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/media/trim`: confined source/destination, new-file and `.mp4`
+  rules, frame-accurate or stream-copy ffmpeg argv, the hash-only
+  `studio.derivation/1` comment (with inherited chains) and no-replace publish.
+- Tests generate a clip, trim it, verify the derivation metadata and fields.
+
+### Notes
+
+- Media prepare and the control routes remain proxied.
+
 ## [0.38.0] - 2026-12-01
 
 ### Added
