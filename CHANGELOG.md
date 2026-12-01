@@ -4,6 +4,21 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-01
+
+### Added
+
+- Rust read-only project routes: recent projects, open, open-recent and state.
+- `cineo-comfy` manifest compiler for legacy and slot workflows, with pinned
+  assertions, model pointers, slot type checks and image-output selection.
+- Rust tests for project-file reads, the ComfyUI compiler and generated
+  contracts.
+
+### Notes
+
+- Project creation and state writes still proxy to Python; this is the first
+  Phase 2 slice, not the full store cutover.
+
 ## [0.7.0] - 2026-12-01
 
 ### Added

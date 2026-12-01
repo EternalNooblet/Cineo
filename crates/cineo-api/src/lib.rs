@@ -270,6 +270,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/runtime", get(runtime))
         .route("/folders", get(folders_list).post(folders_add))
         .route("/folders/{folder_id}", delete(folders_remove))
+        .route("/projects/recent", get(projects_recent))
+        .route("/projects/open", post(projects_open))
+        .route("/projects/open-recent", post(projects_open_recent))
+        .route("/projects/state", post(projects_state))
         .fallback(any(proxy_handler));
 
     let media = Router::new().fallback(any(proxy_handler));
@@ -479,6 +483,108 @@ async fn folders_remove(
             &error.to_string(),
         ),
     }
+}
+
+async fn projects_recent(State(state): State<Arc<AppState>>) -> Json<Value> {
+    Json(cineo_store::project::list_recent(&state.layout.home))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectDirectoryBody {
+    directory: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectRecentBody {
+    project_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectStateBody {
+    project_ref: ProjectReferenceBody,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectReferenceBody {
+    project_id: String,
+    #[serde(default)]
+    directory: Option<String>,
+}
+
+async fn projects_open(Json(body): Json<ProjectDirectoryBody>) -> Response {
+    open_response(Path::new(&body.directory), None)
+}
+
+async fn projects_open_recent(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ProjectRecentBody>,
+) -> Response {
+    if !valid_project_id(&body.project_id) {
+        return project_error("project_invalid", "The project identity is invalid");
+    }
+    match cineo_store::project::find_recent(&state.layout.home, &body.project_id) {
+        Ok(directory) => open_response(&directory, Some(&body.project_id)),
+        Err(error) => project_error(&error.code, &error.message),
+    }
+}
+
+async fn projects_state(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ProjectStateBody>,
+) -> Response {
+    let reference = body.project_ref;
+    if !valid_project_id(&reference.project_id) {
+        return project_error("project_invalid", "The project identity is invalid");
+    }
+    let directory = match reference.directory {
+        Some(directory) if !directory.trim().is_empty() => PathBuf::from(directory),
+        _ => match cineo_store::project::find_recent(&state.layout.home, &reference.project_id) {
+            Ok(directory) => directory,
+            Err(error) => return project_error(&error.code, &error.message),
+        },
+    };
+    match cineo_store::project::read_project(&directory, Some(&reference.project_id)) {
+        Ok(project) => Json(json!({
+            "project_id": project.project_id,
+            "revision": project.state_revision,
+            "updated_at": project.updated_at,
+            "state": project.state
+        }))
+        .into_response(),
+        Err(error) => project_error(&error.code, &error.message),
+    }
+}
+
+fn open_response(directory: &Path, expected_id: Option<&str>) -> Response {
+    match cineo_store::project::read_project(directory, expected_id) {
+        Ok(project) => Json(json!({
+            "project": {
+                "project_id": project.project_id,
+                "name": project.name,
+                "revision": project.project_revision
+            },
+            "shoot": {
+                "revision": project.state_revision,
+                "state": project.state
+            }
+        }))
+        .into_response(),
+        Err(error) => project_error(&error.code, &error.message),
+    }
+}
+
+fn project_error(code: &str, message: &str) -> Response {
+    Json(json!({"error": {"code": code, "message": message}})).into_response()
+}
+
+fn valid_project_id(value: &str) -> bool {
+    value.len() == 36
+        && value.starts_with("prj_")
+        && value[4..].bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 async fn proxy_handler(

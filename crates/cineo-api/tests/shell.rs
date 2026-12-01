@@ -125,6 +125,132 @@ async fn bootstrap_sets_a_session_and_csrf_is_required() {
 }
 
 #[tokio::test]
+async fn project_recent_open_and_state_read_the_reference_files() {
+    let home = tempfile::tempdir().unwrap();
+    let projects = tempfile::tempdir().unwrap();
+    let project_dir = projects.path().join("Sample film");
+    std::fs::create_dir_all(project_dir.join("state")).unwrap();
+    let project_id = "prj_11111111111111111111111111111111";
+    std::fs::write(
+        project_dir.join("project.json"),
+        serde_json::json!({
+            "schema": "hermes-film-project/v1",
+            "project_id": project_id,
+            "name": "Sample film",
+            "revision": 3,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "approved_roots": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        project_dir.join("state/shoot.json"),
+        serde_json::json!({
+            "schema": "hermes-film-shoot-state/v1",
+            "project_id": project_id,
+            "revision": 2,
+            "updated_at": "2026-01-01T00:00:00Z",
+            "state": {"mode": "text_to_video", "prompt": "hello"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let registry_dir = home.path().join("plugin-data/film-suite");
+    std::fs::create_dir_all(&registry_dir).unwrap();
+    std::fs::write(
+        registry_dir.join("recent-projects.json"),
+        serde_json::json!([{
+            "project_id": project_id,
+            "name": "Sample film",
+            "directory": project_dir.to_string_lossy(),
+            "opened_at": "2026-01-01T00:00:00Z"
+        }])
+        .to_string(),
+    )
+    .unwrap();
+
+    let state = state(home.path());
+    let bootstrap = state.auth.new_bootstrap();
+    let app = build_app(state);
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/auth/bootstrap?token={bootstrap}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", "/api/projects/recent")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["projects"][0]["project_id"], project_id);
+    assert_eq!(value["projects"][0]["available"], true);
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/open-recent")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"project_id": project_id}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["project"]["revision"], 3);
+    assert_eq!(value["shoot"]["revision"], 2);
+
+    let response = app
+        .oneshot(
+            request("POST", "/api/projects/state")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id}
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["revision"], 2);
+    assert_eq!(value["state"]["prompt"], "hello");
+}
+
+#[tokio::test]
 async fn folders_round_trip_through_the_rust_route() {
     let home = tempfile::tempdir().unwrap();
     let films = tempfile::tempdir().unwrap();

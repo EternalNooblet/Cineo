@@ -14,6 +14,8 @@ use sha2::{Digest, Sha256};
 pub const PLUGIN_ID: &str = "film-suite";
 pub const LEGACY_ID: &str = "flux3-console";
 
+pub mod project;
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub home: PathBuf,

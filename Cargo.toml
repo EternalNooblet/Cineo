@@ -4,13 +4,14 @@ members = [
     "crates/cineo",
     "crates/cineo-api",
     "crates/cineo-cli",
+    "crates/cineo-comfy",
     "crates/cineo-contracts",
     "crates/cineo-domain",
     "crates/cineo-store",
 ]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.85"
