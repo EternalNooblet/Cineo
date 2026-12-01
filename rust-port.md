@@ -1,7 +1,7 @@
 # Rust port plan
 
 Status: Phase 0, Phase 1 and the project lifecycle slice are implemented in
-Cineo 0.49.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
+Cineo 0.50.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
 runtime, approved folders, project create/open/state, recent projects, timeline
 reads/writes/apply, script reads/writes/revisions and scene operations, sample
 project copy, picture import, the image/take media feed, media marks, media
@@ -47,7 +47,7 @@ Implemented slices:
 - Shot plan, elements, previz read/block/write/camera/figure/review/clip.
 - Image/video/audio job list, ComfyUI submit/poll/cancel, output publication,
   missing-output reconciliation and `/jobs/dismiss`.
-- Image-producer submit/status/catalog/session/model-files/loras, image ledger
+- Image-producer submit/status/catalog/session/model-files/loras/lora-thumbs/lora-info, image ledger
   rows, owner mapping and PNG collection; image edits read/write; job-dismissed
   and owner files.
 - Project references, naming/rename/metadata and `projects/state` extras.

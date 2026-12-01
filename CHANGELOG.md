@@ -4,6 +4,25 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.50.0] - 2026-12-01
+
+### Added
+
+- LoRA local metadata: Civitai Helper / LoRA Manager / rgthree / A1111 sidecars,
+  safetensors headers, trigger phrases, tags, base-family labels and preview
+  detection.
+- Rust `/api/projects/image-producer/lora-thumbs` and `/lora-info`: data-URL
+  previews, local detail rows, the on-demand Civitai cache (by-hash JSON,
+  bounded example pictures, model description fallback) and `fetch_error`.
+- `thumbnail_bytes` in `cineo-media`; tests cover a real safetensors header,
+  family labels, a fake engine listing, a local preview thumbnail and an
+  unknown LoRA.
+
+### Notes
+
+- Preview/example images are re-encoded as JPEG rather than WebP; the Civitai
+  network fetch is implemented but not exercised in the test suite.
+
 ## [0.49.0] - 2026-12-01
 
 ### Added

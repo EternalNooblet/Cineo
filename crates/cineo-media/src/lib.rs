@@ -403,6 +403,16 @@ pub fn read_picture(home: &Path, job_id: &str) -> Option<Vec<u8>> {
 /// A JPEG no larger than `size` on its long edge, alpha composited on white.
 pub fn thumbnail_file(path: &Path, size: u32, quality: u8) -> Option<Vec<u8>> {
     let image = image::open(path).ok()?;
+    encode_thumbnail(image, size, quality)
+}
+
+/// The same thumbnail from picture bytes (format guessed by content).
+pub fn thumbnail_bytes(data: &[u8], size: u32, quality: u8) -> Option<Vec<u8>> {
+    let image = image::load_from_memory(data).ok()?;
+    encode_thumbnail(image, size, quality)
+}
+
+fn encode_thumbnail(image: DynamicImage, size: u32, quality: u8) -> Option<Vec<u8>> {
     let thumb = image.thumbnail(size.max(1), size.max(1));
     let rgb = if thumb.color().has_alpha() {
         let rgba = thumb.to_rgba8();
