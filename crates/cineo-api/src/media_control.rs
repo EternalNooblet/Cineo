@@ -80,7 +80,7 @@ fn own_file(root: &Path, value: &Value) -> Option<PathBuf> {
     target.starts_with(&root).then_some(target)
 }
 
-fn read_items(root: &Path) -> Result<Vec<Map<String, Value>>, String> {
+pub(crate) fn read_items(root: &Path) -> Result<Vec<Map<String, Value>>, String> {
     let text = match std::fs::read_to_string(root.join("index.json")) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -115,7 +115,7 @@ fn read_items(root: &Path) -> Result<Vec<Map<String, Value>>, String> {
     Ok(out)
 }
 
-fn alive(root: &Path, item: &Map<String, Value>) -> bool {
+pub(crate) fn alive(root: &Path, item: &Map<String, Value>) -> bool {
     if item.get("kind").and_then(Value::as_str) == Some("text") {
         return true;
     }
@@ -198,7 +198,7 @@ fn items(root: &Path, source: Option<&str>) -> Result<Vec<Map<String, Value>>, S
     Ok(out)
 }
 
-fn public_item(item: &Map<String, Value>) -> Value {
+pub(crate) fn public_item(item: &Map<String, Value>) -> Value {
     let mut out = Map::new();
     for (key, value) in item {
         if key != "keypoints" {

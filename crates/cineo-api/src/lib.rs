@@ -38,6 +38,7 @@ mod image_options;
 mod lora_library;
 mod mcp;
 mod media_control;
+mod media_control_jobs;
 mod media_list;
 mod media_peaks;
 mod media_poster;
@@ -391,6 +392,9 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/cancel", post(generation_cancel))
         .route("/projects/{project_id}/media", get(projects_media))
         .route("/media/list", post(media_list::list))
+        .route("/media/control/extract", post(media_control_jobs::extract))
+        .route("/media/control/status", post(media_control_jobs::status))
+        .route("/media/control/stop", post(media_control_jobs::stop))
         .route("/media/control/list", post(media_control::list))
         .route("/media/control/use", post(media_control::use_layer))
         .route("/media/peaks", post(media_peaks::peaks))

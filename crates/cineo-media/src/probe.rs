@@ -551,6 +551,19 @@ pub fn extract_frame(path: &Path, frame: i64, fps: f64, width: u32) -> Result<Ve
 }
 
 /// Extract one JPEG frame at an already computed media time.
+/// Dimensions of one picture, without decoding it into memory.
+pub fn probe_image(path: &Path) -> Result<Value, ProbeError> {
+    let (width, height) = image::image_dimensions(path)
+        .map_err(|_| ProbeError::new("unreadable", "The picture could not be read."))?;
+    Ok(json!({
+        "width": width,
+        "height": height,
+        "frames": 1,
+        "fps": 0.0,
+        "seconds": 0.0
+    }))
+}
+
 /// One poster frame scaled to fit `size` x `size` (the media tile).
 pub fn extract_poster(path: &Path, media_time: f64, size: u32) -> Result<Vec<u8>, ProbeError> {
     let temporary = tempfile::Builder::new()

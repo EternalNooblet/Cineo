@@ -4,6 +4,25 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.51.0] - 2026-12-01
+
+### Added
+
+- Rust media control job service: `/api/media/control/extract`, `/status` and
+  `/stop`, with source resolution for pictures/takes/approved files, source
+  probing, 60-second range checks, cached layers, one extraction at a time,
+  in-memory job states and bounded waits.
+- Local line-art extraction through the reference ffmpeg filter chain, writing
+  `studio.control-layers/1` items and files with stable cache/item ids.
+- Tests cover a line-art job, cached replay, status and the unavailable-engine
+  problem shape.
+
+### Notes
+
+- Pose, depth, edges and camera extraction are reported as
+  `extractor_unavailable` until their ComfyUI/OpenCV pipelines are ported;
+  jobs are not persisted across restarts.
+
 ## [0.50.0] - 2026-12-01
 
 ### Added
