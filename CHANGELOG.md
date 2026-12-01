@@ -4,6 +4,21 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.53.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/generation/sound/check`: H3 reference-audio and sound-track
+  validation, approved-root confinement, per-file lengths and used spans,
+  clip-sound detection, the 15-second total and shot-length projection.
+- Tests cover a valid 3 s reference, the over-limit total, the duration range
+  refusal and a reference audio without a picture/clip.
+
+### Notes
+
+- Media ids (`file:`/`studio:`) inside sound args are not resolved yet; direct
+  approved paths are. Reference images/clips are counted, not probed.
+
 ## [0.52.0] - 2026-12-01
 
 ### Added

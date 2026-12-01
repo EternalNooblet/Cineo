@@ -51,6 +51,7 @@ mod music;
 mod output_folder;
 mod recipe;
 mod review;
+mod sound_check;
 mod suite_bridge;
 mod timeline_refs;
 mod video_support;
@@ -384,6 +385,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             "/generation/video-step/support",
             post(video_support::support),
         )
+        .route("/generation/sound/check", post(sound_check::check))
         .route("/generation/take/freeze-check", post(take_freeze_check))
         .route("/generation/take/lineage", post(take_lineage))
         .route(
