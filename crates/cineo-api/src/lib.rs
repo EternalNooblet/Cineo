@@ -55,6 +55,7 @@ mod music_bridge;
 mod music_cache;
 mod music_contracts;
 mod music_evidence;
+mod music_gen;
 mod music_resolver;
 mod output_folder;
 mod recipe;
@@ -421,6 +422,9 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/music/song-map/start", post(music::song_map_start))
         .route("/music/song-map/status", get(music::song_map_status))
         .route("/music/song-map", get(music::song_map_read))
+        .route("/music/gen/targets", post(music::music_gen_targets))
+        .route("/music/gen/takes", post(music::music_gen_takes))
+        .route("/music/gen/generate", post(music::music_gen_generate))
         .route("/generation/catalog", get(generation_catalog))
         .route("/generation/video-steps", get(generation_video_steps))
         .route(

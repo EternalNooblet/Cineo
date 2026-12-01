@@ -17,6 +17,7 @@ use crate::music_bridge;
 use crate::music_cache;
 use crate::music_contracts;
 use crate::music_evidence;
+use crate::music_gen;
 use crate::music_resolver;
 use crate::song_map;
 use crate::{valid_project_id, AppState, ProjectReferenceBody};
@@ -527,6 +528,194 @@ pub async fn interpretation_write(
         }
     }
     Json(out).into_response()
+}
+
+// --- Music generation targets and takes -------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicGenTargetsBody {
+    #[allow(dead_code)]
+    project_ref: ProjectReferenceBody,
+    #[serde(default = "default_true")]
+    check: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicGenTakesBody {
+    project_ref: ProjectReferenceBody,
+    #[serde(default)]
+    take_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicGenGenerateBody {
+    project_ref: ProjectReferenceBody,
+    target_id: String,
+    #[serde(default = "empty_values")]
+    values: Value,
+    #[serde(default = "default_count")]
+    count: usize,
+    #[serde(default)]
+    seeds: Option<Vec<i64>>,
+    #[serde(default)]
+    notes_from: Option<String>,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+fn default_count() -> usize {
+    1
+}
+
+fn empty_values() -> Value {
+    json!({})
+}
+
+fn music_gen_project(
+    state: &AppState,
+    reference: &ProjectReferenceBody,
+) -> Result<(PathBuf, String), Response> {
+    if !valid_project_id(&reference.project_id) {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": {"code": "invalid_request", "message": "The music request is invalid"}})),
+        )
+            .into_response());
+    }
+    let Some(directory) = music_project_directory(state, reference) else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": {"code": "project_not_found", "message": "The project could not be read"}})),
+        )
+            .into_response());
+    };
+    let name = cineo_store::project::read_project(&directory, Some(&reference.project_id))
+        .map(|project| project.name)
+        .map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"error": {"code": "project_unavailable", "message": "The project could not be read"}})),
+            )
+                .into_response()
+        })?;
+    Ok((directory, name))
+}
+
+fn music_gen_error(error: &music_gen::MusicGenError) -> Response {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({"error": {"code": error.code, "message": error.message}})),
+    )
+        .into_response()
+}
+
+pub async fn music_gen_targets(Json(body): Json<MusicGenTargetsBody>) -> Response {
+    let mut targets = Vec::new();
+    for target_id in music_gen::TARGET_IDS {
+        let Some(manifest) = music_gen::manifest(target_id) else {
+            return music_gen_error(&music_gen::MusicGenError::new(
+                "manifest_invalid",
+                "music workflow is unreadable",
+            ));
+        };
+        let mut target = music_gen::public_target(&manifest);
+        target["health"] = if body.check {
+            music_gen::health(false)
+        } else {
+            json!({"ready": null, "reasons": ["Not checked"]})
+        };
+        targets.push(target);
+    }
+    Json(json!({"schema": music_gen::SCHEMA, "targets": targets})).into_response()
+}
+
+pub async fn music_gen_takes(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MusicGenTakesBody>,
+) -> Response {
+    if body.take_ids.as_ref().is_some_and(|ids| ids.len() > 64) {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": {"code": "invalid_request", "message": "The music request is invalid"}})),
+        )
+            .into_response();
+    }
+    if let Err(response) = music_gen_project(&state, &body.project_ref) {
+        return response;
+    }
+    let home = state.layout.home.clone();
+    let project_id = body.project_ref.project_id.clone();
+    let ids = body.take_ids.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        music_gen::project_takes_body(&home, &project_id, ids.as_deref())
+    })
+    .await;
+    match result {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(error)) => music_gen_error(&error),
+        Err(_) => music_gen_error(&music_gen::MusicGenError::new(
+            "take_failed",
+            "The takes could not be read",
+        )),
+    }
+}
+
+pub async fn music_gen_generate(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MusicGenGenerateBody>,
+) -> Response {
+    if body.target_id.is_empty()
+        || body.target_id.chars().count() > 64
+        || !(1..=4).contains(&body.count)
+        || body.seeds.as_ref().is_some_and(|seeds| seeds.is_empty() || seeds.len() > 4)
+        || body.notes_from.as_deref().is_some_and(|notes| {
+            notes.len() != 18
+                || !notes.starts_with("mtake_")
+                || !notes[6..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+        || body.request_id.as_deref().is_some_and(|id| {
+            !(8..=64).contains(&id.len()) || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        })
+        || !body.values.is_object()
+    {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": {"code": "invalid_request", "message": "The music request is invalid"}})),
+        )
+            .into_response();
+    }
+    let (directory, project_name) = match music_gen_project(&state, &body.project_ref) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let home = state.layout.home.clone();
+    let request = music_gen::GenerateRequest {
+        project_id: body.project_ref.project_id.clone(),
+        target_id: body.target_id.clone(),
+        values: body.values.clone(),
+        count: body.count,
+        seeds: body.seeds.clone(),
+        notes_from: body.notes_from.clone(),
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        music_gen::generate(&home, &directory, &project_name, &request)
+    })
+    .await;
+    match result {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(error)) => music_gen_error(&error),
+        Err(_) => music_gen_error(&music_gen::MusicGenError::new(
+            "take_failed",
+            "The take could not be started",
+        )),
+    }
 }
 
 // --- Song map read, start and status ----------------------------------------

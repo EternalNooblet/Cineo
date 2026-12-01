@@ -1003,3 +1003,93 @@ async fn song_map_read_names_every_track_without_the_engine() {
     assert_eq!(value["ok"], false);
     assert_eq!(value["reason_code"], "song_map_job_unknown");
 }
+
+#[tokio::test]
+async fn music_generation_catalog_and_takes_ledger() {
+    let home = tempfile::tempdir().unwrap();
+    let (_projects, project_id, _folder) = project(home.path(), "Music generation film");
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let reference = json!({"project_id": project_id});
+
+    let (status, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/gen/targets",
+        json!({"project_ref": reference, "check": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["schema"], "studio.music-targets/1");
+    let targets = value["targets"].as_array().unwrap();
+    assert_eq!(targets.len(), 3);
+    assert_eq!(targets[0]["id"], "sa3-small-music-v1");
+    assert_eq!(targets[0]["engine"], "sa3");
+    assert_eq!(targets[0]["headroom_db"], -6);
+    assert_eq!(targets[0]["health"]["ready"], Value::Null);
+    let foundation = targets
+        .iter()
+        .find(|target| target["id"] == "foundation1-loop-v1")
+        .unwrap();
+    let bpm = foundation["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|control| control["id"] == "bpm")
+        .unwrap();
+    assert_eq!(bpm["trained_min"], 100);
+    assert_eq!(bpm["trained_max"], 150);
+
+    let (status, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/gen/takes",
+        json!({"project_ref": reference}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["schema"], "studio.music-takes/1");
+    assert_eq!(value["takes"], json!([]));
+
+    let (status, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/gen/generate",
+        json!({"project_ref": reference, "target_id": "not-a-target"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(value["error"]["code"], "unknown_target");
+
+    let (status, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/gen/generate",
+        json!({
+            "project_ref": reference,
+            "target_id": "sa3-small-music-v1",
+            "values": {"prompt": "a warm string loop"},
+            "count": 2,
+            "seeds": [1, 2]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["target_id"], "sa3-small-music-v1");
+    assert_eq!(value["stages"], json!(["main"]));
+    assert_eq!(value["takes"].as_array().unwrap().len(), 2);
+    assert_eq!(value["takes"][0]["state"], "waiting");
+
+    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/gen/takes",
+        json!({"project_ref": reference}),
+    )
+    .await;
+    assert_eq!(value["takes"].as_array().unwrap().len(), 2);
+    assert_eq!(value["takes"][0]["code"], "take_failed");
+    assert_eq!(value["takes"][0]["error"], "The local engine is not running");
+}
