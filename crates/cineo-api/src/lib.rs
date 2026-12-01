@@ -30,6 +30,7 @@ use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
 use url::Url;
 
+mod comfy;
 mod folders;
 mod image_catalog;
 mod image_loras;
@@ -50,11 +51,15 @@ mod media_probe;
 mod media_thumb;
 mod media_trim;
 mod misc;
+mod models;
 mod music;
 mod output_folder;
 mod recipe;
 mod review;
+mod scene;
+mod settings;
 mod sound_check;
+mod styles;
 mod suite_bridge;
 mod timeline_refs;
 mod video_support;
@@ -389,6 +394,20 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/image/edits/read", post(image_edits_read))
         .route("/image/edits/write", post(image_edits_write))
         .route("/recipe/read", post(recipe::read))
+        .route("/recipe/stamp", post(recipe::stamp))
+        .route("/recipe/backfill", post(recipe::backfill))
+        .route("/settings", get(settings::read).put(settings::write))
+        .route("/styles/search", post(styles::search_route))
+        .route("/styles/detail", post(styles::detail_route))
+        .route("/styles/thumbs", post(styles::thumbs_route))
+        .route("/styles/categories/read", post(styles::categories_read))
+        .route("/styles/categories/write", post(styles::categories_write))
+        .route("/settings/test", post(settings::test))
+        .route("/models/catalog", post(models::catalog))
+        .route("/models/missing", get(models::missing))
+        .route("/scene/analyse", post(scene::analyse))
+        .route("/scene/map", get(scene::map_get).post(scene::map_post))
+        .route("/scene/camera", post(scene::camera))
         .route("/music/range", post(music::write))
         .route("/music/range/read", post(music::read))
         .route("/generation/catalog", get(generation_catalog))

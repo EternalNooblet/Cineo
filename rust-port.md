@@ -1,7 +1,7 @@
 # Rust port plan
 
 Status: Phase 0, Phase 1 and the project lifecycle slice are implemented in
-Cineo 0.56.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
+Cineo 0.57.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
 runtime, approved folders, project create/open/state, recent projects, timeline
 reads/writes/apply, script reads/writes/revisions and scene operations, sample
 project copy, picture import, the image/take media feed, media marks, media
@@ -66,7 +66,8 @@ Implemented slices:
 - Media list/probe/frame/peaks/poster/trim/prepare/thumb and control
   list/use; image export options/session, upscale/mask capabilities, the image
   mask job and recipe reads.
-- Music song IN-OUT marks (`music/range` read/write).
+- Music song IN-OUT marks (`music/range` read/write); engine settings, style
+  browser, model catalog and scene analyse/camera/maps; recipe stamp/backfill.
 - Timeline refs, image export options/session, core health, dependencies,
   the events ping and recipe reads.
 - Tool contracts carry method/path/core/composite dispatch data; the static
@@ -77,12 +78,11 @@ Ordered next work:
 1. The remaining image
    producer routes (edit job/status/result, compose, upscale, preview,
    bridge, sources catalog, steps, export).
-2. Generation read routes: video-step support, upscale settings, sound check
-   and h3 controls, then finish/upscale submission and health.
+2. Generation: h3 controls, finish/upscale submission and health; video-step
+   support, upscale settings and sound check are ported.
 3. Audio stems, music evidence/interpretation/bridge/analysis and the
    remaining voice runtime routes.
-4. Project subtitles, chain, film-image, timeline footage/audio/export/QC and
-   the remaining settings/styles/scene/models routes.
+4. Project subtitles, chain, film-image and timeline footage/audio/export/QC.
 5. MCP export/artifact_path composites, then remove those Python forwards.
 6. Parity/browser conformance, then remove the proxy and the Python dependency.
 
@@ -103,6 +103,9 @@ Known gaps in shipped slices:
   child-environment allowlist.
 - Timeline refs with `resolve:true`, full timeline algebra and media
   probes/uploads remain partial.
+- Scene take resolution and recipe stamping lack the private-operation receipt
+  fallback; model readiness does not compile workflow graphs; scene camera
+  needs `camera_flow.py`.
 
 Goal: replace the Python backend with one Rust binary while keeping the web app,
 the HTTP API, the MCP surface and the on-disk project format unchanged.

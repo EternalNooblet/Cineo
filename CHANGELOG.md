@@ -4,6 +4,32 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.57.0] - 2026-12-01
+
+### Added
+
+- Rust engine settings `GET/PUT /api/settings` and `POST /api/settings/test`,
+  with validation, persistence and the engine probe.
+- Rust style browser: search, detail, thumbnails and category read/write,
+  backed by the checked-in style board catalog.
+- Rust model catalog and missing-file reads, with the checked-in model
+  catalog/evidence/source data and per-class readiness.
+- Rust scene analysis, camera and map routes, including scene jobs and map
+  read/write.
+- Rust recipe stamping and backfill, including embedded media and sidecar
+  idempotence.
+- Nine route tests covering settings, styles, models, scene and recipes.
+
+### Notes
+
+- Scene take resolution and recipe stamping use the ledger's
+  `published_path`; the private-operation receipt fallback is not ported, so
+  rows without it report `take_unreadable`.
+- Model readiness computes required classes and files but does not compile
+  each image workflow's pinned graph.
+- Scene camera extraction needs `camera_flow.py`; a deployment without it
+  reports `engine_missing`.
+
 ## [0.56.0] - 2026-12-01
 
 ### Added

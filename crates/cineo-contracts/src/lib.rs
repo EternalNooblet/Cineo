@@ -49,6 +49,31 @@ pub fn krea2_render_spec_v2() -> serde_json::Value {
     .expect("the Krea 2 render-spec contract is valid JSON")
 }
 
+/// The model source table, generated from
+/// `core/dashboard/workflows/model-sources.json`.
+pub fn model_sources() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../rust/contracts/model-sources.json"))
+        .expect("the model sources contract is valid JSON")
+}
+
+/// The model family catalog, generated from
+/// `core/dashboard/generation/model_catalog.v1.json`.
+pub fn model_catalog_v1() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../rust/contracts/model-catalog.v1.json"
+    ))
+    .expect("the model catalog contract is valid JSON")
+}
+
+/// The render evidence table, generated from
+/// `core/dashboard/generation/model_evidence.v1.json`.
+pub fn model_evidence_v1() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../rust/contracts/model-evidence.v1.json"
+    ))
+    .expect("the model evidence contract is valid JSON")
+}
+
 /// The 208 MCP tool contracts, embedded so the binary needs no checkout.
 pub fn tools() -> Vec<ToolContract> {
     serde_json::from_str(include_str!("../../../rust/contracts/tools.json"))

@@ -122,6 +122,50 @@ impl Config {
             .filter(|value| !value.is_empty())
     }
 
+    pub fn setting_value(&self, key: &str) -> Option<&Value> {
+        self.settings().get(key)
+    }
+
+    /// Save one plugin setting under `plugins.entries.film-suite.settings`.
+    pub fn set_setting(&mut self, key: &str, value: Value) -> io::Result<()> {
+        let root = self.raw.as_object_mut().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "config root is not an object")
+        })?;
+        let plugins = root.entry("plugins").or_insert_with(|| json!({}));
+        if !plugins.is_object() {
+            *plugins = json!({});
+        }
+        let entries = plugins
+            .as_object_mut()
+            .expect("plugins is an object")
+            .entry("entries")
+            .or_insert_with(|| json!({}));
+        if !entries.is_object() {
+            *entries = json!({});
+        }
+        let plugin = entries
+            .as_object_mut()
+            .expect("entries is an object")
+            .entry(PLUGIN_ID)
+            .or_insert_with(|| json!({}));
+        if !plugin.is_object() {
+            *plugin = json!({});
+        }
+        let settings = plugin
+            .as_object_mut()
+            .expect("plugin is an object")
+            .entry("settings")
+            .or_insert_with(|| json!({}));
+        if !settings.is_object() {
+            *settings = json!({});
+        }
+        settings
+            .as_object_mut()
+            .expect("settings is an object")
+            .insert(key.to_string(), value);
+        self.save()
+    }
+
     pub fn comfy_url(&self) -> Option<String> {
         std::env::var("FILM_SUITE_COMFY_URL")
             .ok()

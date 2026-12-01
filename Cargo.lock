@@ -252,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "cineo"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "cineo-cli",
  "clap",
@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-api"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -277,6 +277,7 @@ dependencies = [
  "cineo-review",
  "cineo-store",
  "cineo-voice",
+ "flate2",
  "fs2",
  "futures-util",
  "hex",
@@ -301,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-bridge"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "regex",
  "serde_json",
@@ -312,7 +313,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-cli"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "axum",
  "cineo-api",
@@ -330,7 +331,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-comfy"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "hex",
  "serde",
@@ -341,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-contracts"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -350,7 +351,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-domain"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "chrono",
  "serde",
@@ -360,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-generation"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "cineo-store",
  "hex",
@@ -376,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-media"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "chrono",
  "hex",
@@ -392,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-plan"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "base64 0.22.1",
  "rand 0.9.5",
@@ -404,7 +405,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-review"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "rand 0.9.5",
  "serde_json",
@@ -414,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-script"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "quick-xml",
  "rand 0.9.5",
@@ -425,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-store"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -446,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-timeline"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "serde_json",
  "thiserror",
@@ -454,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-voice"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "serde_json",
  "thiserror",
