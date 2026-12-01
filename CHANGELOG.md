@@ -4,6 +4,24 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.0] - 2026-12-01
+
+### Added
+
+- Rust media marks read/write for projects and scratch scopes, with expected
+  revisions, rating/rejected/kept/tags changes and conflict/full/picture-keep
+  errors.
+- Media feed items and counts now apply marks: rating, rejected, clip kept,
+  kept time, tags, kept/rated/rejected filters and bin counts.
+- Tests for mark write/read, feed counts and filters, revision conflicts,
+  picture-keep refusal and scratch marks.
+
+### Notes
+
+- Picture Keep still goes through the Image keep route. Generated-job extras,
+  audio waveform thumbnails, generation submission, shot plan, previz and
+  audio/music/voice remain Python.
+
 ## [0.19.0] - 2026-12-01
 
 ### Added

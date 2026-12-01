@@ -1614,4 +1614,239 @@ async fn media_feed_lists_generated_images_and_take_ledgers() {
         .collect();
     assert_eq!(second_ids.len(), 4);
     assert!(second_ids.iter().all(|id| !first_ids.contains(id)));
+
+    let marks = serde_json::json!({
+        "schema": "studio.media-marks/1",
+        "owner_scope": format!("film_owner:{project_id}"),
+        "expected_revision": 0,
+        "changes": [
+            {"item_id": "studio:0123456789abcdef0123456789abcdef", "rating": 5, "kept": true, "tags": ["favourite", "Ferry"]},
+            {"item_id": "studio:fedcba9876543210fedcba9876543210", "rejected": true},
+            {"item_id": "imgjob_11111111111111111111111111111111", "rating": 3, "tags": ["still"]}
+        ]
+    });
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/media/marks/write")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(marks.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let marked: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(marked["revision"], 1);
+    assert_eq!(marked["schema"], "studio.media-marks/1");
+    assert_eq!(
+        marked["items"]["studio:0123456789abcdef0123456789abcdef"]["rating"],
+        5
+    );
+    assert_eq!(
+        marked["items"]["studio:0123456789abcdef0123456789abcdef"]["kept"],
+        true
+    );
+    assert!(marked["items"]["studio:0123456789abcdef0123456789abcdef"]["kept_at"].is_number());
+    assert_eq!(
+        marked["items"]["studio:fedcba9876543210fedcba9876543210"]["rejected"],
+        true
+    );
+    assert_eq!(
+        marked["items"]["imgjob_11111111111111111111111111111111"]["tags"][0],
+        "still"
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/api/projects/{project_id}/media?limit=20"))
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let media: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let items = media["data"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 9);
+    assert_eq!(media["data"]["counts"]["all"], 9);
+    assert_eq!(media["data"]["counts"]["audio"], 0);
+    assert_eq!(media["data"]["counts"]["mark_kept"], 1);
+    assert_eq!(media["data"]["counts"]["mark_rejected"], 1);
+    assert_eq!(media["data"]["bin_counts"]["rejected"], 1);
+    let kept = items
+        .iter()
+        .find(|item| item["item_id"] == "studio:0123456789abcdef0123456789abcdef")
+        .unwrap();
+    assert_eq!(kept["kept"], true);
+    assert_eq!(kept["rating"], 5);
+    assert_eq!(kept["tags"], serde_json::json!(["favourite", "Ferry"]));
+    let still = items
+        .iter()
+        .find(|item| item["item_id"] == "imgjob_11111111111111111111111111111111")
+        .unwrap();
+    assert_eq!(still["rating"], 3);
+    assert_eq!(still["tags"], serde_json::json!(["still"]));
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/media/feed")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.media-feed/1",
+                        "owner_scope": format!("film_owner:{project_id}"),
+                        "mark": "kept",
+                        "limit": 20
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let kept_feed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(kept_feed["total"], 1);
+    assert_eq!(
+        kept_feed["items"][0]["item_id"],
+        "studio:0123456789abcdef0123456789abcdef"
+    );
+    assert_eq!(kept_feed["counts"]["mark_kept"], 1);
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/media/feed")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.media-feed/1",
+                        "owner_scope": format!("film_owner:{project_id}"),
+                        "mark": "rejected",
+                        "limit": 20
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let rejected_feed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(rejected_feed["total"], 1);
+    assert_eq!(rejected_feed["items"][0]["kind"], "audio");
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/media/marks/read")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.media-marks/1",
+                        "owner_scope": format!("film_owner:{project_id}")
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let read: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(read["revision"], 1);
+    assert_eq!(
+        read["items"]["studio:fedcba9876543210fedcba9876543210"]["rejected"],
+        true
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/media/marks/write")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.media-marks/1",
+                        "owner_scope": format!("film_owner:{project_id}"),
+                        "expected_revision": 0,
+                        "changes": [{"item_id": "studio:0123456789abcdef0123456789abcdef", "rating": 2}]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/media/marks/write")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.media-marks/1",
+                        "owner_scope": format!("film_owner:{project_id}"),
+                        "expected_revision": 1,
+                        "changes": [{"item_id": "imgjob_11111111111111111111111111111111", "kept": true}]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let error: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(error["error"]["code"], "picture_keep_is_image");
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/media/marks/write")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "schema": "studio.media-marks/1",
+                        "owner_scope": "film_owner:scratch",
+                        "expected_revision": 0,
+                        "changes": [{"item_id": format!("file:{}", "a".repeat(64)), "rating": 4, "tags": ["  harbour   light "] }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let scratch: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(scratch["revision"], 1);
+    assert_eq!(
+        scratch["items"][format!("file:{}", "a".repeat(64))]["tags"][0],
+        "harbour light"
+    );
 }

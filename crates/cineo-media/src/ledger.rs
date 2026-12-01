@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::{Picture, Take};
 
-fn plugin_roots(home: &Path) -> Vec<PathBuf> {
+pub(crate) fn plugin_roots(home: &Path) -> Vec<PathBuf> {
     ["film-suite", "flux3-console"]
         .iter()
         .map(|id| home.join("plugin-data").join(id))

@@ -2,6 +2,7 @@
 //! for the Media feed and the picture/picture-stream routes.
 
 mod ledger;
+pub mod marks;
 
 use std::collections::HashSet;
 use std::fs;

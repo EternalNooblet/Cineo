@@ -305,6 +305,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/export", post(projects_script_export))
         .route("/projects/{project_id}/media", get(projects_media))
         .route("/media/feed", post(media_feed))
+        .route("/media/marks/read", post(media_marks_read))
+        .route("/media/marks/write", post(media_marks_write))
         .route(
             "/projects/image-producer/import",
             post(projects_image_import).layer(DefaultBodyLimit::max(90 * 1024 * 1024)),
@@ -1091,16 +1093,44 @@ fn media_items(home: &Path, owner_scope: &str, project_id: &str) -> Vec<Value> {
     items
 }
 
-fn media_counts(items: &[Value]) -> Value {
+fn media_counts(items: &[Value], include_rejected: bool, min_rating: u8) -> Value {
+    let rejected_count = items
+        .iter()
+        .filter(|item| item.get("rejected").and_then(Value::as_bool) == Some(true))
+        .count();
+    let visible = |item: &&Value| {
+        item.get("rejected").and_then(Value::as_bool) != Some(true) || include_rejected
+    };
+    let not_rejected = |item: &&Value| item.get("rejected").and_then(Value::as_bool) != Some(true);
     let kind_count = |kind: &str| {
         items
             .iter()
+            .filter(|item| visible(item))
             .filter(|item| item.get("kind").and_then(Value::as_str) == Some(kind))
             .count()
     };
-    let all = items.len();
-    let imported = items
+    let all = items.iter().filter(visible).count();
+    let kept = items
         .iter()
+        .filter(visible)
+        .filter(|item| item.get("kept").and_then(Value::as_bool) == Some(true))
+        .count();
+    let rated = items
+        .iter()
+        .filter(visible)
+        .filter(|item| {
+            item.get("rating").and_then(Value::as_u64).unwrap_or(0) >= u64::from(min_rating)
+        })
+        .count();
+    let bins_all = items.iter().filter(not_rejected).count();
+    let bins_kept = items
+        .iter()
+        .filter(not_rejected)
+        .filter(|item| item.get("kept").and_then(Value::as_bool) == Some(true))
+        .count();
+    let bins_imported = items
+        .iter()
+        .filter(not_rejected)
         .filter(|item| item.get("bin").and_then(Value::as_str) == Some("imported"))
         .count();
     json!({
@@ -1109,18 +1139,29 @@ fn media_counts(items: &[Value]) -> Value {
         "video": kind_count("video"),
         "audio": kind_count("audio"),
         "mark_any": all,
-        "mark_kept": 0,
-        "mark_rated": 0,
-        "mark_rejected": 0,
+        "mark_kept": kept,
+        "mark_rated": rated,
+        "mark_rejected": rejected_count,
         "everything": all,
-        "bins": {"all": all, "kept": 0, "imported": imported, "rejected": 0, "running": 0, "failed": 0}
+        "bins": {
+            "all": bins_all,
+            "kept": bins_kept,
+            "imported": bins_imported,
+            "rejected": rejected_count,
+            "running": 0,
+            "failed": 0
+        }
     })
 }
 
-fn media_filter(items: Vec<Value>, kind: &str, query: &str, mark: &str) -> Vec<Value> {
-    if matches!(mark, "kept" | "rated" | "rejected") {
-        return Vec::new();
-    }
+fn media_filter(
+    items: Vec<Value>,
+    kind: &str,
+    query: &str,
+    mark: &str,
+    include_rejected: bool,
+    min_rating: u8,
+) -> Vec<Value> {
     let terms: Vec<String> = query
         .split_whitespace()
         .map(|term| term.to_lowercase())
@@ -1128,6 +1169,22 @@ fn media_filter(items: Vec<Value>, kind: &str, query: &str, mark: &str) -> Vec<V
     items
         .into_iter()
         .filter(|item| {
+            let rejected = item.get("rejected").and_then(Value::as_bool) == Some(true);
+            if mark == "rejected" {
+                if !rejected {
+                    return false;
+                }
+            } else if rejected && !include_rejected {
+                return false;
+            }
+            if mark == "kept" && item.get("kept").and_then(Value::as_bool) != Some(true) {
+                return false;
+            }
+            if mark == "rated"
+                && item.get("rating").and_then(Value::as_u64).unwrap_or(0) < u64::from(min_rating)
+            {
+                return false;
+            }
             let item_kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
             if kind != "all" && item_kind != kind {
                 return false;
@@ -1215,6 +1272,51 @@ fn with_media_refs(mut item: Value) -> Value {
     item
 }
 
+fn apply_media_marks(items: &mut [Value], marks: &Map<String, Value>) {
+    for item in items {
+        let Some(id) = item.get("item_id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(mark) = marks.get(id).and_then(Value::as_object) else {
+            continue;
+        };
+        if let Some(rating) = mark.get("rating").and_then(Value::as_u64) {
+            item["rating"] = Value::from(rating);
+        }
+        if mark.get("rejected").and_then(Value::as_bool) == Some(true) {
+            item["rejected"] = Value::Bool(true);
+        }
+        if let Some(tags) = mark.get("tags").and_then(Value::as_array) {
+            item["tags"] = Value::Array(tags.clone());
+        }
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+        if matches!(kind, "video" | "audio")
+            && mark.get("kept").and_then(Value::as_bool) == Some(true)
+        {
+            item["kept"] = Value::Bool(true);
+            item["kept_at"] = mark.get("kept_at").cloned().unwrap_or(Value::Null);
+        }
+    }
+}
+
+fn read_media_marks(
+    home: &Path,
+    owner_scope: &str,
+    directory: Option<&Path>,
+) -> (Map<String, Value>, &'static str) {
+    match cineo_media::marks::read(home, owner_scope, directory) {
+        Ok(value) => (
+            value
+                .get("items")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default(),
+            "ok",
+        ),
+        Err(_) => (Map::new(), "unavailable"),
+    }
+}
+
 async fn projects_media(
     State(state): State<Arc<AppState>>,
     AxumPath(project_id): AxumPath<String>,
@@ -1243,11 +1345,14 @@ async fn projects_media(
         .into_response();
     }
     let owner_scope = format!("film_owner:{project_id}");
-    let items = media_items(&state.layout.home, &owner_scope, &project_id);
-    let counts = media_counts(&items);
+    let (marks, marks_state) =
+        read_media_marks(&state.layout.home, &owner_scope, Some(directory.as_path()));
+    let mut items = media_items(&state.layout.home, &owner_scope, &project_id);
+    apply_media_marks(&mut items, &marks);
+    let counts = media_counts(&items, false, 1);
     let kind = query.kind.as_deref().unwrap_or("all");
     let limit = query.limit.unwrap_or(200).clamp(1, 500);
-    let filtered = media_filter(items.clone(), kind, "", "any");
+    let filtered = media_filter(items.clone(), kind, "", "any", false, 1);
     let total = filtered.len();
     let page: Vec<Value> = filtered
         .into_iter()
@@ -1276,7 +1381,7 @@ async fn projects_media(
             "has_more": total > limit,
             "next_before": null,
             "bin_counts": counts["bins"],
-            "marks": "ok",
+            "marks": marks_state,
             "window_limited": false,
             "project_id": project_id
         }
@@ -1364,13 +1469,42 @@ async fn media_feed(
             "The media owner is invalid",
         );
     }
-    let items = media_items(&state.layout.home, &body.owner_scope, project_id);
-    let counts = media_counts(&items);
+    let directory = if project_id == "scratch" {
+        None
+    } else {
+        let directory = match cineo_store::project::find_recent(&state.layout.home, project_id) {
+            Ok(directory) => directory,
+            Err(_) => {
+                return json_error(
+                    StatusCode::NOT_FOUND,
+                    "project_not_found",
+                    "Project not found",
+                )
+            }
+        };
+        if cineo_store::project::read_project(&directory, Some(project_id)).is_err() {
+            return json_error(
+                StatusCode::NOT_FOUND,
+                "project_not_found",
+                "Project not found",
+            );
+        }
+        Some(directory)
+    };
+    let (marks, marks_state) =
+        read_media_marks(&state.layout.home, &body.owner_scope, directory.as_deref());
+    let mut items = media_items(&state.layout.home, &body.owner_scope, project_id);
+    apply_media_marks(&mut items, &marks);
+    let include_rejected = body.include_rejected;
+    let min_rating = body.min_rating.unwrap_or(1);
+    let counts = media_counts(&items, include_rejected, min_rating);
     let mut filtered = media_filter(
         items,
         body.kind.as_deref().unwrap_or("all"),
         body.query.as_deref().unwrap_or(""),
         body.mark.as_deref().unwrap_or("any"),
+        include_rejected,
+        min_rating,
     );
     let sort = body.sort.as_deref().unwrap_or("newest");
     media_sort(&mut filtered, sort);
@@ -1407,10 +1541,284 @@ async fn media_feed(
         "has_more": more,
         "next_before": next_before,
         "bin_counts": counts["bins"],
-        "marks": "ok",
+        "marks": marks_state,
         "window_limited": false
     }))
     .into_response()
+}
+
+fn valid_mark_item(value: &str) -> bool {
+    if value.len() == 39 && value.starts_with("imgjob_") {
+        return value[7..].bytes().all(|byte| byte.is_ascii_hexdigit());
+    }
+    if let Some(hash) = value.strip_prefix("file:") {
+        return hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
+    }
+    valid_take_id(value)
+}
+
+fn marks_error(error: cineo_media::MediaError) -> Response {
+    let status = match error.code.as_str() {
+        "media_marks_conflict" => StatusCode::CONFLICT,
+        "picture_keep_is_image" | "media_marks_full" => StatusCode::UNPROCESSABLE_ENTITY,
+        "project_not_found" => StatusCode::NOT_FOUND,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    };
+    (
+        status,
+        Json(json!({"error": {"code": error.code, "message": error.message}})),
+    )
+        .into_response()
+}
+
+fn marks_directory(
+    state: &AppState,
+    owner_scope: &str,
+) -> Result<Option<PathBuf>, cineo_store::project::ProjectError> {
+    let Some(project_id) = owner_scope.strip_prefix("film_owner:") else {
+        return Err(cineo_store::project::ProjectError {
+            code: "project_not_found".to_string(),
+            message: "Project not found".to_string(),
+        });
+    };
+    if project_id == "scratch" {
+        return Ok(None);
+    }
+    if !valid_project_id(project_id) {
+        return Err(cineo_store::project::ProjectError {
+            code: "project_not_found".to_string(),
+            message: "Project not found".to_string(),
+        });
+    }
+    let directory = cineo_store::project::find_recent(&state.layout.home, project_id)?;
+    cineo_store::project::read_project(&directory, Some(project_id))?;
+    Ok(Some(directory))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MediaMarksReadBody {
+    #[serde(rename = "schema")]
+    schema: Option<String>,
+    owner_scope: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MediaMarkChange {
+    item_id: String,
+    #[serde(default)]
+    rating: Option<u8>,
+    #[serde(default)]
+    rejected: Option<bool>,
+    #[serde(default)]
+    kept: Option<bool>,
+    #[serde(default)]
+    tags: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MediaMarksWriteBody {
+    #[serde(rename = "schema")]
+    schema: Option<String>,
+    owner_scope: String,
+    expected_revision: u64,
+    changes: Vec<MediaMarkChange>,
+}
+
+fn valid_marks_schema(schema: Option<&str>) -> bool {
+    schema.is_none_or(|schema| schema == "studio.media-marks/1")
+}
+
+fn valid_owner_scope(owner_scope: &str) -> bool {
+    owner_scope
+        .strip_prefix("film_owner:")
+        .is_some_and(|value| value == "scratch" || valid_project_id(value))
+}
+
+async fn media_marks_read(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MediaMarksReadBody>,
+) -> Response {
+    if !valid_marks_schema(body.schema.as_deref()) || !valid_owner_scope(&body.owner_scope) {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The media marks request is invalid",
+        );
+    }
+    let directory = match marks_directory(&state, &body.owner_scope) {
+        Ok(directory) => directory,
+        Err(error) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": {"code": "project_not_found", "message": error.message}})),
+            )
+                .into_response()
+        }
+    };
+    match cineo_media::marks::read(&state.layout.home, &body.owner_scope, directory.as_deref()) {
+        Ok(mut value) => {
+            value["schema"] = Value::String("studio.media-marks/1".to_string());
+            value["owner_scope"] = Value::String(body.owner_scope);
+            Json(value).into_response()
+        }
+        Err(error) => marks_error(error),
+    }
+}
+
+fn clean_mark(mark: &mut Map<String, Value>) {
+    mark.retain(|_, value| match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(value) => value.as_f64().is_some_and(|value| value != 0.0),
+        Value::Array(value) => !value.is_empty(),
+        _ => true,
+    });
+}
+
+async fn media_marks_write(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MediaMarksWriteBody>,
+) -> Response {
+    if !valid_marks_schema(body.schema.as_deref()) || !valid_owner_scope(&body.owner_scope) {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The media marks request is invalid",
+        );
+    }
+    if body.changes.is_empty() || body.changes.len() > 500 {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The media marks request is invalid",
+        );
+    }
+    for change in &body.changes {
+        if !valid_mark_item(&change.item_id) {
+            return json_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_request",
+                "The media marks request is invalid",
+            );
+        }
+        if change.rating.is_some_and(|rating| rating > 5) {
+            return json_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_request",
+                "The media marks request is invalid",
+            );
+        }
+        if change.kept == Some(true) && change.item_id.starts_with("imgjob_") {
+            return json_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "picture_keep_is_image",
+                "A picture is kept through Image (continuo_image_keep), not through marks.",
+            );
+        }
+        if let Some(tags) = &change.tags {
+            if tags.len() > 20
+                || tags.iter().any(|tag| {
+                    let trimmed = tag.trim();
+                    trimmed.is_empty() || trimmed.chars().count() > 40
+                })
+            {
+                return json_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid_request",
+                    "The media marks request is invalid",
+                );
+            }
+        }
+    }
+    let directory = match marks_directory(&state, &body.owner_scope) {
+        Ok(directory) => directory,
+        Err(error) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": {"code": "project_not_found", "message": error.message}})),
+            )
+                .into_response()
+        }
+    };
+    let current =
+        match cineo_media::marks::read(&state.layout.home, &body.owner_scope, directory.as_deref())
+        {
+            Ok(value) => value,
+            Err(error) => return marks_error(error),
+        };
+    let mut items = current
+        .get("items")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
+    for change in body.changes {
+        let mut mark = items
+            .get(&change.item_id)
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(rating) = change.rating {
+            mark.insert("rating".to_string(), Value::from(rating));
+        }
+        if let Some(rejected) = change.rejected {
+            mark.insert("rejected".to_string(), Value::Bool(rejected));
+        }
+        if let Some(kept) = change.kept {
+            mark.insert("kept".to_string(), Value::Bool(kept));
+            mark.insert(
+                "kept_at".to_string(),
+                if kept { Value::from(now) } else { Value::Null },
+            );
+        }
+        if let Some(tags) = change.tags {
+            let mut seen: Vec<String> = Vec::new();
+            let mut normalized = Vec::new();
+            for tag in tags {
+                let tag = tag.split_whitespace().collect::<Vec<_>>().join(" ");
+                if tag.is_empty()
+                    || seen
+                        .iter()
+                        .any(|value| value.to_lowercase() == tag.to_lowercase())
+                {
+                    continue;
+                }
+                seen.push(tag.clone());
+                normalized.push(Value::String(tag));
+            }
+            mark.insert("tags".to_string(), Value::Array(normalized));
+        }
+        clean_mark(&mut mark);
+        if mark.is_empty() {
+            items.remove(&change.item_id);
+        } else {
+            items.insert(change.item_id, Value::Object(mark));
+        }
+    }
+    if items.len() > 5000 {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "media_marks_full",
+            "This project holds too many marks.",
+        );
+    }
+    match cineo_media::marks::write(
+        &state.layout.home,
+        &body.owner_scope,
+        directory.as_deref(),
+        body.expected_revision,
+        items,
+    ) {
+        Ok(mut value) => {
+            value["schema"] = Value::String("studio.media-marks/1".to_string());
+            value["owner_scope"] = Value::String(body.owner_scope);
+            Json(value).into_response()
+        }
+        Err(error) => marks_error(error),
+    }
 }
 
 #[derive(Debug, Deserialize)]

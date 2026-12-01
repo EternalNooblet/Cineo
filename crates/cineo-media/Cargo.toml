@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+chrono.workspace = true
 hex.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff", "webp"] }
 rusqlite.workspace = true
