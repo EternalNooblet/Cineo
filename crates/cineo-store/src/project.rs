@@ -1451,6 +1451,232 @@ fn resolve_directory(
         .map_err(|_| ProjectError::new("project_unavailable", "The project folder is unavailable"))
 }
 
+fn timeline_envelope(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+) -> Result<(Option<Value>, u64, Value), ProjectError> {
+    let directory = resolve_directory(home, project_id, directory)?;
+    let path = directory.join("state/timeline.json");
+    let Ok(raw) = read_bounded(&path, 64 * 1024 * 1024) else {
+        return Ok((None, 0, cineo_timeline::default_state()));
+    };
+    let envelope: Value = serde_json::from_str(&raw)
+        .map_err(|_| ProjectError::new("invalid_timeline", "The timeline document is invalid"))?;
+    if envelope.get("project_id").and_then(Value::as_str) != Some(project_id) {
+        return Err(ProjectError::new(
+            "invalid_timeline",
+            "The timeline belongs to another project",
+        ));
+    }
+    let revision = envelope
+        .get("revision")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let state = envelope
+        .get("state")
+        .cloned()
+        .unwrap_or_else(cineo_timeline::default_state);
+    Ok((Some(envelope), revision, state))
+}
+
+fn timeline_schema(state: &Value) -> &'static str {
+    let text = serde_json::to_string(state).unwrap_or_default();
+    if text.contains("\"retime\"")
+        || text.contains("\"transitions\":[{")
+        || text.contains("\"frame\":{")
+    {
+        "studio.timeline/1.1"
+    } else {
+        "studio.timeline/1"
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_timeline_envelope(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+    expected_revision: u64,
+    state: Value,
+    label: &str,
+    by: &str,
+    reason: &str,
+    request_id: Option<&str>,
+) -> Result<Value, ProjectError> {
+    if reason.chars().count() > 200 {
+        return Err(ProjectError::new("invalid_timeline", "reason is too long"));
+    }
+    let directory = resolve_directory(home, project_id, directory)?;
+    let (current, revision, before) = timeline_envelope(home, project_id, directory.to_str())?;
+    if expected_revision != revision {
+        return Err(ProjectError::new(
+            "timeline_conflict",
+            &format!("the timeline is at revision {revision}"),
+        ));
+    }
+    if !state.get("timelines").is_some_and(Value::is_array) {
+        return Err(ProjectError::new(
+            "invalid_timeline",
+            "timelines is missing",
+        ));
+    }
+    let stamp = next_timestamp(
+        current
+            .as_ref()
+            .and_then(|envelope| envelope.get("updated_at"))
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    );
+    let changes = cineo_timeline::changes_of(&before, &state);
+    let envelope = json!({
+        "schema": timeline_schema(&state),
+        "project_id": project_id,
+        "revision": revision + 1,
+        "updated_at": stamp,
+        "label": label,
+        "by": by,
+        "state": state,
+        "changes": changes,
+        "reason": reason
+    });
+    let payload = serde_json::to_vec(&envelope)
+        .map_err(|_| ProjectError::new("invalid_timeline", "The timeline document is invalid"))?;
+    let state_dir = directory.join("state");
+    fs::create_dir_all(&state_dir).map_err(|_| {
+        ProjectError::new(
+            "timeline_unavailable",
+            "timeline folder could not be created",
+        )
+    })?;
+    crate::atomic_write(&state_dir.join("timeline.json"), &payload, 0o600)
+        .map_err(|_| ProjectError::new("timeline_unavailable", "timeline could not be saved"))?;
+    crate::atomic_write(
+        &state_dir.join(format!("timeline.json.r{}", revision + 1)),
+        &payload,
+        0o600,
+    )
+    .map_err(|_| ProjectError::new("timeline_unavailable", "timeline could not be saved"))?;
+    if let Some(request_id) = request_id {
+        let requests_path = state_dir.join("timeline.requests.json");
+        let mut entries: Vec<Value> = fs::read_to_string(&requests_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|value| value.get("entries").and_then(Value::as_array).cloned())
+            .unwrap_or_default();
+        entries.retain(|entry| entry.get("request_id").and_then(Value::as_str) != Some(request_id));
+        entries.push(json!({
+            "request_id": request_id,
+            "ops_sha256": "",
+            "revision": revision + 1,
+            "answer": {}
+        }));
+        let requests = json!({"schema": "studio.timeline-requests/1", "project_id": project_id, "entries": entries});
+        if let Ok(bytes) = serde_json::to_vec(&requests) {
+            let _ = crate::atomic_write(&requests_path, &bytes, 0o600);
+        }
+    }
+    Ok(json!({
+        "revision": revision + 1,
+        "updated_at": stamp,
+        "state": envelope["state"],
+        "changes": changes
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn write_timeline(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+    expected_revision: u64,
+    state: Value,
+    label: &str,
+    by: &str,
+    reason: &str,
+) -> Result<Value, ProjectError> {
+    let (before_envelope, _revision, before) = timeline_envelope(home, project_id, directory)?;
+    let written = write_timeline_envelope(
+        home,
+        project_id,
+        directory,
+        expected_revision,
+        state,
+        label,
+        by,
+        reason,
+        None,
+    )?;
+    let summary = cineo_timeline::summarize(&before, &written["state"]);
+    let mut answer = json!({"revision": written["revision"], "updated_at": written["updated_at"]});
+    if let Some(map) = summary.as_object() {
+        for (key, value) in map {
+            answer[key] = value.clone();
+        }
+    }
+    let _ = before_envelope;
+    Ok(answer)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn apply_timeline(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+    expected_revision: u64,
+    ops: &[Value],
+    label: &str,
+    by: &str,
+    reason: &str,
+    request_id: Option<&str>,
+    dry_run: bool,
+) -> Result<Value, ProjectError> {
+    let (_envelope, revision, before) = timeline_envelope(home, project_id, directory)?;
+    if expected_revision != revision {
+        return Err(ProjectError::new(
+            "timeline_conflict",
+            &format!("the timeline is at revision {revision}"),
+        ));
+    }
+    let (after, results) = cineo_timeline::apply_ops(&before, ops, dry_run)
+        .map_err(|error| ProjectError::new(&error.code, &error.message))?;
+    let summary = cineo_timeline::summarize(&before, &after);
+    if dry_run {
+        let mut answer =
+            json!({"dry_run": true, "revision": revision, "label": label, "results": results});
+        if let Some(map) = summary.as_object() {
+            for (key, value) in map {
+                answer[key] = value.clone();
+            }
+        }
+        return Ok(answer);
+    }
+    let written = write_timeline_envelope(
+        home,
+        project_id,
+        directory,
+        expected_revision,
+        after.clone(),
+        label,
+        by,
+        reason,
+        request_id,
+    )?;
+    let summary = cineo_timeline::summarize(&before, &after);
+    let mut answer = json!({
+        "dry_run": false,
+        "revision": written["revision"],
+        "label": label,
+        "results": results
+    });
+    if let Some(map) = summary.as_object() {
+        for (key, value) in map {
+            answer[key] = value.clone();
+        }
+    }
+    Ok(answer)
+}
+
 fn read_bounded(path: &Path, limit: u64) -> Result<String, ()> {
     let metadata = fs::metadata(path).map_err(|_| ())?;
     if metadata.len() > limit || !metadata.is_file() {

@@ -192,7 +192,21 @@ async fn project_recent_open_and_state_read_the_reference_files() {
             "updated_at": "2026-01-01T00:00:00Z",
             "label": "test cut",
             "by": "artist",
-            "state": {"timelines": [], "active": null}
+            "state": {
+                "active": "tl_1",
+                "timelines": [{
+                    "id": "tl_1", "name": "Cut 1", "rate": {"num": 24, "den": 1},
+                    "format": {"width": 1280, "height": 704, "fit": "fit"},
+                    "start_tc_frame": 86400,
+                    "tracks": [
+                        {"id": "V1", "kind": "video", "role": "storyline", "enabled": true, "locked": false, "items": []},
+                        {"id": "V2", "kind": "video", "role": "overlay", "enabled": true, "locked": false, "items": []},
+                        {"id": "M1", "kind": "music", "enabled": true, "locked": false, "music": null}
+                    ],
+                    "transitions": [], "markers": []
+                }],
+                "slots": []
+            }
         })
         .to_string(),
     )
@@ -337,6 +351,79 @@ async fn project_recent_open_and_state_read_the_reference_files() {
     assert_eq!(value["exists"], true);
     assert_eq!(value["revision"], 4);
     assert_eq!(value["label"], "test cut");
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/timeline/apply")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "expected_revision": 4,
+                        "ops": [{"op": "add_marker", "frame": 48, "name": "Review"}],
+                        "label": "Add marker",
+                        "by": "artist"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["revision"], 5);
+    assert_eq!(value["created"], serde_json::json!(["m1"]));
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/timeline/read")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "detail": "full"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let timeline_state = value["state"].clone();
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/timeline/write")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "expected_revision": 5,
+                        "state": timeline_state,
+                        "label": "Save cut",
+                        "by": "artist"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["revision"], 6);
 
     let response = app
         .clone()

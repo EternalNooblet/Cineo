@@ -8,6 +8,7 @@ license.workspace = true
 base64.workspace = true
 chrono.workspace = true
 cineo-script = { path = "../cineo-script" }
+cineo-timeline = { path = "../cineo-timeline" }
 fs2.workspace = true
 hex.workspace = true
 rand.workspace = true

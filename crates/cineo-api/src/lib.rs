@@ -302,6 +302,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/import", post(projects_script_import))
         .route("/projects/script/export", post(projects_script_export))
         .route("/projects/timeline/read", post(projects_timeline_read))
+        .route("/projects/timeline/write", post(projects_timeline_write))
+        .route("/projects/timeline/apply", post(projects_timeline_apply))
         .fallback(any(proxy_handler));
 
     let media = Router::new().fallback(any(proxy_handler));
@@ -871,6 +873,92 @@ async fn projects_script_restore(
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct TimelineWriteBody {
+    project_ref: ProjectReferenceBody,
+    expected_revision: u64,
+    state: Value,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    by: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+async fn projects_timeline_write(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<TimelineWriteBody>,
+) -> Response {
+    if !valid_project_id(&body.project_ref.project_id) {
+        return timeline_error("invalid_timeline", "The project identity is invalid");
+    }
+    let by = body.by.as_deref().unwrap_or("artist");
+    if by != "artist" && by != "hermes" {
+        return timeline_error("invalid_op", "by must be artist or hermes");
+    }
+    match cineo_store::project::write_timeline(
+        &state.layout.home,
+        &body.project_ref.project_id,
+        body.project_ref.directory.as_deref(),
+        body.expected_revision,
+        body.state,
+        body.label.as_deref().unwrap_or(""),
+        by,
+        body.reason.as_deref().unwrap_or(""),
+    ) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => timeline_error(&error.code, &error.message),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelineApplyBody {
+    project_ref: ProjectReferenceBody,
+    expected_revision: u64,
+    ops: Vec<Value>,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    by: Option<String>,
+    #[serde(default)]
+    dry_run: bool,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+async fn projects_timeline_apply(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<TimelineApplyBody>,
+) -> Response {
+    if !valid_project_id(&body.project_ref.project_id) {
+        return timeline_error("invalid_timeline", "The project identity is invalid");
+    }
+    let by = body.by.as_deref().unwrap_or("artist");
+    if by != "artist" && by != "hermes" {
+        return timeline_error("invalid_op", "by must be artist or hermes");
+    }
+    match cineo_store::project::apply_timeline(
+        &state.layout.home,
+        &body.project_ref.project_id,
+        body.project_ref.directory.as_deref(),
+        body.expected_revision,
+        &body.ops,
+        body.label.as_deref().unwrap_or(""),
+        by,
+        body.reason.as_deref().unwrap_or(""),
+        body.request_id.as_deref(),
+        body.dry_run,
+    ) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => timeline_error(&error.code, &error.message),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ScriptReviewBody {
     project_ref: ProjectReferenceBody,
     #[serde(default)]
@@ -1146,6 +1234,22 @@ fn open_response(directory: &Path, expected_id: Option<&str>) -> Response {
 
 fn project_error(code: &str, message: &str) -> Response {
     Json(json!({"error": {"code": code, "message": message}})).into_response()
+}
+
+fn timeline_error(code: &str, message: &str) -> Response {
+    let retryable = matches!(
+        code,
+        "timeline_conflict" | "not_found" | "revision_unknown" | "project_conflict"
+    );
+    Json(json!({
+        "error": {
+            "code": code,
+            "message": message,
+            "retryable": retryable,
+            "next": if retryable { "Reload the cut and retry." } else { "The cut was not changed." }
+        }
+    }))
+    .into_response()
 }
 
 fn script_error(code: &str, message: &str) -> Response {

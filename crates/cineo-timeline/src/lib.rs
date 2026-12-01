@@ -1,0 +1,532 @@
+#![allow(clippy::result_large_err)]
+
+//! Minimal `studio.timeline/1` mutation and summary support for the Rust port.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{json, Value};
+
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct TimelineError {
+    pub code: String,
+    pub message: String,
+}
+
+impl TimelineError {
+    fn new(code: &str, message: &str) -> Self {
+        Self {
+            code: code.to_string(),
+            message: message.to_string(),
+        }
+    }
+}
+
+pub fn default_state() -> Value {
+    json!({
+        "active": "tl_1",
+        "timelines": [{
+            "id": "tl_1",
+            "name": "Cut 1",
+            "rate": {"num": 24, "den": 1},
+            "format": {"width": 1280, "height": 704, "fit": "fit"},
+            "start_tc_frame": 86400,
+            "tracks": [
+                {"id": "V1", "kind": "video", "role": "storyline", "enabled": true, "locked": false, "items": []},
+                {"id": "V2", "kind": "video", "role": "overlay", "enabled": true, "locked": false, "items": []},
+                {"id": "M1", "kind": "music", "enabled": true, "locked": false, "music": null}
+            ],
+            "transitions": [],
+            "markers": []
+        }],
+        "slots": []
+    })
+}
+
+fn active_timeline_index(state: &Value, op: &Value) -> Result<usize, TimelineError> {
+    let timelines = state
+        .get("timelines")
+        .and_then(Value::as_array)
+        .ok_or_else(|| TimelineError::new("invalid_timeline", "timelines is missing"))?;
+    if let Some(wanted) = op.get("timeline").and_then(Value::as_str) {
+        return timelines
+            .iter()
+            .position(|timeline| timeline.get("id").and_then(Value::as_str) == Some(wanted))
+            .ok_or_else(|| TimelineError::new("not_found", "timeline is not in this document"));
+    }
+    let active = state.get("active").and_then(Value::as_str);
+    Ok(timelines
+        .iter()
+        .position(|timeline| timeline.get("id").and_then(Value::as_str) == active)
+        .unwrap_or(0))
+}
+
+fn item_position(
+    state: &Value,
+    id: &str,
+    op: &Value,
+) -> Result<(usize, usize, usize), TimelineError> {
+    let timeline_index = active_timeline_index(state, op)?;
+    let timeline = &state["timelines"][timeline_index];
+    for (track_index, track) in timeline["tracks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        for (item_index, item) in track
+            .get("items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            if item.get("id").and_then(Value::as_str) == Some(id) {
+                return Ok((timeline_index, track_index, item_index));
+            }
+        }
+    }
+    Err(TimelineError::new(
+        "not_found",
+        &format!("clip {id} is not in the cut"),
+    ))
+}
+
+fn item_mut<'a>(
+    state: &'a mut Value,
+    id: &str,
+    op: &Value,
+) -> Result<&'a mut Value, TimelineError> {
+    let (timeline_index, track_index, item_index) = item_position(state, id, op)?;
+    Ok(&mut state["timelines"][timeline_index]["tracks"][track_index]["items"][item_index])
+}
+
+fn track_mut<'a>(
+    state: &'a mut Value,
+    id: &str,
+    op: &Value,
+) -> Result<&'a mut Value, TimelineError> {
+    let timeline_index = active_timeline_index(state, op)?;
+    state["timelines"][timeline_index]["tracks"]
+        .as_array_mut()
+        .and_then(|tracks| {
+            tracks
+                .iter_mut()
+                .find(|track| track.get("id").and_then(Value::as_str) == Some(id))
+        })
+        .ok_or_else(|| TimelineError::new("not_found", &format!("track {id} is not in the cut")))
+}
+
+fn all_ids(state: &Value) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for timeline in state
+        .get("timelines")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        for track in timeline
+            .get("tracks")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            for item in track
+                .get("items")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(id) = item.get("id").and_then(Value::as_str) {
+                    out.insert(id.to_string());
+                }
+            }
+        }
+        for marker in timeline
+            .get("markers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(id) = marker.get("id").and_then(Value::as_str) {
+                out.insert(id.to_string());
+            }
+        }
+        for transition in timeline
+            .get("transitions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(id) = transition.get("id").and_then(Value::as_str) {
+                out.insert(id.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn next_id(state: &Value, prefix: &str) -> String {
+    let mut highest = 0_u64;
+    for id in all_ids(state) {
+        if let Some(number) = id
+            .strip_prefix(prefix)
+            .and_then(|value| value.parse::<u64>().ok())
+        {
+            highest = highest.max(number);
+        }
+    }
+    format!("{prefix}{}", highest + 1)
+}
+
+pub fn apply_ops(
+    state: &Value,
+    ops: &[Value],
+    dry_run: bool,
+) -> Result<(Value, Vec<Value>), TimelineError> {
+    let mut next = state.clone();
+    let mut results = Vec::new();
+    for op in ops {
+        let name = op
+            .get("op")
+            .and_then(Value::as_str)
+            .ok_or_else(|| TimelineError::new("invalid_op", "op is required"))?;
+        let result = match name {
+            "set_gain" => {
+                let id = op
+                    .get("clip")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| TimelineError::new("invalid_op", "clip is required"))?;
+                let gain = op
+                    .get("gain_db")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| TimelineError::new("invalid_op", "gain_db is required"))?;
+                item_mut(&mut next, id, op)?.as_object_mut().expect("item")["gain_db"] =
+                    Value::from(gain);
+                json!({"op": "set_gain"})
+            }
+            "set_fades" => {
+                let id = op
+                    .get("clip")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| TimelineError::new("invalid_op", "clip is required"))?;
+                let item = item_mut(&mut next, id, op)?.as_object_mut().expect("item");
+                if let Some(value) = op.get("fade_in_frames").and_then(Value::as_u64) {
+                    item["fade_in_frames"] = Value::from(value);
+                }
+                if let Some(value) = op.get("fade_out_frames").and_then(Value::as_u64) {
+                    item["fade_out_frames"] = Value::from(value);
+                }
+                json!({"op": "set_fades"})
+            }
+            "set_track" => {
+                let id = op
+                    .get("track")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| TimelineError::new("invalid_op", "track is required"))?;
+                let track = track_mut(&mut next, id, op)?
+                    .as_object_mut()
+                    .expect("track");
+                for key in ["gain_db", "mute", "solo", "locked"] {
+                    if let Some(value) = op.get(key) {
+                        track[key] = value.clone();
+                    }
+                }
+                json!({"op": "set_track", "track": id})
+            }
+            "add_marker" => {
+                let frame = op
+                    .get("frame")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| TimelineError::new("invalid_op", "frame is required"))?;
+                let id = op
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| next_id(&next, "m"));
+                let timeline_index = active_timeline_index(&next, op)?;
+                let marker = json!({
+                    "id": id, "frame": frame, "duration_frames": op.get("duration_frames").and_then(Value::as_u64).unwrap_or(0),
+                    "name": op.get("name").and_then(Value::as_str).unwrap_or(""),
+                    "note": op.get("note").and_then(Value::as_str).unwrap_or(""),
+                    "kind": op.get("kind").and_then(Value::as_str).unwrap_or("note"),
+                    "color": op.get("color").and_then(Value::as_str).unwrap_or(""),
+                    "shot_id": op.get("shot_id").cloned().unwrap_or(Value::Null),
+                    "by": op.get("by").and_then(Value::as_str).unwrap_or("artist")
+                });
+                let markers = next["timelines"][timeline_index]["markers"]
+                    .as_array_mut()
+                    .expect("markers");
+                markers.push(marker);
+                markers
+                    .sort_by_key(|marker| marker.get("frame").and_then(Value::as_u64).unwrap_or(0));
+                json!({"op": "add_marker", "created": [id]})
+            }
+            "move" => {
+                let ids = op
+                    .get("clips")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                for id in ids.iter().filter_map(Value::as_str) {
+                    let item = item_mut(&mut next, id, op)?.as_object_mut().expect("item");
+                    if let Some(delta) = op.get("delta").and_then(Value::as_i64) {
+                        let start = item
+                            .get("record_start_frame")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0);
+                        item["record_start_frame"] = Value::from((start + delta).max(0));
+                    }
+                }
+                json!({"op": "move"})
+            }
+            "delete" => {
+                let ids: BTreeSet<String> = op
+                    .get("clips")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(ToString::to_string)
+                    .collect();
+                let timeline_index = active_timeline_index(&next, op)?;
+                if let Some(tracks) = next["timelines"][timeline_index]["tracks"].as_array_mut() {
+                    for track in tracks {
+                        if let Some(items) = track.get_mut("items").and_then(Value::as_array_mut) {
+                            items.retain(|item| {
+                                item.get("id")
+                                    .and_then(Value::as_str)
+                                    .is_none_or(|id| !ids.contains(id))
+                            });
+                        }
+                    }
+                }
+                json!({"op": "delete", "removed": ids})
+            }
+            "set_active" => {
+                let id = op
+                    .get("timeline")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| TimelineError::new("invalid_op", "timeline is required"))?;
+                let index = active_timeline_index(&next, &json!({"timeline": id}))?;
+                next["active"] = next["timelines"][index]["id"].clone();
+                json!({"op": "set_active"})
+            }
+            "auto_duck" => json!({"op": "auto_duck"}),
+            "trim" => {
+                let id = op
+                    .get("clip")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| TimelineError::new("invalid_op", "clip is required"))?;
+                let delta = op.get("delta").and_then(Value::as_i64).unwrap_or(0);
+                let item = item_mut(&mut next, id, op)?.as_object_mut().expect("item");
+                let duration = item
+                    .get("duration_frames")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(1);
+                item["duration_frames"] = Value::from((duration + delta).max(1));
+                json!({"op": "trim", "requested": delta, "applied": delta})
+            }
+            "split" => {
+                let frame = op
+                    .get("at_frame")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| TimelineError::new("invalid_op", "at_frame is required"))?;
+                let mut created = Vec::new();
+                let mut taken = all_ids(&next);
+                let timeline_index = active_timeline_index(&next, op)?;
+                let tracks = next["timelines"][timeline_index]["tracks"]
+                    .as_array_mut()
+                    .expect("tracks");
+                for track in tracks {
+                    let Some(items) = track.get_mut("items").and_then(Value::as_array_mut) else {
+                        continue;
+                    };
+                    let mut at = 0_u64;
+                    let mut new_items = Vec::new();
+                    for item in items.drain(..) {
+                        let start = item
+                            .get("record_start_frame")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(at);
+                        let duration = item
+                            .get("duration_frames")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0);
+                        let end = start + duration;
+                        if frame > start && frame < end {
+                            let left = frame - start;
+                            let right = end - frame;
+                            let mut first = item.clone();
+                            first["duration_frames"] = Value::from(left);
+                            let mut second = item;
+                            let mut number = 1_u64;
+                            while taken.contains(&format!("c{number}")) {
+                                number += 1;
+                            }
+                            let id = format!("c{number}");
+                            taken.insert(id.clone());
+                            second["id"] = Value::String(id.clone());
+                            second["record_start_frame"] = Value::from(frame);
+                            second["duration_frames"] = Value::from(right);
+                            new_items.push(first);
+                            new_items.push(second);
+                            created.push(id);
+                        } else {
+                            new_items.push(item);
+                        }
+                        at = end;
+                    }
+                    *items = new_items;
+                }
+                json!({"op": "split", "created": created})
+            }
+            other => {
+                return Err(TimelineError::new(
+                    "unknown_op",
+                    &format!("unknown op {other}"),
+                ))
+            }
+        };
+        results.push(result);
+    }
+    if dry_run {
+        return Ok((state.clone(), results));
+    }
+    Ok((next, results))
+}
+
+fn index(state: &Value) -> BTreeMap<String, (String, Value)> {
+    let mut out = BTreeMap::new();
+    for timeline in state
+        .get("timelines")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        for track in timeline
+            .get("tracks")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            for item in track
+                .get("items")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(id) = item.get("id").and_then(Value::as_str) {
+                    out.insert(
+                        id.to_string(),
+                        (
+                            track
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string(),
+                            item.clone(),
+                        ),
+                    );
+                }
+            }
+        }
+        for marker in timeline
+            .get("markers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(id) = marker.get("id").and_then(Value::as_str) {
+                out.insert(id.to_string(), ("markers".to_string(), marker.clone()));
+            }
+        }
+        for transition in timeline
+            .get("transitions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(id) = transition.get("id").and_then(Value::as_str) {
+                out.insert(
+                    id.to_string(),
+                    ("transitions".to_string(), transition.clone()),
+                );
+            }
+        }
+    }
+    out
+}
+
+pub fn changes_of(before: &Value, after: &Value) -> Value {
+    let old = index(before);
+    let new = index(after);
+    let created: Vec<_> = new
+        .keys()
+        .filter(|id| !old.contains_key(*id))
+        .cloned()
+        .collect();
+    let removed: Vec<_> = old
+        .keys()
+        .filter(|id| !new.contains_key(*id))
+        .cloned()
+        .collect();
+    let changed: Vec<_> = new
+        .iter()
+        .filter(|(id, (_, item))| old.get(*id).is_some_and(|(_, old)| old != item))
+        .map(|(id, _)| id.clone())
+        .collect();
+    json!({
+        "created": created,
+        "removed": removed,
+        "changed": changed,
+        "counts": {"created": created.len(), "removed": removed.len(), "changed": changed.len()}
+    })
+}
+
+pub fn summarize(before: &Value, after: &Value) -> Value {
+    let old = index(before);
+    let new = index(after);
+    let created: Vec<_> = new
+        .keys()
+        .filter(|id| !old.contains_key(*id))
+        .cloned()
+        .collect();
+    let removed: Vec<_> = old
+        .keys()
+        .filter(|id| !new.contains_key(*id))
+        .cloned()
+        .collect();
+    let mut changed = Vec::new();
+    for (id, (track, item)) in &new {
+        if let Some((_, old_item)) = old.get(id) {
+            if old_item != item {
+                changed.push(json!({"track": track, "item": item}));
+            }
+        } else {
+            changed.push(json!({"track": track, "item": item}));
+        }
+    }
+    json!({
+        "created": created,
+        "removed": removed,
+        "changed": changed,
+        "placed_refs": [],
+        "active": after.get("active").cloned().unwrap_or(Value::Null),
+        "timelines": after.get("timelines").and_then(Value::as_array).into_iter().flatten().filter_map(|timeline| timeline.get("id").and_then(Value::as_str)).collect::<Vec<_>>()
+    })
+}
+
+pub fn summary_of(state: &Value) -> Value {
+    let timelines: Vec<Value> = state.get("timelines").and_then(Value::as_array).into_iter().flatten().map(|timeline| {
+        let mut tracks = Vec::new();
+        for track in timeline.get("tracks").and_then(Value::as_array).into_iter().flatten() {
+            let items: Vec<Value> = track.get("items").and_then(Value::as_array).into_iter().flatten().map(|item| {
+                json!([item.get("id"), item.get("source").and_then(|source| source.get("kind")), item.get("label"), item.get("record_start_frame"), item.get("duration_frames"), item.get("source").and_then(|source| source.get("ref"))])
+            }).collect();
+            tracks.push(json!({"id": track.get("id"), "items": items}));
+        }
+        json!({"id": timeline.get("id"), "name": timeline.get("name"), "rate": timeline.get("rate"), "length": timeline.get("length").cloned().unwrap_or(Value::from(0)), "tracks": tracks})
+    }).collect();
+    json!({"active": state.get("active").cloned().unwrap_or(Value::Null), "timelines": timelines})
+}

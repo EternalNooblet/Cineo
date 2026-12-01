@@ -4,6 +4,22 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] - 2026-12-01
+
+### Added
+
+- Rust timeline write/apply routes with revision envelopes, changed-item
+  summaries, revision files and byte-compatible add-marker conformance.
+- Timeline apply support for set gain/fades, track mixing, markers, move,
+  delete, split, trim, active-cut switching and ducking no-op.
+- API tests for timeline apply and whole-cut write; conformance fixture against
+  the Python timeline envelope.
+
+### Notes
+
+- Full timeline algebra, transition/retime/nesting operations, media and
+  generation still proxy to Python.
+
 ## [0.15.0] - 2026-12-01
 
 ### Added
