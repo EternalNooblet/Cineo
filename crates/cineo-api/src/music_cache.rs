@@ -83,7 +83,7 @@ pub fn analysis_dir(home: &Path) -> Option<PathBuf> {
 }
 
 pub fn music_root(home: &Path) -> Option<PathBuf> {
-    Some(id_root_at(&home.join("hermes")).join("music"))
+    Some(id_root_at(home).join("music"))
 }
 
 pub fn stems_root(home: &Path) -> Option<PathBuf> {
@@ -99,7 +99,7 @@ pub fn music_gen_dir(home: &Path) -> Option<PathBuf> {
 }
 
 pub fn bridge_dir(home: &Path) -> Option<PathBuf> {
-    Some(id_root_at(&home.join("hermes/plugins")).join("music-bridge"))
+    Some(id_root_at(&home.join("plugins")).join("music-bridge"))
 }
 
 pub fn sha256_file(path: &Path) -> Result<String, String> {

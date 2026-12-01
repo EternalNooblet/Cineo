@@ -240,7 +240,7 @@ async fn interpretation_scratch_round_trip_and_revision_conflict() {
     assert_eq!(value["interpretation"]["scope"], json!({"kind": "scratch"}));
     let stored = home
         .path()
-        .join("hermes/film-suite/music/scratch")
+        .join("film-suite/music/scratch")
         .join(format!("{sha}.json"));
     let raw = std::fs::read_to_string(stored).unwrap();
     assert!(raw.starts_with(&format!(
@@ -678,7 +678,7 @@ async fn music_bridge_snapshots_actions_and_acks() {
     let action = format!("act_{}", "b".repeat(32));
     let pending = home
         .path()
-        .join("hermes/plugins/film-suite/music-bridge/actions")
+        .join("plugins/film-suite/music-bridge/actions")
         .join(&window)
         .join("pending");
     std::fs::create_dir_all(&pending).unwrap();
