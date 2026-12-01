@@ -1,0 +1,27 @@
+---
+import Shell from "../layouts/Shell.astro";
+---
+
+<Shell title="Timeline" active="timeline">
+  <section class="space-y-6">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="text-xs uppercase tracking-[0.18em] text-muted">Cut</p>
+        <h1 class="mt-1 text-2xl font-semibold tracking-tight">Timeline</h1>
+        <p id="timeline-subtitle" class="mt-1 text-sm text-muted">Read-only view of the active cut.</p>
+      </div>
+      <button id="refresh-timeline" class="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:border-accent/60 hover:text-ink">
+        Refresh
+      </button>
+    </div>
+    <div id="timeline-body" class="space-y-4">
+      <p class="text-sm text-muted">Loading timeline…</p>
+    </div>
+    <div id="timeline-empty" class="hidden"></div>
+  </section>
+</Shell>
+
+<script>
+  import { initTimeline } from "../scripts/timeline";
+  initTimeline();
+</script>

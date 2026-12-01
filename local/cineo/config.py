@@ -168,6 +168,8 @@ class Config:
             # Records (approved folders, job authors, caches) must not fall back
             # to /tmp on Linux.
             "LOCALAPPDATA": str(self.home),
+            # The Image/Film caller gate accepts this local principal.
+            "CINEO_STANDALONE": "1",
         }
 
     def apply_environment(self) -> None:

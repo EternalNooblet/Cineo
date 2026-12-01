@@ -32,12 +32,17 @@ _HOSTED_SCOPE_KIND = "host_session_principal"
 _DESKTOP_SCOPE_KIND = "hermes_desktop_loopback_principal"
 _DESKTOP_SCOPE_PROVIDER = "hermes_desktop"
 _DESKTOP_SCOPE_PRINCIPAL = "desktop"
+_CINEO_SCOPE_KIND = "cineo_standalone_principal"
+_CINEO_SCOPE_PROVIDER = "cineo_standalone"
+_CINEO_SCOPE_PRINCIPAL = "local"
 _CALLER_SCOPE_PREFIX = "imgcaller_"
 _MAX_ID_TEXT = 256
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _PLUGIN_MOUNT = "/api/plugins/film-suite/"  # where Hermes mounts plugin_api.router (plugin id film-suite)
 _DESKTOP_SCOPE_NONCE = None
 _DESKTOP_SCOPE_NONCE_LOCK = threading.Lock()
+_CINEO_SCOPE_NONCE = None
+_CINEO_SCOPE_NONCE_LOCK = threading.Lock()
 _AGENT_SENTINEL = object()
 _AGENT_CALL = contextvars.ContextVar("studio_trusted_agent_call", default=None)
 
@@ -84,11 +89,15 @@ class TrustedImageFilmCallerScope:
     def principal_kind(self) -> str:
         if self.provider == _DESKTOP_SCOPE_PROVIDER and not self.org_id and not self.user_id:
             return _DESKTOP_SCOPE_KIND
+        if self.provider == _CINEO_SCOPE_PROVIDER and not self.org_id and not self.user_id:
+            return _CINEO_SCOPE_KIND
         return _HOSTED_SCOPE_KIND
 
     @property
     def principal_id(self) -> str:
-        return _DESKTOP_SCOPE_PRINCIPAL if self.principal_kind == _DESKTOP_SCOPE_KIND else self.user_id
+        if self.principal_kind in (_DESKTOP_SCOPE_KIND, _CINEO_SCOPE_KIND):
+            return _DESKTOP_SCOPE_PRINCIPAL if self.principal_kind == _DESKTOP_SCOPE_KIND else _CINEO_SCOPE_PRINCIPAL
+        return self.user_id
 
     @property
     def kind(self) -> str:
@@ -223,6 +232,30 @@ def _desktop_loopback_request_is_authenticated(request: Any) -> str:
     return nonce
 
 
+def _cineo_standalone_nonce() -> str:
+    global _CINEO_SCOPE_NONCE
+    try:
+        with _CINEO_SCOPE_NONCE_LOCK:
+            if _CINEO_SCOPE_NONCE is None:
+                _CINEO_SCOPE_NONCE = secrets.token_hex(32)
+            nonce = _CINEO_SCOPE_NONCE
+    except Exception:
+        _fail("caller_identity_unavailable")
+    if type(nonce) is not str or len(nonce) != 64:
+        _fail("caller_identity_unavailable")
+    return nonce
+
+
+def _cineo_standalone_projection(nonce: str) -> dict[str, str]:
+    return {
+        "schema": _CALLER_SCOPE_SCHEMA,
+        "kind": _CINEO_SCOPE_KIND,
+        "provider": _CINEO_SCOPE_PROVIDER,
+        "principal_id": _CINEO_SCOPE_PRINCIPAL,
+        "server_instance": nonce,
+    }
+
+
 def _scope_from_projection(
     projection: dict[str, str],
     *,
@@ -298,6 +331,24 @@ def resolve_trusted_image_film_caller_scope(request: Any) -> TrustedImageFilmCal
             provider=provider,
             org_id=org_id,
             user_id=user_id,
+        )
+
+    if os.environ.get("CINEO_STANDALONE") == "1":
+        # A verified browser session or bearer request, or an in-process MCP
+        # call, is the single local principal. The nonce is per process and
+        # reused by trusted_agent_call.
+        if _AGENT_CALL.get() is _AGENT_SENTINEL:
+            nonce = _cineo_standalone_nonce()
+        else:
+            auth = getattr(_state, "cineo_auth", None)
+            if auth not in ("cookie", "bearer"):
+                _fail("caller_identity_unavailable")
+            nonce = _cineo_standalone_nonce()
+        return _scope_from_projection(
+            _cineo_standalone_projection(nonce),
+            provider=_CINEO_SCOPE_PROVIDER,
+            org_id="",
+            user_id="",
         )
 
     if _AGENT_CALL.get() is _AGENT_SENTINEL:

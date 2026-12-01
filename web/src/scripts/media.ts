@@ -6,6 +6,8 @@ import { mediaKind, mediaLabel, mediaMeta, type MediaItem } from "../lib/media";
 import { toast } from "../lib/toast";
 
 type MediaResponse = { ok: boolean; data?: { items?: MediaItem[]; total?: number }; error?: { message?: string } };
+type UploadItem = { name: string; kind: "image" | "video" | "audio"; size: number; stream_url: string; thumb_url: string };
+type UploadsResponse = { ok: boolean; items?: UploadItem[] };
 
 let activeKind = "all";
 
@@ -108,6 +110,76 @@ async function load(): Promise<void> {
   }
 }
 
+async function loadUploads(): Promise<void> {
+  const pid = projectId();
+  const list = document.getElementById("uploads-list");
+  const count = document.getElementById("upload-count");
+  if (!pid || !list) return;
+  try {
+    const data = await api<UploadsResponse>(`/api/projects/${pid}/uploads`);
+    const items = data.items ?? [];
+    if (count) count.textContent = String(items.length);
+    clear(list);
+    if (items.length === 0) {
+      list.append(el("p", "text-sm text-muted", "No uploads yet."));
+      return;
+    }
+    for (const item of items) {
+      const row = el("button", "flex items-center justify-between gap-3 rounded-lg border border-line bg-surface px-3 py-2 text-left hover:border-accent/60");
+      row.type = "button";
+      const left = el("div", "min-w-0");
+      left.append(el("p", "truncate text-sm", item.name));
+      left.append(el("p", "text-xs text-muted", `${item.kind} · ${Math.max(1, Math.round(item.size / 1024))} KB`));
+      row.append(left, el("span", "text-xs text-accent", "Play"));
+      row.addEventListener("click", () => openMedia({
+        kind: item.kind, name: item.name, label: item.name,
+        stream_url: item.stream_url, thumb_url: item.thumb_url,
+      }));
+      list.append(row);
+    }
+  } catch {
+    if (count) count.textContent = "—";
+  }
+}
+
+async function uploadSelected(): Promise<void> {
+  const pid = projectId();
+  const input = document.getElementById("upload-file") as HTMLInputElement | null;
+  const status = document.getElementById("upload-status");
+  const button = document.getElementById("upload-button") as HTMLButtonElement | null;
+  const file = input?.files?.[0];
+  if (!pid || !file) {
+    toast("Choose a file first", "error");
+    return;
+  }
+  if (button) button.disabled = true;
+  if (status) status.textContent = `Uploading ${file.name}…`;
+  try {
+    const form = new FormData();
+    form.append("file", file);
+    const response = await fetch(`/api/projects/${pid}/upload`, {
+      method: "POST",
+      body: form,
+      credentials: "same-origin",
+      headers: { "X-Cineo-CSRF": "1" },
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) {
+      throw new Error(data?.error?.message ?? data?.result?.error?.message ?? "Upload failed");
+    }
+    if (status) status.textContent = `${data.kind} uploaded`;
+    toast("Upload complete", "ok");
+    if (input) input.value = "";
+    await loadUploads();
+    await load();
+  } catch (error) {
+    if (status) status.textContent = "";
+    toast(errorMessage(error), "error");
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 export function initMedia(): void {
   startEvents();
   const dialog = document.getElementById("media-dialog") as HTMLDialogElement | null;
@@ -122,9 +194,14 @@ export function initMedia(): void {
       void load();
     });
   });
-  const refresh = debounce(() => void load(), 350);
+  const refresh = debounce(() => {
+    void load();
+    void loadUploads();
+  }, 350);
+  document.getElementById("upload-button")?.addEventListener("click", () => void uploadSelected());
   onEvent((event) => {
     if (["media.changed", "jobs.changed", "poll"].includes(event.type)) refresh();
   });
   void load();
+  void loadUploads();
 }

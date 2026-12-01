@@ -4,6 +4,29 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-11-30
+
+### Added
+
+- Generate page: catalog-driven image forms (model, variant, descriptor
+  controls) and video target forms; image submit/poll works against the local
+  Qwen-Image 2.1 workflow.
+- Project brief scene editing with the script revision guard.
+- Read-only Timeline page with cuts, tracks, items, rates and lengths.
+- Deliver page: export formats, queue status, and direct file downloads.
+- Project uploads for pictures, clips and sounds with in-page playback; images
+  are imported into the project, clips and sounds are staged in the timeline.
+- `cineo_standalone` caller principal for the Image/Film routes, accepting the
+  verified browser session or MCP agent call.
+- Committed Playwright browser smoke test.
+
+### Fixed
+
+- Export downloads use the real file names and extensions instead of the
+  internal file keys.
+- Image catalog family filtering no longer offers video families in the image
+  form.
+
 ## [0.3.2] - 2026-11-30
 
 ### Added
@@ -102,6 +125,7 @@ All notable changes to Cineo are recorded here. The format follows
 - State, config, token, and runtime files are written atomically with private
   modes.
 
+[0.4.0]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.4.0
 [0.3.2]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.3.2
 [0.3.1]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.3.1
 [0.3.0]: https://github.com/EternalNooblet/Cineo/releases/tag/v0.3.0

@@ -31,6 +31,7 @@ type JobsData = { jobs?: Job[]; counts?: Record<string, number> };
 type MediaResponse = { ok: boolean; data?: { items?: MediaItem[] }; error?: { message?: string } };
 
 let loading = false;
+let scriptRevision = 0;
 
 function statCard(label: string, value: string, detail = ""): HTMLElement {
   const card = el("div", "rounded-xl border border-line bg-surface-raised p-4");
@@ -137,6 +138,7 @@ function renderSummary(state: StateData): void {
 function renderScript(script: ScriptData): void {
   const container = document.getElementById("script-scenes");
   const revision = document.getElementById("script-revision");
+  scriptRevision = typeof script.revision === "number" ? script.revision : 0;
   if (revision) revision.textContent = script.revision ? `rev ${script.revision}` : "";
   if (!container) return;
   clear(container);
@@ -157,7 +159,48 @@ function renderScript(script: ScriptData): void {
     if (scene.synopsis) details.append(el("p", "mt-2 text-xs text-muted", scene.synopsis));
     const pre = el("pre", "mt-2 max-h-72 overflow-auto whitespace-pre-wrap font-sans text-xs leading-relaxed text-ink/80", text);
     details.append(pre);
+
+    const edit = el("details", "mt-3 border-t border-line pt-2");
+    edit.append(el("summary", "cursor-pointer text-xs text-accent", "Edit scene"));
+    const form = el("form", "mt-2 space-y-2");
+    const scriptText = el("textarea", "min-h-40 w-full rounded-md border border-line bg-surface p-2 font-mono text-xs text-ink outline-none focus:border-accent");
+    scriptText.value = text;
+    const synopsis = el("input", "w-full rounded-md border border-line bg-surface px-2 py-1.5 text-xs text-ink outline-none focus:border-accent");
+    synopsis.value = scene.synopsis ?? "";
+    synopsis.placeholder = "Synopsis";
+    const save = el("button", "rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-surface hover:opacity-90", "Save scene");
+    save.type = "submit";
+    form.append(scriptText, synopsis, save);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void saveScene(sceneId, scriptText.value, synopsis.value);
+    });
+    edit.append(form);
+    details.append(edit);
     container.append(details);
+  }
+}
+
+async function saveScene(sceneId: string, text: string, synopsis: string): Promise<void> {
+  const pid = projectId();
+  if (!pid) return;
+  try {
+    const result = await api<{ error?: { message?: string }; revision?: number }>("/api/projects/script/scene/write", {
+      method: "POST",
+      body: JSON.stringify({
+        project_ref: { project_id: pid },
+        expected_revision: scriptRevision,
+        scene: sceneId,
+        text,
+        synopsis,
+        by: "artist"
+      })
+    });
+    if (result.error) throw new Error(result.error.message ?? "Scene write refused");
+    toast("Scene saved", "ok");
+    await load();
+  } catch (error) {
+    toast(errorMessage(error), "error");
   }
 }
 

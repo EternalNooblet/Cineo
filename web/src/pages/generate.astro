@@ -1,0 +1,69 @@
+---
+import Shell from "../layouts/Shell.astro";
+---
+
+<Shell title="Generate" active="generate">
+  <section class="space-y-6">
+    <div>
+      <p class="text-xs uppercase tracking-[0.18em] text-muted">Catalog driven</p>
+      <h1 class="mt-1 text-2xl font-semibold tracking-tight">Generate</h1>
+      <p id="generate-subtitle" class="mt-1 text-sm text-muted">Image and video targets from the local engine.</p>
+    </div>
+
+    <div class="grid gap-6 xl:grid-cols-2">
+      <form id="image-form" class="rounded-xl border border-line bg-surface-raised p-5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-medium">Image</h2>
+          <span id="image-target-state" class="text-xs text-muted"></span>
+        </div>
+        <div class="mt-4 grid gap-3 sm:grid-cols-2">
+          <label class="block text-xs text-muted">Model
+            <select id="image-family" class="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm"></select>
+          </label>
+          <label class="block text-xs text-muted">Variant
+            <select id="image-variant" class="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm"></select>
+          </label>
+        </div>
+        <label class="mt-3 block text-xs text-muted">Prompt
+          <textarea id="image-prompt" rows="4" class="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
+            placeholder="Describe the picture in the model's prompt grammar."></textarea>
+        </label>
+        <div id="image-controls" class="mt-3 grid gap-3 sm:grid-cols-2"></div>
+        <div class="mt-4 flex items-center gap-3">
+          <button id="image-submit" type="submit" class="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-surface hover:opacity-90 disabled:opacity-50">
+            Generate image
+          </button>
+          <span id="image-status" class="text-xs text-muted"></span>
+        </div>
+      </form>
+
+      <form id="video-form" class="rounded-xl border border-line bg-surface-raised p-5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-medium">Video</h2>
+          <span id="video-target-state" class="text-xs text-muted"></span>
+        </div>
+        <label class="mt-4 block text-xs text-muted">Target
+          <select id="video-target" class="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm"></select>
+        </label>
+        <label class="mt-3 block text-xs text-muted">Prompt
+          <textarea id="video-prompt" rows="4" class="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
+            placeholder="Describe the shot."></textarea>
+        </label>
+        <div id="video-controls" class="mt-3 grid gap-3 sm:grid-cols-2"></div>
+        <div class="mt-4 flex items-center gap-3">
+          <button id="video-submit" type="submit" class="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-surface hover:opacity-90 disabled:opacity-50">
+            Generate video
+          </button>
+          <span id="video-status" class="text-xs text-muted"></span>
+        </div>
+      </form>
+    </div>
+
+    <div id="generate-empty" class="hidden"></div>
+  </section>
+</Shell>
+
+<script>
+  import { initGenerate } from "../scripts/generate";
+  initGenerate();
+</script>

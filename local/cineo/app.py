@@ -19,12 +19,13 @@ import sys
 import time
 import types
 import urllib.request
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.staticfiles import StaticFiles
@@ -43,7 +44,8 @@ DEFAULT_CORE_DIR = REPO_ROOT / "core"
 WEB_DIST = REPO_ROOT / "web" / "dist"
 PUBLIC_PATHS = frozenset({
     "/", "/login", "/login/", "/project", "/project/", "/jobs", "/jobs/",
-    "/media", "/media/", "/settings", "/settings/", "/api/health",
+    "/media", "/media/", "/settings", "/settings/", "/timeline", "/timeline/",
+    "/deliver", "/deliver/", "/generate", "/generate/", "/api/health",
     "/api/health/core", "/api/runtime", "/api/capabilities", "/favicon.ico",
     "/favicon.svg",
 })
@@ -62,6 +64,17 @@ class BrowserProjectCreateRequest(BaseModel):
     folder_id: str | None = Field(default=None, max_length=64)
     directory: str | None = Field(default=None, min_length=1, max_length=32767)
     copy_state: dict[str, Any] | None = None
+
+
+class ExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: str = Field(default="film", max_length=16)
+    quality: str = Field(default="review", max_length=32)
+    timeline_id: str | None = Field(default=None, max_length=120)
+    range: dict[str, Any] | None = None
+    folder: str | None = Field(default=None, max_length=4096)
+    subtitles: str = Field(default="files", max_length=16)
+    wait_ms: int = Field(default=20_000, ge=0, le=60_000)
 
 
 class CoreUnavailable(RuntimeError):
@@ -393,6 +406,239 @@ def create_app(
             return _error("invalid_project", "Invalid project ID", 422)
         return await enrich_feed(core, mcp_runtime, media_refs, project_id,
                                  limit=max(1, min(limit, 500)), kind=kind)
+
+    async def _project_folder(project_id: str) -> Path | None:
+        state = await mcp_runtime.call("project_state", {"project_ref": {"project_id": project_id}})
+        if not isinstance(state, dict) or not state.get("ok"):
+            return None
+        data = state.get("data")
+        folder = data.get("project_folder") if isinstance(data, dict) else None
+        if not isinstance(folder, str):
+            return None
+        path = Path(folder)
+        return path if path.is_dir() else None
+
+    @app.post("/api/projects/{project_id}/upload")
+    async def project_upload(
+        request: Request,
+        project_id: str,
+        file: UploadFile = File(...),
+        kind: str = Form("auto"),
+    ) -> Any:
+        if getattr(request.state, "cineo_auth", None) != "cookie":
+            return _error("artist_only", "Uploads are a browser action", 403)
+        if not re.fullmatch(r"prj_[0-9a-f]{32}", project_id):
+            return _error("invalid_project", "Invalid project ID", 422)
+        folder = await _project_folder(project_id)
+        if folder is None:
+            return _error("project_unavailable", "The project folder is unavailable", 404)
+        original = Path(file.filename or "upload")
+        suffix = original.suffix.lower()
+        if kind == "auto":
+            if suffix in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".tif", ".tiff"}:
+                kind = "image"
+            elif suffix in {".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi"}:
+                kind = "video"
+            elif suffix in {".wav", ".mp3", ".flac", ".opus", ".ogg", ".m4a", ".aac"}:
+                kind = "audio"
+            else:
+                return _error("unsupported_upload", "Use a picture, clip or sound file", 415)
+        if kind not in ("image", "video", "audio"):
+            return _error("unsupported_upload", "kind must be image, video or audio", 415)
+        safe = re.sub(r"[^A-Za-z0-9._ -]+", "_", original.stem).strip(" ._-")[:100] or "upload"
+        target_dir = folder / "media" / "uploads"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / f"{safe}{suffix}"
+        counter = 1
+        while target.exists():
+            target = target_dir / f"{safe}-{counter}{suffix}"
+            counter += 1
+        total = 0
+        try:
+            with target.open("wb") as handle:
+                while True:
+                    chunk = await file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > 2 * 1024 * 1024 * 1024:
+                        handle.close()
+                        target.unlink(missing_ok=True)
+                        return _error("upload_too_large", "Uploads are limited to 2 GB", 413)
+                    handle.write(chunk)
+        finally:
+            await file.close()
+        if total == 0:
+            target.unlink(missing_ok=True)
+            return _error("empty_upload", "The file is empty", 422)
+        roots = [str(folder)]
+        if kind == "image":
+            operation_id = "imgop_" + uuid.uuid4().hex
+            result = await mcp_runtime.call("image_import", {
+                "schema": "studio.image-import-request/1",
+                "owner_scope": f"film_owner:{project_id}",
+                "operation_id": operation_id,
+                "path": str(target),
+                "approved_roots": roots,
+                "project_ref": {"project_id": project_id},
+            })
+            return {"ok": bool(result.get("ok")), "kind": kind, "name": target.name,
+                    "size": total, "result": result}
+        tool = "timeline_footage_add" if kind == "video" else "timeline_audio_add"
+        result = await mcp_runtime.call(tool, {
+            "project_ref": {"project_id": project_id},
+            "paths": [str(target)],
+        })
+        ref = media_refs.put({"kind": "file", "path": str(target), "media_kind": kind, "roots": roots})
+        return {
+            "ok": bool(result.get("ok")),
+            "kind": kind,
+            "name": target.name,
+            "size": total,
+            "stream_url": f"/media/stream?ref={ref}",
+            "thumb_url": f"/media/thumb?ref={ref}",
+            "result": result,
+        }
+
+    @app.get("/api/projects/{project_id}/uploads")
+    async def project_uploads(project_id: str) -> Any:
+        if not re.fullmatch(r"prj_[0-9a-f]{32}", project_id):
+            return _error("invalid_project", "Invalid project ID", 422)
+        folder = await _project_folder(project_id)
+        if folder is None:
+            return _error("project_unavailable", "The project folder is unavailable", 404)
+        root = folder / "media" / "uploads"
+        items = []
+        if root.is_dir():
+            for path in sorted(root.iterdir(), key=lambda item: item.stat().st_mtime, reverse=True):
+                if not path.is_file() or path.suffix.lower() not in {
+                    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".tif", ".tiff",
+                    ".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi",
+                    ".wav", ".mp3", ".flac", ".opus", ".ogg", ".m4a", ".aac",
+                }:
+                    continue
+                suffix = path.suffix.lower()
+                kind = ("image" if suffix in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".tif", ".tiff"}
+                        else "video" if suffix in {".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi"}
+                        else "audio")
+                ref = media_refs.put({"kind": "file", "path": str(path), "media_kind": kind, "roots": [str(folder)]})
+                items.append({
+                    "name": path.name, "kind": kind, "size": path.stat().st_size,
+                    "stream_url": f"/media/stream?ref={ref}",
+                    "thumb_url": f"/media/thumb?ref={ref}",
+                })
+        return {"ok": True, "items": items}
+
+    async def _export_detail(project_id: str, job_id: str) -> dict[str, Any] | None:
+        answer = await mcp_runtime.call("timeline_export_status", {"job_id": job_id, "wait_ms": 0})
+        if not isinstance(answer, dict) or not answer.get("ok"):
+            return None
+        return answer.get("data") if isinstance(answer.get("data"), dict) else None
+
+    async def _export_payload(project_id: str, job: dict[str, Any]) -> dict[str, Any]:
+        job_id = job.get("job_id") if isinstance(job.get("job_id"), str) else None
+        if not job_id:
+            return job
+        detail = await _export_detail(project_id, job_id)
+        if not detail:
+            return job
+        folder = detail.get("result", {}).get("folder") if isinstance(detail.get("result"), dict) else None
+        if not isinstance(folder, str) and isinstance(detail.get("folder"), str):
+            folder = detail["folder"]
+        files = detail.get("result", {}).get("files") if isinstance(detail.get("result"), dict) else None
+        if not isinstance(files, dict) and isinstance(detail.get("files"), dict):
+            files = detail["files"]
+        download = []
+        if isinstance(files, dict):
+            for key, filename in files.items():
+                if isinstance(key, str) and isinstance(filename, str):
+                    download.append({
+                        "name": filename,
+                        "key": key,
+                        "url": f"/api/projects/{project_id}/exports/{job_id}/file/{key}",
+                    })
+        return {
+            "job_id": job_id,
+            "kind": detail.get("kind") or job.get("kind"),
+            "state": detail.get("state") or job.get("state"),
+            "progress": detail.get("progress") or job.get("progress"),
+            "folder": folder,
+            "files": download,
+            "number": detail.get("number") or job.get("number"),
+            "elapsed_ms": detail.get("elapsed_ms"),
+        }
+
+    @app.post("/api/projects/{project_id}/export")
+    async def project_export(request: Request, project_id: str, body: ExportRequest) -> Any:
+        if not re.fullmatch(r"prj_[0-9a-f]{32}", project_id):
+            return _error("invalid_project", "Invalid project ID", 422)
+        args: dict[str, Any] = {
+            "project_id": project_id,
+            "kind": body.kind,
+            "quality": body.quality,
+            "subtitles": body.subtitles,
+            "wait_ms": body.wait_ms,
+        }
+        if body.timeline_id:
+            args["timeline_id"] = body.timeline_id
+        if body.range is not None:
+            args["range"] = body.range
+        if body.folder is not None:
+            args["folder"] = body.folder
+        result = await mcp_runtime.call("export", args)
+        if not isinstance(result, dict):
+            return _error("export_failed", "The export did not answer", 500)
+        if result.get("ok") and isinstance(result.get("job_id"), str):
+            result = await _export_payload(project_id, result)
+        return result
+
+    @app.get("/api/projects/{project_id}/exports")
+    async def project_exports(project_id: str) -> Any:
+        if not re.fullmatch(r"prj_[0-9a-f]{32}", project_id):
+            return _error("invalid_project", "Invalid project ID", 422)
+        answer = await mcp_runtime.call("timeline_export_queue", {
+            "project_ref": {"project_id": project_id}, "action": "list",
+        })
+        if not isinstance(answer, dict) or not answer.get("ok"):
+            return answer
+        data = answer.get("data") or {}
+        jobs = data.get("jobs") if isinstance(data, dict) else []
+        payload = []
+        for job in jobs if isinstance(jobs, list) else []:
+            if isinstance(job, dict):
+                payload.append(await _export_payload(project_id, job))
+        return {"ok": True, "jobs": payload}
+
+    @app.get("/api/projects/{project_id}/exports/{job_id}/file/{name}")
+    async def project_export_file(project_id: str, job_id: str, name: str) -> Any:
+        if not re.fullmatch(r"prj_[0-9a-f]{32}", project_id) or not re.fullmatch(r"tlexp_[0-9a-f]{32}", job_id):
+            return _error("invalid_export", "Invalid export", 422)
+        folder = await _project_folder(project_id)
+        if folder is None:
+            return _error("project_unavailable", "The project folder is unavailable", 404)
+        detail = await _export_detail(project_id, job_id)
+        if not detail:
+            return _error("export_not_found", "That export was not found", 404)
+        files = detail.get("result", {}).get("files") if isinstance(detail.get("result"), dict) else None
+        if not isinstance(files, dict):
+            files = detail.get("files") if isinstance(detail.get("files"), dict) else {}
+        filename = files.get(name)
+        if not isinstance(filename, str) or Path(filename).name != filename:
+            return _error("export_not_found", "That export file was not found", 404)
+        export_folder = detail.get("result", {}).get("folder") if isinstance(detail.get("result"), dict) else None
+        if not isinstance(export_folder, str):
+            export_folder = detail.get("folder") if isinstance(detail.get("folder"), str) else None
+        if not export_folder:
+            return _error("export_not_ready", "The export has no folder yet", 409)
+        base = Path(export_folder)
+        target = (base / filename).resolve() if base.is_absolute() else (folder / base / filename).resolve()
+        try:
+            target.relative_to(folder.resolve())
+        except ValueError:
+            return _error("export_not_found", "That export file was not found", 404)
+        if not target.is_file():
+            return _error("export_not_found", "That export file was not found", 404)
+        return FileResponse(target, filename=filename)
 
     @app.get("/", response_class=HTMLResponse)
     async def index(request: Request) -> Any:

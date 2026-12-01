@@ -1,0 +1,60 @@
+---
+import Shell from "../layouts/Shell.astro";
+---
+
+<Shell title="Deliver" active="deliver">
+  <section class="space-y-6">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="text-xs uppercase tracking-[0.18em] text-muted">Export</p>
+        <h1 class="mt-1 text-2xl font-semibold tracking-tight">Deliver</h1>
+        <p id="deliver-subtitle" class="mt-1 text-sm text-muted">Export the active cut and download the package.</p>
+      </div>
+      <button id="refresh-deliver" class="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:border-accent/60 hover:text-ink">
+        Refresh
+      </button>
+    </div>
+
+    <form id="export-form" class="flex flex-wrap items-end gap-3 rounded-xl border border-line bg-surface-raised p-4">
+      <label class="block text-xs text-muted">Format
+        <select id="export-kind" class="mt-1 rounded-lg border border-line bg-surface px-3 py-2 text-sm">
+          <option value="film">Film · MP4</option>
+          <option value="fcpxml">FCPXML 1.9</option>
+          <option value="fcp7">FCP7 XML</option>
+          <option value="otio">OpenTimelineIO</option>
+          <option value="edl">EDL</option>
+        </select>
+      </label>
+      <label class="block text-xs text-muted">Quality
+        <select id="export-quality" class="mt-1 rounded-lg border border-line bg-surface px-3 py-2 text-sm">
+          <option value="review">Review</option>
+          <option value="lossless">Lossless</option>
+          <option value="prores_proxy">ProRes Proxy</option>
+          <option value="prores_lt">ProRes LT</option>
+          <option value="prores_422">ProRes 422</option>
+          <option value="prores_422hq">ProRes 422 HQ</option>
+        </select>
+      </label>
+      <button id="export-button" type="submit" class="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-surface hover:opacity-90 disabled:opacity-50">
+        Export cut
+      </button>
+      <span id="export-status" class="text-xs text-muted"></span>
+    </form>
+
+    <div class="rounded-xl border border-line bg-surface-raised p-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-medium">Exports</h2>
+        <span id="export-count" class="font-mono text-xs text-muted"></span>
+      </div>
+      <div id="export-list" class="mt-3 space-y-2">
+        <p class="text-sm text-muted">Loading exports…</p>
+      </div>
+    </div>
+    <div id="deliver-empty" class="hidden"></div>
+  </section>
+</Shell>
+
+<script>
+  import { initDeliver } from "../scripts/deliver";
+  initDeliver();
+</script>

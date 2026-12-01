@@ -7,30 +7,27 @@ This repository is a hard fork. The upstream core lives in `core/` as a
 documented snapshot; see `UPSTREAM.md` for the exact mapping. It is a derivative
 work under the upstream MIT license.
 
-## Phase 2 status
+## Phase 3 status
 
 Done and verified:
 
-- Astro control room (Projects, project brief, Jobs, Media, Settings, Sign in)
-  with Tailwind 4 and vanilla TypeScript, built by Bun.
-- Projects can be created inside approved folders; folder add/remove is a
-  browser action in Settings.
-- Project brief shows project state, read-only script scenes, jobs and media.
-- Jobs page shows live state counts and progress.
-- Media page filters by kind and plays pictures, clips and sounds in-page.
-- `/media/stream` supports HTTP Range and HEAD; `/media/thumb` serves cached
-  thumbnails.
-- `/events` SSE carries the core `jobs.changed`, `media.changed`,
-  `project.changed`, `script.changed`, `timeline.changed` and `shoot.changed`
-  events; the client falls back to 5-second polling.
-- Static `web/dist` is served by FastAPI; assets are public, APIs stay behind
-  the session cookie or bearer token.
-- Phase 1 MCP remains: 201 route tools, 7 composites, resources, skills, and
-  OpenCode config.
+- Generate page with catalog-driven image controls and video target controls.
+  Image submit, poll, publication and media display are verified against the
+  local Qwen-Image 2.1 workflow.
+- Project brief scene editing uses the script revision guard.
+- Read-only Timeline page shows cuts, tracks, items, rates and lengths.
+- Deliver page exports film/FCPXML/FCP7/OTIO/EDL and downloads the package files.
+- Project uploads accept pictures, clips and sounds; images are imported into the
+  project and clips/sounds are staged in the timeline. Uploaded H.264/AAC video
+  plays in the browser with Range seeking.
+- `cineo_standalone` caller principal accepts the verified browser session and
+  MCP agent calls for the Image/Film routes.
+- Committed Playwright smoke test covers the browser pages.
+- Phase 2 remains: projects, approved folders, jobs, media, settings, SSE,
+  thumbnails and Range streaming.
 
-Not in Phase 2: general generation forms, full script editing, timeline editing,
-deliver/QC screens, uploads, and the standalone caller principal. Those are later
-phases in `docs/cineo-local-plan-astro.md`.
+Not in Phase 3: timeline editing, audio mixing, previz, and the full Fountain
+editor. The local video targets need their model files; the image path is ready.
 
 ## Run
 

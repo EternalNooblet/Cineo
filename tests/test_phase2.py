@@ -136,6 +136,9 @@ def test_static_pages_are_served(client):
         "/jobs/": "Jobs",
         "/media/": "Media",
         "/settings/": "Settings",
+        "/timeline/": "Timeline",
+        "/deliver/": "Deliver",
+        "/generate/": "Generate",
         "/login/": "Sign in",
     }
     for path, title in pages.items():
