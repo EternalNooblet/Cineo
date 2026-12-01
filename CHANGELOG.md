@@ -4,6 +4,26 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.0] - 2026-12-01
+
+### Added
+
+- Rust shot-plan read/write: per-shot details, pictures, elements, camera,
+  picture/element ops, board order, vocabulary and expected-revision conflicts.
+- Rust previz read/block: starting sets by heading, figures for scene people,
+  a camera per unblocked shot, scene proposals and the shared shot-plan
+  revision.
+- The sample now seeds its six shot records, storyboard pictures and previz
+  scenes/cameras; `shots`, `storyboard` and `previz_cameras` report 6.
+- Tests cover plan read/write, board order, stale writes, camera clearing,
+  previz blocking and the sample's seeded planning documents.
+
+### Notes
+
+- The previz block is a working subset: kit props from action, element
+  resolution and the full undo/review workflow are not ported. Previz camera,
+  figure, write and review routes still proxy, as do elements.
+
 ## [0.20.0] - 2026-12-01
 
 ### Added

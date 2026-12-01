@@ -315,6 +315,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             "/projects/image-producer/picture",
             post(projects_image_picture),
         )
+        .route("/projects/shot-plan/read", post(projects_shot_plan_read))
+        .route("/projects/shot-plan/write", post(projects_shot_plan_write))
+        .route("/projects/previz/read", post(projects_previz_read))
+        .route("/projects/previz/block", post(projects_previz_block))
         .route("/projects/timeline/read", post(projects_timeline_read))
         .route("/projects/timeline/write", post(projects_timeline_write))
         .route("/projects/timeline/apply", post(projects_timeline_apply))
@@ -2130,6 +2134,323 @@ async fn media_thumb(
         "media_not_found",
         "That thumbnail is not available",
     )
+}
+
+static PLANNING_LOCK: Mutex<()> = Mutex::new(());
+
+fn planning_directory(
+    state: &AppState,
+    reference: &ProjectReferenceBody,
+) -> Result<PathBuf, cineo_store::project::ProjectError> {
+    if !valid_project_id(&reference.project_id) {
+        return Err(cineo_store::project::ProjectError {
+            code: "project_not_found".to_string(),
+            message: "Project not found".to_string(),
+        });
+    }
+    let directory = match reference
+        .directory
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    {
+        Some(directory) => PathBuf::from(directory),
+        None => cineo_store::project::find_recent(&state.layout.home, &reference.project_id)?,
+    };
+    cineo_store::project::read_project(&directory, Some(&reference.project_id))?;
+    std::fs::canonicalize(directory).map_err(|_| cineo_store::project::ProjectError {
+        code: "project_unavailable".to_string(),
+        message: "The project folder is unavailable".to_string(),
+    })
+}
+
+fn load_planning(
+    directory: &Path,
+    file: &str,
+    empty: Value,
+    schema: &str,
+) -> Result<Value, String> {
+    let path = directory.join("state").join(file);
+    if !path.is_file() {
+        return Ok(empty);
+    }
+    let raw = std::fs::read_to_string(&path).map_err(|_| "planning_unavailable".to_string())?;
+    let value: Value =
+        serde_json::from_str(&raw).map_err(|_| "planning_unavailable".to_string())?;
+    if value.get("schema").and_then(Value::as_str) != Some(schema) {
+        return Err("planning_unavailable".to_string());
+    }
+    Ok(value)
+}
+
+fn save_planning(directory: &Path, file: &str, document: &Value) -> Result<(), String> {
+    let path = directory.join("state").join(file);
+    let bytes = serde_json::to_vec(document).map_err(|_| "planning_unavailable".to_string())?;
+    cineo_store::atomic_write(&path, &bytes, 0o600).map_err(|_| "planning_unavailable".to_string())
+}
+
+fn planning_error(code: &str, message: &str) -> Response {
+    Json(json!({"ok": false, "reason_code": code, "message": message})).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShotPlanReadBody {
+    project_ref: ProjectReferenceBody,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShotPlanWriteBody {
+    project_ref: ProjectReferenceBody,
+    expected_revision: u64,
+    #[serde(default)]
+    changes: Vec<Value>,
+    #[serde(default)]
+    board: Option<Value>,
+}
+
+async fn projects_shot_plan_read(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ShotPlanReadBody>,
+) -> Response {
+    let directory = match planning_directory(&state, &body.project_ref) {
+        Ok(directory) => directory,
+        Err(error) => return planning_error(&error.code, &error.message),
+    };
+    let document = match load_planning(
+        &directory,
+        "shot-plan.json",
+        cineo_plan::empty_shot_plan(),
+        "studio.shot-plan/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The plan is unavailable."),
+    };
+    let public = cineo_plan::public_shot_plan(&document);
+    Json(json!({
+        "ok": true,
+        "reason_code": null,
+        "message": null,
+        "migrated": 0,
+        "schema": public["schema"],
+        "revision": public["revision"],
+        "shots": public["shots"],
+        "board_order": public["board_order"],
+        "vocabulary": public["vocabulary"]
+    }))
+    .into_response()
+}
+
+async fn projects_shot_plan_write(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ShotPlanWriteBody>,
+) -> Response {
+    if body.changes.len() > 500 {
+        return planning_error("plan_invalid", "Too many changes.");
+    }
+    let directory = match planning_directory(&state, &body.project_ref) {
+        Ok(directory) => directory,
+        Err(error) => return planning_error(&error.code, &error.message),
+    };
+    let _guard = PLANNING_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut document = match load_planning(
+        &directory,
+        "shot-plan.json",
+        cineo_plan::empty_shot_plan(),
+        "studio.shot-plan/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The plan is unavailable."),
+    };
+    let revision = document
+        .get("revision")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if revision != body.expected_revision {
+        return Json(json!({
+            "ok": false,
+            "reason_code": "plan_conflict",
+            "message": "The plan changed meanwhile.",
+            "revision": revision
+        }))
+        .into_response();
+    }
+    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let touched = match cineo_plan::apply_shot_plan(
+        &mut document,
+        &body.changes,
+        body.board.as_ref(),
+        "artist",
+        &at,
+    ) {
+        Ok(touched) => touched,
+        Err(error) => return planning_error(&error.code, &error.message),
+    };
+    document["revision"] = Value::from(revision + 1);
+    if let Err(code) = save_planning(&directory, "shot-plan.json", &document) {
+        return planning_error(&code, "The plan could not be saved.");
+    }
+    let public = cineo_plan::public_shot_plan(&document);
+    Json(json!({
+        "ok": true,
+        "reason_code": null,
+        "message": null,
+        "touched": touched,
+        "schema": public["schema"],
+        "revision": public["revision"],
+        "shots": public["shots"],
+        "board_order": public["board_order"],
+        "vocabulary": public["vocabulary"]
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrevizReadBody {
+    project_ref: ProjectReferenceBody,
+    #[serde(default)]
+    scene: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrevizBlockBody {
+    project_ref: ProjectReferenceBody,
+    scene: String,
+}
+
+async fn projects_previz_read(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<PrevizReadBody>,
+) -> Response {
+    let directory = match planning_directory(&state, &body.project_ref) {
+        Ok(directory) => directory,
+        Err(error) => return planning_error(&error.code, &error.message),
+    };
+    let previz = match load_planning(
+        &directory,
+        "previz.json",
+        cineo_plan::empty_previz(),
+        "studio.previz/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The previz set is unavailable."),
+    };
+    let plan = match load_planning(
+        &directory,
+        "shot-plan.json",
+        cineo_plan::empty_shot_plan(),
+        "studio.shot-plan/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The plan is unavailable."),
+    };
+    let public = cineo_plan::public_previz(&previz, body.scene.as_deref());
+    let cameras = cineo_plan::cameras_public(&plan);
+    Json(json!({
+        "ok": true,
+        "reason_code": null,
+        "message": null,
+        "schema": public["schema"],
+        "revision": public["revision"],
+        "scenes": public["scenes"],
+        "proposals": public["proposals"],
+        "conventions": public["conventions"],
+        "cameras": cameras,
+        "shot_plan_revision": plan.get("revision").and_then(Value::as_u64).unwrap_or(0)
+    }))
+    .into_response()
+}
+
+async fn projects_previz_block(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<PrevizBlockBody>,
+) -> Response {
+    if body.scene.len() != 10
+        || !body.scene.starts_with("s-")
+        || !body.scene[2..].bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return planning_error("scene_invalid", "A scene id is s-<8 hex>.");
+    }
+    let directory = match planning_directory(&state, &body.project_ref) {
+        Ok(directory) => directory,
+        Err(error) => return planning_error(&error.code, &error.message),
+    };
+    let _guard = PLANNING_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let script = match cineo_store::project::read_script(
+        &state.layout.home,
+        &body.project_ref.project_id,
+        Some(directory.to_string_lossy().as_ref()),
+        "structured",
+    ) {
+        Ok(script) if script.get("exists").and_then(Value::as_bool) == Some(true) => script,
+        _ => return planning_error("script_missing", "The project has no script yet."),
+    };
+    let script_state = script.get("state").cloned().unwrap_or(Value::Null);
+    let mut previz = match load_planning(
+        &directory,
+        "previz.json",
+        cineo_plan::empty_previz(),
+        "studio.previz/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The previz set is unavailable."),
+    };
+    let mut plan = match load_planning(
+        &directory,
+        "shot-plan.json",
+        cineo_plan::empty_shot_plan(),
+        "studio.shot-plan/1",
+    ) {
+        Ok(document) => document,
+        Err(code) => return planning_error(&code, "The plan is unavailable."),
+    };
+    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let cameras = match cineo_plan::block_scene(
+        &mut previz,
+        &mut plan,
+        &body.scene,
+        &script_state,
+        "artist",
+        &at,
+    ) {
+        Ok(cameras) => cameras,
+        Err(error) => return planning_error(&error.code, &error.message),
+    };
+    if let Err(code) = save_planning(&directory, "shot-plan.json", &plan) {
+        return planning_error(&code, "The plan could not be saved.");
+    }
+    if let Err(code) = save_planning(&directory, "previz.json", &previz) {
+        return planning_error(&code, "The previz set could not be saved.");
+    }
+    let public = cineo_plan::public_previz(&previz, Some(&body.scene));
+    let proposal = previz
+        .get("proposals")
+        .and_then(Value::as_array)
+        .and_then(|proposals| proposals.last())
+        .and_then(|proposal| proposal.get("id"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    Json(json!({
+        "ok": true,
+        "reason_code": null,
+        "message": null,
+        "schema": public["schema"],
+        "revision": public["revision"],
+        "scenes": public["scenes"],
+        "proposals": public["proposals"],
+        "conventions": public["conventions"],
+        "cameras": cineo_plan::cameras_public(&plan),
+        "shot_plan_revision": plan.get("revision").and_then(Value::as_u64).unwrap_or(0),
+        "proposal": proposal,
+        "cameras_added": cameras
+    }))
+    .into_response()
 }
 
 #[derive(Debug, Deserialize)]

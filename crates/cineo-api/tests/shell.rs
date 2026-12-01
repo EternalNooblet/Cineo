@@ -973,6 +973,8 @@ async fn sample_open_builds_a_project_with_script_timeline_and_music() {
     assert_eq!(value["sample"]["music"], 1);
     assert_eq!(value["sample"]["timeline_revision"], 2);
     assert_eq!(value["sample"]["storyboard"], 6);
+    assert_eq!(value["sample"]["shots"], 6);
+    assert_eq!(value["sample"]["previz_cameras"], 6);
     let project_id = value["project"]["project_id"].as_str().unwrap();
 
     let target = parent.path().join("Sample film");
@@ -1849,4 +1851,262 @@ async fn media_feed_lists_generated_images_and_take_ledgers() {
         scratch["items"][format!("file:{}", "a".repeat(64))]["tags"][0],
         "harbour light"
     );
+}
+
+#[tokio::test]
+async fn shot_plan_and_previz_block_round_trip() {
+    let home = tempfile::tempdir().unwrap();
+    let parent = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let bootstrap = state.auth.new_bootstrap();
+    let app = build_app(state.clone());
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/auth/bootstrap?token={bootstrap}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/sample/open")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"parent": parent.path()}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let sample: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let project_id = sample["project"]["project_id"].as_str().unwrap();
+
+    let script = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/script/read")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "view": "structured"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = script.into_body().collect().await.unwrap().to_bytes();
+    let script: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let scene_id = script["state"]["order"][0].as_str().unwrap().to_string();
+    let scene_shots: Vec<String> = script["state"]["scenes"][&scene_id]["shots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|value| value.as_str().map(ToString::to_string))
+        .collect();
+    let first_shot = scene_shots[0].clone();
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/shot-plan/read")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"project_ref": {"project_id": project_id}}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let plan: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(plan["ok"], true);
+    assert_eq!(plan["revision"], 4);
+    assert_eq!(plan["shots"].as_object().unwrap().len(), 6);
+    assert_eq!(plan["shots"][&first_shot]["details"]["size"], "EWS");
+    assert!(plan["shots"][&first_shot]["camera"].is_object());
+    assert!(plan["vocabulary"]["size"].as_array().unwrap().len() >= 10);
+
+    let picture = plan["shots"][&first_shot]["pictures"][0].clone();
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/shot-plan/write")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "expected_revision": 4,
+                        "changes": [{
+                            "shot": first_shot,
+                            "details": {"notes": "A note"},
+                            "pictures": [picture]
+                        }],
+                        "board": {"scene": scene_id, "order": [first_shot]}
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let written: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(written["ok"], true);
+    assert_eq!(written["revision"], 5);
+    assert_eq!(written["touched"], serde_json::json!([first_shot]));
+    assert_eq!(written["shots"][&first_shot]["details"]["notes"], "A note");
+    assert_eq!(
+        written["board_order"][&scene_id],
+        serde_json::json!([first_shot])
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/shot-plan/write")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "expected_revision": 4,
+                        "changes": [{"shot": first_shot, "details": {"notes": "stale"}}]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let stale: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(stale["ok"], false);
+    assert_eq!(stale["reason_code"], "plan_conflict");
+    assert_eq!(stale["revision"], 5);
+
+    let clear: Vec<serde_json::Value> = scene_shots
+        .iter()
+        .map(|shot| serde_json::json!({"shot": shot, "camera": null}))
+        .collect();
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/shot-plan/write")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "expected_revision": 5,
+                        "changes": clear
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let cleared: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(cleared["ok"], true);
+    assert_eq!(cleared["revision"], 6);
+    for shot in &scene_shots {
+        assert!(cleared["shots"][shot]["camera"].is_null());
+    }
+
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/previz/block")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "scene": scene_id
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let blocked: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(blocked["ok"], true);
+    assert_eq!(
+        blocked["cameras_added"].as_array().unwrap().len(),
+        scene_shots.len()
+    );
+    assert_eq!(blocked["shot_plan_revision"], 7);
+    let figures = blocked["scenes"][&scene_id]["figures"].as_array().unwrap();
+    assert!(figures.iter().any(|figure| figure["name"] == "INES"));
+    assert!(figures.iter().any(|figure| figure["name"] == "FERRYMAN"));
+    assert!(figures
+        .iter()
+        .all(|figure| !figure["name"].as_str().unwrap().starts_with("ON THE")));
+    let ines = figures
+        .iter()
+        .find(|figure| figure["name"] == "INES")
+        .unwrap();
+    assert_eq!(ines["pose"], "sit");
+    let ferryman = figures
+        .iter()
+        .find(|figure| figure["name"] == "FERRYMAN")
+        .unwrap();
+    assert_eq!(ferryman["pose"], "coil");
+    assert!(blocked["cameras"][&first_shot].is_object());
+    assert!(blocked["cameras"][&first_shot]["height_m"].is_number());
+
+    let response = app
+        .oneshot(
+            request("POST", "/api/projects/previz/read")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "scene": scene_id
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let read: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(read["ok"], true);
+    assert_eq!(read["scenes"].as_object().unwrap().len(), 1);
+    assert_eq!(read["shot_plan_revision"], 7);
+    assert!(read["cameras"][&first_shot].is_object());
 }

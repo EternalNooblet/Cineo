@@ -900,6 +900,7 @@ fn build_sample(
         music = Some((frames, sample_rate, channels, digest));
     }
     let mut storyboard = 0_usize;
+    let mut picture_jobs: Vec<Option<String>> = vec![None; shots.len()];
     for (index, shot) in shots.iter().enumerate() {
         let rel = shot.get("picture").and_then(Value::as_str).unwrap_or("");
         if rel.is_empty() {
@@ -921,18 +922,20 @@ fn build_sample(
             .file_name()
             .and_then(|value| value.to_str())
             .unwrap_or(rel);
-        if cineo_media::import_image(
+        match cineo_media::import_image(
             home,
             &format!("film_owner:{project_id}"),
             &operation_id,
             &data,
             file_name,
-        )
-        .is_ok()
-        {
-            storyboard += 1;
-        } else {
-            let _ = copy_sample_file(source, target, rel);
+        ) {
+            Ok((job, _)) => {
+                picture_jobs[index] = Some(job.image_producer_job_id);
+                storyboard += 1;
+            }
+            Err(_) => {
+                let _ = copy_sample_file(source, target, rel);
+            }
         }
     }
     let mut state = cineo_timeline::default_state();
@@ -984,6 +987,97 @@ fn build_sample(
             .and_then(Value::as_u64)
             .unwrap_or(revision + 1);
     }
+    let script = read_script(home, &project_id, Some(directory), "structured")?;
+    let script_state = script.get("state").cloned().unwrap_or(Value::Null);
+    let mut changes = Vec::new();
+    let mut manifest_index = 0_usize;
+    for scene_id in script_state
+        .get("order")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        let shots_in_scene = script_state
+            .get("scenes")
+            .and_then(|value| value.get(scene_id))
+            .and_then(|value| value.get("shots"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for shot_id in shots_in_scene.iter().filter_map(Value::as_str) {
+            let shot = shots.get(manifest_index);
+            let mut change = json!({
+                "shot": shot_id,
+                "details": shot
+                    .and_then(|value| value.get("details"))
+                    .cloned()
+                    .unwrap_or_else(|| json!({})),
+                "pictures": []
+            });
+            if let Some(job_id) = picture_jobs.get(manifest_index).and_then(Option::as_deref) {
+                change["pictures"] = json!([{"item": job_id, "role": "storyboard"}]);
+            }
+            changes.push(change);
+            manifest_index += 1;
+        }
+    }
+    let mut plan = cineo_plan::empty_shot_plan();
+    let at = next_timestamp("");
+    cineo_plan::apply_shot_plan(&mut plan, &changes, None, "artist", &at)
+        .map_err(|error| ProjectError::new(&error.code, &error.message))?;
+    plan["revision"] = Value::from(1);
+    let mut previz = cineo_plan::empty_previz();
+    let mut previz_cameras = 0_usize;
+    for scene_id in script_state
+        .get("order")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        let cameras = cineo_plan::block_scene(
+            &mut previz,
+            &mut plan,
+            scene_id,
+            &script_state,
+            "artist",
+            &at,
+        )
+        .map_err(|error| ProjectError::new(&error.code, &error.message))?;
+        previz_cameras += cameras.len();
+    }
+    if previz
+        .get("proposals")
+        .and_then(Value::as_array)
+        .is_some_and(|proposals| !proposals.is_empty())
+    {
+        if let Some(proposals) = previz.get_mut("proposals").and_then(Value::as_array_mut) {
+            for proposal in proposals {
+                if proposal.get("state").and_then(Value::as_str) == Some("open") {
+                    proposal["state"] = Value::String("accepted".to_string());
+                }
+            }
+        }
+        if let Some(revision) = previz.get("revision").and_then(Value::as_u64) {
+            previz["revision"] = Value::from(revision + 1);
+        }
+    }
+    let state_dir = target.join("state");
+    crate::atomic_write(
+        &state_dir.join("shot-plan.json"),
+        &serde_json::to_vec(&plan)
+            .map_err(|_| ProjectError::new("planning_unavailable", "The plan is invalid"))?,
+        0o600,
+    )
+    .map_err(|_| ProjectError::new("planning_unavailable", "The plan could not be saved"))?;
+    crate::atomic_write(
+        &state_dir.join("previz.json"),
+        &serde_json::to_vec(&previz)
+            .map_err(|_| ProjectError::new("planning_unavailable", "The plan is invalid"))?,
+        0o600,
+    )
+    .map_err(|_| ProjectError::new("planning_unavailable", "The plan could not be saved"))?;
     let current = read_project(target, Some(&project_id))?;
     let mut shoot = current.state;
     shoot["musicTrack"] = Value::String(music_rel.to_string());
@@ -1018,9 +1112,9 @@ fn build_sample(
             "clips": shots.len(),
             "music": if music_rel.is_empty() { 0 } else { 1 },
             "timeline_revision": revision,
-            "shots": 0,
+            "shots": changes.len(),
             "storyboard": storyboard,
-            "previz_cameras": 0
+            "previz_cameras": previz_cameras
         }
     }))
 }
