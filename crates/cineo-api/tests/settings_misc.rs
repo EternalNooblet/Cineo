@@ -681,3 +681,198 @@ async fn models_missing_reports_absent_and_wrong_hash_files() {
     let value = json_body(response).await;
     assert_eq!(value["error"]["code"], "invalid_request");
 }
+
+fn file_sha(path: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    let mut file = std::fs::File::open(path).unwrap();
+    let mut digest = Sha256::new();
+    std::io::copy(&mut file, &mut digest).unwrap();
+    hex::encode(digest.finalize())
+}
+
+#[tokio::test]
+async fn scene_analyse_map_and_camera_without_the_engine() {
+    let home = tempfile::tempdir().unwrap();
+    let projects = tempfile::tempdir().unwrap();
+    let folder = projects.path().join("Scene film");
+    std::fs::create_dir_all(&folder).unwrap();
+    let created = cineo_store::project::create_project_with_roots(
+        home.path(),
+        &folder,
+        "Scene film",
+        &[folder.to_string_lossy().to_string()],
+    )
+    .unwrap();
+    let project_id = created.project_id.clone();
+    let clip = folder.join("clip.mp4");
+    std::fs::write(&clip, b"not really a video").unwrap();
+    let sha = file_sha(&clip);
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/scene/analyse",
+            &json!({
+                "project_ref": {"project_id": project_id},
+                "path": clip.to_string_lossy(),
+                "media_id": format!("file:{sha}")
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json_body(response).await;
+    assert_eq!(value["state"], "done");
+    assert_eq!(value["job_id"], json!(null));
+    assert_eq!(value["map"]["engine"]["state"], "not_installed");
+    assert_eq!(value["map"]["engine"]["label"], "Not installed");
+    assert_eq!(value["map"]["source"]["media_id"], format!("file:{sha}"));
+    assert_eq!(value["map"]["clock"], json!(null));
+
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/scene/analyse",
+            &json!({"project_ref": {"project_id": project_id}}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json_body(response).await;
+    assert_eq!(value["error"]["code"], "invalid_request");
+
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/scene/analyse",
+            &json!({
+                "project_ref": {"project_id": project_id},
+                "path": clip.to_string_lossy(),
+                "media_id": format!("file:{}", "0".repeat(64))
+            }),
+        ))
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["error"]["code"], "media_mismatch");
+
+    let outside = projects.path().join("outside.mp4");
+    std::fs::write(&outside, b"outside").unwrap();
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/scene/analyse",
+            &json!({
+                "project_ref": {"project_id": project_id},
+                "path": outside.to_string_lossy()
+            }),
+        ))
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["error"]["code"], "file_outside_roots");
+
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/scene/map",
+            &json!({
+                "project_ref": {"project_id": project_id},
+                "path": clip.to_string_lossy()
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json_body(response).await;
+    assert_eq!(value["state"], "done");
+    assert_eq!(value["map"]["engine"]["state"], "not_installed");
+
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/scene/map",
+            &json!({"job_id": format!("scn_{}", "0".repeat(32))}),
+        ))
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["error"]["code"], "job_unknown");
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/scene/map")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["error"]["code"], "invalid_request");
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/scene/map?job_id=not-a-job")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["error"]["code"], "invalid_request");
+
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/scene/camera",
+            &json!({"path": clip.to_string_lossy(), "project_ref": {"project_id": project_id}, "approved_roots": [folder.to_string_lossy()]}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json_body(response).await;
+    assert_eq!(value["error"]["code"], "engine_missing");
+
+    let response = app
+        .clone()
+        .oneshot(post_request(
+            &cookie,
+            "/api/scene/camera",
+            &json!({"path": clip.to_string_lossy(), "take_id": "studio:abc"}),
+        ))
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["error"]["code"], "invalid_request");
+
+    let response = app
+        .oneshot(post_request(
+            &cookie,
+            "/api/scene/camera",
+            &json!({"path": outside.to_string_lossy(), "project_ref": {"project_id": project_id}, "approved_roots": [folder.to_string_lossy()]}),
+        ))
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["error"]["code"], "file_outside_roots");
+}

@@ -55,6 +55,7 @@ mod music;
 mod output_folder;
 mod recipe;
 mod review;
+mod scene;
 mod settings;
 mod sound_check;
 mod styles;
@@ -400,6 +401,9 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/settings/test", post(settings::test))
         .route("/models/catalog", post(models::catalog))
         .route("/models/missing", get(models::missing))
+        .route("/scene/analyse", post(scene::analyse))
+        .route("/scene/map", get(scene::map_get).post(scene::map_post))
+        .route("/scene/camera", post(scene::camera))
         .route("/music/range", post(music::write))
         .route("/music/range/read", post(music::read))
         .route("/generation/catalog", get(generation_catalog))
