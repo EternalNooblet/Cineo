@@ -430,3 +430,100 @@ async fn compose_validates_the_png_hash_and_source_before_the_engine() {
         "The composed picture request is invalid"
     );
 }
+
+#[tokio::test]
+async fn geometry_job_answers_unknown_not_ready_and_engine_down() {
+    let home = tempfile::tempdir().unwrap();
+    let (_folder, owner_scope, job) = setup(home.path());
+    closed_engine(home.path());
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let uri = "/api/image/geometry-job";
+
+    let response = post(
+        &app,
+        &cookie,
+        uri,
+        json!({
+            "schema": "studio.image-geometry-job/1",
+            "owner_scope": owner_scope,
+            "picture": {"image_producer_job_id": "imgjob_00000000000000000000000000000000"}
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let value = body(response).await;
+    assert_eq!(value["error"]["code"], "job_unknown");
+
+    let response = post(
+        &app,
+        &cookie,
+        uri,
+        json!({
+            "schema": "studio.image-geometry-job/1",
+            "owner_scope": owner_scope,
+            "picture": {"image_producer_job_id": job.image_producer_job_id},
+            "wait_ms": 5000,
+            "profile": "ignored"
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = body(response).await;
+    assert_eq!(value["schema"], "studio.image-geometry-job/1");
+    assert_eq!(value["owner_scope"], owner_scope);
+    assert_eq!(value["image_producer_job_id"], job.image_producer_job_id);
+    assert_eq!(value["picture"]["sha256"], job.picture_sha256);
+    assert_eq!(value["picture"]["width"], 32);
+    assert_eq!(value["picture"]["height"], 32);
+    assert_eq!(value["state"], "failed");
+    assert_eq!(value["prompt_id"], serde_json::Value::Null);
+    assert_eq!(value["error"]["code"], "comfyui_unreachable");
+    assert_eq!(value["error"]["message"], "ComfyUI is not running.");
+
+    let queued = cineo_generation::submit_image_job(
+        home.path(),
+        &cineo_generation::ImageSubmit {
+            owner_scope: owner_scope.clone(),
+            operation_id: "imgop_cccccccccccccccccccccccccccccccc".to_string(),
+            prompt: "queued".to_string(),
+            seed: 1,
+            width: 32,
+            height: 32,
+            provider_prompt_id: "prompt-queued".to_string(),
+        },
+    )
+    .unwrap();
+    let response = post(
+        &app,
+        &cookie,
+        uri,
+        json!({
+            "schema": "studio.image-geometry-job/1",
+            "owner_scope": owner_scope,
+            "picture": {"image_producer_job_id": queued["image_producer_job_id"]}
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = body(response).await;
+    assert_eq!(value["error"]["code"], "picture_not_ready");
+    assert_eq!(value["error"]["message"], "The picture is not ready yet");
+
+    let response = post(
+        &app,
+        &cookie,
+        uri,
+        json!({
+            "schema": "studio.image-geometry-job/1",
+            "owner_scope": owner_scope,
+            "picture": {"image_producer_job_id": job.image_producer_job_id},
+            "wait_ms": 20_001
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let value = body(response).await;
+    assert_eq!(value["error"]["code"], "invalid_geometry_request");
+}

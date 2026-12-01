@@ -39,6 +39,7 @@ mod image_box;
 mod image_catalog;
 mod image_compose;
 mod image_edit_source;
+mod image_geometry;
 mod image_loras;
 mod image_mask_caps;
 mod image_mask_jobs;
@@ -444,6 +445,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             "/image/compose",
             post(image_compose::submit).layer(DefaultBodyLimit::max(100 * 1024 * 1024)),
         )
+        .route("/image/geometry-job", post(image_geometry::job))
         .route(
             "/image/mask-capabilities",
             get(image_mask_caps::capabilities),
