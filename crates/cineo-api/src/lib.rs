@@ -50,6 +50,7 @@ mod media_thumb;
 mod media_trim;
 mod misc;
 mod music;
+mod music_cache;
 mod output_folder;
 mod recipe;
 mod review;
@@ -389,6 +390,12 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/recipe/read", post(recipe::read))
         .route("/music/range", post(music::write))
         .route("/music/range/read", post(music::read))
+        .route("/music/peaks", post(music::peaks))
+        .route("/music/open", post(music::open))
+        .route("/music/analyze", post(music::analyze))
+        .route("/music/analyse/start", post(music::analyse_start))
+        .route("/music/analyse/status", post(music::analyse_status))
+        .route("/music/analyse/stop", post(music::analyse_stop))
         .route("/generation/catalog", get(generation_catalog))
         .route("/generation/video-steps", get(generation_video_steps))
         .route(
