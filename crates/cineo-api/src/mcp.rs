@@ -190,7 +190,7 @@ async fn call_route(state: &AppState, method: &str, path: &str, arguments: &Valu
     }
 }
 
-async fn call_upstream(state: &AppState, upstream: &str, arguments: &Value) -> Value {
+pub(crate) async fn call_upstream(state: &AppState, upstream: &str, arguments: &Value) -> Value {
     let Some(tool) = tool_by_upstream(upstream) else {
         return error("unknown_tool", &format!("No upstream tool {upstream}"));
     };
@@ -293,21 +293,30 @@ fn composite_specs() -> Value {
             "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
         },
         {
-            "name": "export", "title": "Export Film",
-            "description": "Start a timeline export and wait for its job state.",
+            "name": "export", "title": "Export Cut",
+            "description": "Check and export the cut; optionally wait up to 60 s for the package.",
             "inputSchema": {"type": "object", "properties": {
                 "project_id": {"type": "string", "pattern": "^prj_[0-9a-f]{32}$"},
-                "kind": {"type": "string"}, "quality": {"type": "string"},
-                "timeline_id": {"type": ["string", "null"]}, "timeout_ms": {"type": "integer"}
+                "kind": {"type": "string", "enum": ["film", "fcpxml", "fcp7", "edl", "otio"], "default": "film"},
+                "quality": {"type": "string", "default": "review"},
+                "timeline_id": {"type": ["string", "null"]},
+                "range": {"type": ["object", "null"]},
+                "folder": {"type": ["string", "null"]},
+                "document": {"type": ["object", "null"]},
+                "sources": {"type": ["object", "null"]},
+                "music": {"type": ["object", "null"]},
+                "subtitles": {"type": "string", "enum": ["files", "burn", "off"], "default": "files"},
+                "wait_ms": {"type": "integer", "minimum": 0, "maximum": 60000, "default": 20000}
             }, "required": ["project_id"], "additionalProperties": false},
             "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
         },
         {
-            "name": "artifact_path", "title": "Artifact Path",
-            "description": "Resolve an export job's file, a path, or a media item id to a local path.",
+            "name": "artifact_path", "title": "Resolve Artifact Path",
+            "description": "SENSITIVE: resolve a finished export or local media to its path on this machine.",
             "inputSchema": {"type": "object", "properties": {
-                "job_id": {"type": "string"}, "path": {"type": "string"}, "item_id": {"type": "string"},
-                "project_id": {"type": "string"}
+                "job_id": {"type": "string"},
+                "project_id": {"type": "string", "pattern": "^prj_[0-9a-f]{32}$"},
+                "item_id": {"type": "string"}, "path": {"type": "string"}
             }, "additionalProperties": false},
             "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
         },
@@ -759,90 +768,6 @@ async fn help(state: &AppState, args: &Value) -> Value {
     })
 }
 
-async fn python_mcp_call(state: &AppState, name: &str, arguments: &Value) -> Value {
-    let Some(proxy) = &state.proxy else {
-        return error(
-            "not_ported",
-            "This composite still runs in the Python MCP server, which is not configured",
-        );
-    };
-    let token = state.auth.token(&state.layout).unwrap_or_default();
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(65))
-        .build()
-    {
-        Ok(client) => client,
-        Err(_) => {
-            return error(
-                "agent_backend_unavailable",
-                "The Python MCP server is unavailable",
-            )
-        }
-    };
-    let response = client
-        .post(format!("{}/mcp", proxy.base))
-        .header(header::AUTHORIZATION.as_str(), format!("Bearer {token}"))
-        .header(
-            header::ACCEPT.as_str(),
-            "application/json, text/event-stream",
-        )
-        .json(&json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": name, "arguments": arguments}
-        }))
-        .send()
-        .await;
-    let Ok(response) = response else {
-        return error(
-            "agent_backend_unavailable",
-            "The Python MCP server did not answer",
-        );
-    };
-    let content_type = response
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("")
-        .to_string();
-    let text = response.text().await.unwrap_or_default();
-    let payload = if content_type.contains("text/event-stream") {
-        let data: Vec<&str> = text
-            .lines()
-            .filter_map(|line| line.strip_prefix("data: "))
-            .collect();
-        serde_json::from_str::<Value>(&data.join("\n")).ok()
-    } else {
-        serde_json::from_str::<Value>(&text).ok()
-    };
-    let Some(payload) = payload else {
-        return error(
-            "agent_backend_unavailable",
-            "The Python MCP server returned no answer",
-        );
-    };
-    let Some(text) = payload
-        .get("result")
-        .and_then(|result| result.get("content"))
-        .and_then(Value::as_array)
-        .and_then(|content| content.first())
-        .and_then(|content| content.get("text"))
-        .and_then(Value::as_str)
-    else {
-        return error(
-            "agent_backend_unavailable",
-            "The Python MCP server returned no tool result",
-        );
-    };
-    serde_json::from_str::<Value>(text).unwrap_or_else(|_| {
-        error(
-            "agent_backend_unavailable",
-            "The Python MCP server returned an unreadable tool result",
-        )
-    })
-}
-
 async fn call_tool(state: &AppState, name: &str, arguments: &Value) -> Value {
     let wire = normalize_name(name);
     if let Some(tool) = tool_by_wire(&wire) {
@@ -859,8 +784,8 @@ async fn call_tool(state: &AppState, name: &str, arguments: &Value) -> Value {
         "script_apply" => script_apply(state, arguments).await,
         "media_import" => media_import(state, arguments).await,
         "help" => help(state, arguments).await,
-        "export" => python_mcp_call(state, "export", arguments).await,
-        "artifact_path" => python_mcp_call(state, "artifact_path", arguments).await,
+        "export" => crate::project_export::export_cut(state, arguments).await,
+        "artifact_path" => crate::project_export::artifact_path(state, arguments).await,
         _ => error("unknown_tool", &format!("No Cineo tool named {name:?}")),
     }
 }

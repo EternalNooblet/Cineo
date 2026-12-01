@@ -4,6 +4,28 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.66.0] - 2026-12-01
+
+### Added
+
+- Rust project delivery: export, export list/download, upload, upload list and
+  Wan submit/jobs/job routes.
+- Native MCP `export` and `artifact_path` composites; they no longer forward to
+  Python and dispatch through the Rust HTTP API.
+- Uploaded-media references for `/media/stream` and `/media/thumb`, plus image
+  thumbnails and video posters.
+- Four project-delivery tests and an MCP composite test.
+
+### Notes
+
+- Timeline render/check/status now dispatch to the native timeline-export
+  routes; without a running Rust server the composite still fails closed.
+- Wan is Rust-side ComfyUI orchestration but was not exercised against a live
+  engine or with the Wan 2.2 weights.
+- No live end-to-end encode test; list/download tests use a fabricated export
+  package. Video/audio upload registration goes through the native timeline
+  footage/audio routes.
+
 ## [0.65.0] - 2026-12-01
 
 ### Added
