@@ -347,13 +347,6 @@ pub fn project_state_extras(directory: &Path, project_id: &str) -> Result<Value,
             approved.push(text);
         }
     }
-    let media = directory.join("media");
-    if media.is_dir() {
-        let text = media.to_string_lossy().to_string();
-        if !approved.contains(&text) {
-            approved.push(text);
-        }
-    }
     let naming = crate::naming::public(directory, Some(output.as_path()), name);
     Ok(json!({
         "project_folder": directory.to_string_lossy(),

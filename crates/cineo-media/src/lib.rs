@@ -265,6 +265,8 @@ pub fn import_image(
             "The file is not a picture Continuo can open (PNG, JPEG, WebP or TIFF)",
         )
     })?;
+    let alpha =
+        decoded.color().has_alpha() && decoded.to_rgba8().pixels().any(|pixel| pixel[3] < 255);
     let (width, height) = (decoded.width(), decoded.height());
     if width == 0 || height == 0 {
         return Err(MediaError::new(
@@ -304,7 +306,7 @@ pub fn import_image(
         height,
         source_format: source_format.to_string(),
         bit_depth: bit_depth(&decoded),
-        alpha: decoded.color().has_alpha(),
+        alpha,
         created_at: epoch_seconds(),
         target_id: TARGET_ID.to_string(),
     };
@@ -612,4 +614,46 @@ pub fn thumbnail(home: &Path, job_id: &str, size: u32, quality: u8) -> Option<Ve
         )
         .ok()?;
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png(image: image::RgbaImage) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image
+            .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
+            .unwrap();
+        bytes
+    }
+
+    #[test]
+    fn imported_alpha_means_transparency_not_an_alpha_channel() {
+        let home = tempfile::tempdir().unwrap();
+        // An RGBA PNG whose pixels are all opaque has an alpha channel but no transparency.
+        let opaque = image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]));
+        let (job, _) = import_image(
+            home.path(),
+            "film_owner:scratch",
+            "imgop_00000000000000000000000000000000",
+            &png(opaque),
+            "opaque.png",
+        )
+        .unwrap();
+        assert!(!job.alpha);
+
+        let transparent = image::RgbaImage::from_fn(2, 2, |x, _| {
+            image::Rgba([10, 20, 30, if x == 0 { 200 } else { 255 }])
+        });
+        let (job, _) = import_image(
+            home.path(),
+            "film_owner:scratch",
+            "imgop_11111111111111111111111111111111",
+            &png(transparent),
+            "transparent.png",
+        )
+        .unwrap();
+        assert!(job.alpha);
+    }
 }

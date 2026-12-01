@@ -4,6 +4,30 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.71.0] - 2026-12-01
+
+### Added
+
+- Conformance runner project/engine fixtures: one shared project opened by
+  both homes, a deterministic 32×32 RGBA PNG imported through each app, and
+  engine-down upscale/compose plus project-state/reference/shot-plan/timeline
+  reads. Run: 22 requests, 21 PASS, one intentional SSE diff.
+- Project media and state extras tests for the shared fixture.
+
+### Fixed
+
+- Image import `imported.alpha` now reports actual transparency (minimum alpha
+  below 255), not merely the presence of an alpha channel.
+- `/api/projects/state` no longer lists the project `media/` folder as an
+  approved root; only manifest roots and an existing output folder appear.
+
+### Notes
+
+- Observed but not pinned: `/api/projects/script/read` returns a smaller derived
+  shape than Python (no `fountain`, page line/scene/break detail), and
+  `/api/projects/timeline/read` ignores `detail: "summary"`. These are real port
+  gaps for the next parity slice.
+
 ## [0.70.0] - 2026-12-01
 
 ### Added
