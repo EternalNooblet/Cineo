@@ -162,13 +162,13 @@ pub fn plan(
         wanted = wanted.into_iter().map(|gap| gap.min(cap)).collect();
     }
     for (key, value) in gaps {
-        let index: usize = key.parse().map_err(|_| {
+        let index: i64 = key.trim().parse().map_err(|_| {
             TakeCutError::new(
                 "invalid_pauses",
                 "a pause is named by the index of the word before it",
             )
         })?;
-        if index >= before.len() {
+        if index < 0 || index as usize >= before.len() {
             return Err(TakeCutError::new(
                 "invalid_pauses",
                 format!(
@@ -177,7 +177,7 @@ pub fn plan(
                 ),
             ));
         }
-        wanted[index] = seconds(Some(value), &format!("pause {index}"))?;
+        wanted[index as usize] = seconds(Some(value), &format!("pause {index}"))?;
     }
     let wanted: Vec<f64> = wanted.into_iter().map(|gap| round_places(gap, 3)).collect();
     let tail_before = (total - timed.last().unwrap()["end"].as_f64().unwrap_or(0.0)).max(0.0);

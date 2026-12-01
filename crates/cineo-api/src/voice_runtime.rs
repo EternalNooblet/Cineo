@@ -2451,6 +2451,7 @@ fn python_int(value: &Value) -> Option<i64> {
             .as_i64()
             .or_else(|| number.as_f64().map(|value| value.trunc() as i64)),
         Value::Bool(value) => Some(i64::from(*value)),
+        Value::String(text) => text.trim().parse::<i64>().ok(),
         _ => None,
     }
 }
