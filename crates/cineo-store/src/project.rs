@@ -710,6 +710,137 @@ pub fn write_script(
     }))
 }
 
+pub fn change_script(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+    expected_revision: u64,
+    operation: &str,
+    args: &Value,
+    by: &str,
+) -> Result<Value, ProjectError> {
+    let current = read_script(home, project_id, directory, "structured")?;
+    let revision = current.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    let current_state = current
+        .get("state")
+        .cloned()
+        .unwrap_or_else(|| json!({
+            "title_page": [], "scenes": {}, "order": [], "order_revision": 0, "numbers_locked": false
+        }));
+    let (state, result) = cineo_script::apply_operation(
+        &current_state,
+        operation,
+        args,
+        expected_revision,
+        revision + 1,
+        by,
+    )
+    .map_err(|error| ProjectError::new(&error.code, &error.message))?;
+    let unchanged = result
+        .get("unchanged")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if unchanged {
+        let mut answer = json!({
+            "saved": false,
+            "revision": revision,
+            "review_saved": true
+        });
+        if let Some(map) = result.as_object() {
+            for (key, value) in map {
+                answer[key] = value.clone();
+            }
+        }
+        return Ok(answer);
+    }
+    let directory = resolve_directory(home, project_id, directory)?;
+    let stamp = next_timestamp(
+        current
+            .get("updated_at")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    );
+    let label = match operation {
+        "scene_add" => "add scene",
+        "scene_write" => "write scene",
+        "scene_omit" => "omit scene",
+        "scene_delete" => "delete scene",
+        "move" => "move",
+        "aside" => "aside",
+        "break_add" => "add act break",
+        "break_rename" => "rename act break",
+        "break_remove" => "remove act break",
+        "numbers_lock" => "scene numbers",
+        "title_page" => "title page",
+        "page_size" => "page size",
+        _ => "script change",
+    };
+    let envelope = json!({
+        "schema": "studio.script/1",
+        "project_id": project_id,
+        "revision": revision + 1,
+        "updated_at": stamp,
+        "label": format!("{}: {label}", if by == "hermes" { "Hermes" } else { "" }).trim_start_matches(": ").to_string(),
+        "by": by,
+        "state": state
+    });
+    let payload = serde_json::to_vec(&envelope)
+        .map_err(|_| ProjectError::new("invalid_script", "The script document is invalid"))?;
+    let script_dir = directory.join("script");
+    fs::create_dir_all(&script_dir).map_err(|_| {
+        ProjectError::new("script_unavailable", "script folder could not be created")
+    })?;
+    crate::atomic_write(&script_dir.join("script.json"), &payload, 0o600)
+        .map_err(|_| ProjectError::new("script_unavailable", "script could not be saved"))?;
+    crate::atomic_write(
+        &script_dir.join(format!("script.json.r{}", revision + 1)),
+        &payload,
+        0o600,
+    )
+    .map_err(|_| ProjectError::new("script_unavailable", "script could not be saved"))?;
+    let plain = cineo_script::write_fountain(&state, false);
+    crate::atomic_write(&script_dir.join("script.fountain"), plain.as_bytes(), 0o600)
+        .map_err(|_| ProjectError::new("script_unavailable", "script could not be saved"))?;
+    let mut answer = json!({
+        "saved": true,
+        "revision": revision + 1,
+        "review_saved": true
+    });
+    if let Some(map) = result.as_object() {
+        for (key, value) in map {
+            answer[key] = value.clone();
+        }
+    }
+    if let Some(scene_id) = result.get("scene").and_then(Value::as_str) {
+        if let Some(scene) = state
+            .get("scenes")
+            .and_then(Value::as_object)
+            .and_then(|scenes| scenes.get(scene_id))
+        {
+            let mut public = scene.clone();
+            if let Some(map) = public.as_object_mut() {
+                map.insert("id".into(), Value::String(scene_id.to_string()));
+            }
+            answer["scene_state"] = public;
+        }
+    }
+    if matches!(
+        operation,
+        "scene_add"
+            | "move"
+            | "aside"
+            | "break_add"
+            | "break_remove"
+            | "numbers_lock"
+            | "scene_delete"
+            | "write_fountain"
+    ) {
+        answer["order"] = state.get("order").cloned().unwrap_or(Value::Null);
+        answer["numbers"] = Value::Object(cineo_script::scene_numbers(&state));
+    }
+    Ok(answer)
+}
+
 pub fn script_revisions(
     home: &Path,
     project_id: &str,

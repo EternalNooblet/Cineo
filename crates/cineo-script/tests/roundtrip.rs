@@ -113,3 +113,132 @@ fn shot_notes_stay_out_of_the_text_and_keep_their_ids() {
         .unwrap()
         .contains("[[shot"));
 }
+
+#[test]
+fn scene_level_operations_update_the_document() {
+    let current = state();
+    let (next, result) = cineo_script::apply_operation(
+        &current,
+        "scene_write",
+        &json!({"scene": "s-22222222", "text": "EXT. HARBOUR - DUSK\n\nChanged."}),
+        1,
+        2,
+        "artist",
+    )
+    .unwrap();
+    assert_eq!(result["scene"], "s-22222222");
+    assert_eq!(
+        next["scenes"]["s-22222222"]["text"],
+        "EXT. HARBOUR - DUSK\n\nChanged."
+    );
+    assert_eq!(next["scenes"]["s-22222222"]["shots"], json!([]));
+
+    let (next, result) = cineo_script::apply_operation(
+        &next,
+        "scene_omit",
+        &json!({"scene": "s-22222222", "omitted": true}),
+        2,
+        3,
+        "artist",
+    )
+    .unwrap();
+    assert_eq!(result["scene"], "s-22222222");
+    assert_eq!(next["scenes"]["s-22222222"]["omitted"], true);
+
+    let (next, _) = cineo_script::apply_operation(
+        &next,
+        "move",
+        &json!({"items": ["s-22222222"], "at": {"index": 0}}),
+        3,
+        4,
+        "artist",
+    )
+    .unwrap();
+    assert_eq!(next["order"], json!(["s-22222222", "s-11111111"]));
+
+    let (next, _) = cineo_script::apply_operation(
+        &next,
+        "aside",
+        &json!({"scenes": ["s-22222222"], "aside": true}),
+        4,
+        5,
+        "artist",
+    )
+    .unwrap();
+    assert_eq!(next["order"], json!(["s-11111111"]));
+
+    let (next, _) = cineo_script::apply_operation(
+        &next,
+        "aside",
+        &json!({"scenes": ["s-22222222"], "aside": false, "at": {"after": "s-11111111"}}),
+        5,
+        6,
+        "artist",
+    )
+    .unwrap();
+    assert_eq!(next["order"], json!(["s-11111111", "s-22222222"]));
+
+    let (next, result) = cineo_script::apply_operation(
+        &next,
+        "break_add",
+        &json!({"title": "ACT TWO", "at": {"index": 1}}),
+        6,
+        7,
+        "artist",
+    )
+    .unwrap();
+    assert!(result["break"].as_str().unwrap().starts_with("a-"));
+
+    let (next, result) = cineo_script::apply_operation(
+        &next,
+        "numbers_lock",
+        &json!({"locked": true}),
+        7,
+        8,
+        "artist",
+    )
+    .unwrap();
+    assert_eq!(result["locked"], true);
+    assert!(next["scenes"]["s-11111111"]["number"].is_string());
+
+    let (next, _) = cineo_script::apply_operation(
+        &next,
+        "title_page",
+        &json!({"entries": [{"key": "Title", "value": "Changed"}]}),
+        8,
+        9,
+        "artist",
+    )
+    .unwrap();
+    assert_eq!(next["title_page"][0]["value"], "Changed");
+}
+
+#[test]
+fn scene_add_and_delete_manage_the_order() {
+    let current = state();
+    let (next, result) = cineo_script::apply_operation(
+        &current,
+        "scene_add",
+        &json!({"text": "INT. NEW ROOM - DAY\n\nA new scene.", "synopsis": ""}),
+        1,
+        2,
+        "artist",
+    )
+    .unwrap();
+    let id = result["scene"].as_str().unwrap().to_string();
+    assert_eq!(next["order"].as_array().unwrap().len(), 3);
+    assert!(next["scenes"].get(&id).is_some());
+
+    let (next, result) = cineo_script::apply_operation(
+        &next,
+        "scene_delete",
+        &json!({"scene": id, "force": false}),
+        2,
+        3,
+        "artist",
+    )
+    .unwrap();
+    assert_eq!(result["deleted"], true);
+    assert_eq!(next["order"].as_array().unwrap().len(), 2);
+    assert!(next["scenes"].get(&id).is_none());
+}

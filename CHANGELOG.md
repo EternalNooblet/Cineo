@@ -4,6 +4,20 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-12-01
+
+### Added
+
+- Rust scene-level script routes: scene add/write/omit/delete, move, aside,
+  act break add/rename/remove, scene numbers, title page and page size.
+- Byte-compatible scene-write fixture against the Python reference, plus
+  operation tests for ordering, omission, numbers and title-page edits.
+
+### Notes
+
+- Script import/export/restore/card place and review routes still proxy, as do
+  sample-project copy, timeline writes, media and generation.
+
 ## [0.13.1] - 2026-12-01
 
 ### Fixed

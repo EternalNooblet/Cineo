@@ -16,7 +16,7 @@ generation. Nothing is sent to a cloud service.
 | RAM | 32 GB |
 | Python | 3.14.9 (3.11+ supported by `pyproject.toml`) |
 | ComfyUI | 0.44.0 |
-| Cineo | 0.13.1 |
+| Cineo | 0.14.0 |
 | Image model | Qwen-Image 2.1 |
 | Video model | Wan 2.2 TI2V 5B, Q8 GGUF, silent |
 

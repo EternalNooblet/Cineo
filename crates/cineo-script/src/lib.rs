@@ -107,7 +107,7 @@ fn number_in_heading_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"\s+#([^#\s]+)#\s*$").expect("number in heading"))
 }
 
-fn is_heading_line(line: &str) -> bool {
+pub fn is_heading_line(line: &str) -> bool {
     let stripped = line.trim();
     if stripped.starts_with('.') && !stripped.starts_with("..") && stripped.len() > 1 {
         return true;
@@ -880,4 +880,551 @@ pub fn apply_write(
         "unchanged": unchanged
     });
     Ok((state, report))
+}
+
+fn new_id(prefix: &str, taken: &mut std::collections::HashSet<String>) -> String {
+    random_id(prefix, taken)
+}
+
+fn scene_map_mut(state: &mut Value) -> &mut Map<String, Value> {
+    state["scenes"].as_object_mut().expect("scenes object")
+}
+
+fn order_mut(state: &mut Value) -> &mut Vec<Value> {
+    state["order"].as_array_mut().expect("order array")
+}
+
+fn scene_by_id<'a>(state: &'a Value, id: &str) -> Result<&'a Value, ScriptError> {
+    state
+        .get("scenes")
+        .and_then(Value::as_object)
+        .and_then(|scenes| scenes.get(id))
+        .ok_or_else(|| ScriptError::new("not_found", &format!("scene {id} is not in this script")))
+}
+
+fn check_scene_fresh(state: &Value, id: &str, expected: u64) -> Result<(), ScriptError> {
+    let revision = scene_by_id(state, id)?
+        .get("revision")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if revision > expected {
+        return Err(ScriptError::new(
+            "scene_conflict",
+            &format!("scene {id} changed after revision {expected}"),
+        ));
+    }
+    Ok(())
+}
+
+fn check_order_fresh(state: &Value, expected: u64) -> Result<(), ScriptError> {
+    let revision = state
+        .get("order_revision")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if revision > expected {
+        return Err(ScriptError::new(
+            "order_conflict",
+            &format!("the order changed after revision {expected}"),
+        ));
+    }
+    Ok(())
+}
+
+fn insert_items(order: &mut Vec<Value>, items: Vec<Value>, at: &Value) -> Result<(), ScriptError> {
+    let index = if at.is_null() {
+        order.len()
+    } else if let Some(index) = at.get("index").and_then(Value::as_u64) {
+        usize::try_from(index)
+            .unwrap_or(usize::MAX)
+            .min(order.len())
+    } else if let Some(before) = at.get("before").and_then(Value::as_str) {
+        order
+            .iter()
+            .position(|item| item.as_str() == Some(before))
+            .ok_or_else(|| {
+                ScriptError::new("not_found", &format!("{before} is not in the order"))
+            })?
+    } else if let Some(after) = at.get("after").and_then(Value::as_str) {
+        order
+            .iter()
+            .position(|item| item.as_str() == Some(after))
+            .map(|index| index + 1)
+            .ok_or_else(|| ScriptError::new("not_found", &format!("{after} is not in the order")))?
+    } else {
+        return Err(ScriptError::new(
+            "invalid_op",
+            "at: must be {index}, {before} or {after}",
+        ));
+    };
+    order.splice(index..index, items);
+    Ok(())
+}
+
+fn id_of(item: &Value) -> Option<&str> {
+    item.as_str()
+        .or_else(|| item.get("id").and_then(Value::as_str))
+}
+
+fn is_numbered_scene(scene: &Value) -> bool {
+    scene
+        .get("omitted")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || scene
+            .get("text")
+            .and_then(Value::as_str)
+            .is_some_and(|text| {
+                text.lines()
+                    .find(|line| !line.trim().is_empty())
+                    .is_some_and(is_heading_line)
+            })
+}
+
+pub fn scene_numbers(state: &Value) -> Map<String, Value> {
+    let mut out = Map::new();
+    let Some(order) = state.get("order").and_then(Value::as_array) else {
+        return out;
+    };
+    let Some(scenes) = state.get("scenes").and_then(Value::as_object) else {
+        return out;
+    };
+    let locked = state
+        .get("numbers_locked")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut number = 0_u64;
+    for item in order {
+        let Some(id) = item.as_str() else {
+            continue;
+        };
+        let Some(scene) = scenes.get(id) else {
+            continue;
+        };
+        let value = if locked {
+            scene
+                .get("number")
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+        } else if is_numbered_scene(scene) {
+            number += 1;
+            Some(number.to_string())
+        } else {
+            None
+        };
+        if let Some(value) = value {
+            out.insert(id.to_string(), Value::String(value));
+        }
+    }
+    out
+}
+
+fn assign_numbers(state: &mut Value) {
+    let locked = state
+        .get("numbers_locked")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !locked {
+        return;
+    }
+    let order = state
+        .get("order")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut next = 0_u64;
+    let scenes = state
+        .get_mut("scenes")
+        .and_then(Value::as_object_mut)
+        .expect("scenes");
+    for item in order {
+        let Some(id) = item.as_str() else {
+            continue;
+        };
+        let Some(scene) = scenes.get_mut(id).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        if scene.get("number").and_then(Value::as_str).is_some() {
+            continue;
+        }
+        if !is_numbered_scene(&Value::Object(scene.clone())) {
+            continue;
+        }
+        next += 1;
+        scene.insert("number".into(), Value::String(next.to_string()));
+        scene.insert("numbered".into(), Value::Bool(true));
+    }
+}
+
+pub fn apply_operation(
+    current: &Value,
+    operation: &str,
+    args: &Value,
+    expected_revision: u64,
+    revision: u64,
+    by: &str,
+) -> Result<(Value, Value), ScriptError> {
+    let mut state = current.clone();
+    let result: Value = match operation {
+        "scene_add" => {
+            if !args.get("aside").and_then(Value::as_bool).unwrap_or(false) {
+                check_order_fresh(current, expected_revision)?;
+            }
+            let (clean, notes) =
+                strip_shot_notes(args.get("text").and_then(Value::as_str).unwrap_or(""));
+            let synopsis = args
+                .get("synopsis")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let mut taken: std::collections::HashSet<String> = state["scenes"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect();
+            let id = new_id("s", &mut taken);
+            let shots = given_shots(args.get("shots"), &notes, &clean);
+            let value = scene_value(&clean, &synopsis, revision, by, shots);
+            scene_map_mut(&mut state).insert(id.clone(), value);
+            if !args.get("aside").and_then(Value::as_bool).unwrap_or(false) {
+                insert_items(
+                    order_mut(&mut state),
+                    vec![Value::String(id.clone())],
+                    args.get("at").unwrap_or(&Value::Null),
+                )?;
+                state["order_revision"] = Value::Number(revision.into());
+            }
+            json!({"scene": id})
+        }
+        "scene_write" => {
+            let id = args
+                .get("scene")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ScriptError::new("invalid_op", "scene is required"))?;
+            let old = scene_by_id(current, id)?.clone();
+            let (clean, notes) = if let Some(text) = args.get("text").and_then(Value::as_str) {
+                strip_shot_notes(text)
+            } else {
+                (String::new(), Vec::new())
+            };
+            let proposed_text = if args.get("text").is_some() {
+                normalize_scene_text(&clean)
+            } else {
+                old.get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let proposed_synopsis = if args.get("synopsis").is_some() {
+                args.get("synopsis")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string()
+            } else {
+                old.get("synopsis")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string()
+            };
+            if old.get("text").and_then(Value::as_str) == Some(proposed_text.as_str())
+                && old.get("synopsis").and_then(Value::as_str) == Some(proposed_synopsis.as_str())
+            {
+                json!({"scene": id, "unchanged": true})
+            } else {
+                check_scene_fresh(current, id, expected_revision)?;
+                let entry = scene_map_mut(&mut state)
+                    .get_mut(id)
+                    .and_then(Value::as_object_mut)
+                    .expect("scene");
+                entry.insert("text".into(), Value::String(proposed_text.clone()));
+                entry.insert("synopsis".into(), Value::String(proposed_synopsis));
+                entry.insert("revision".into(), Value::Number(revision.into()));
+                entry.insert("by".into(), Value::String(by.to_string()));
+                let shots = given_shots(args.get("shots"), &notes, &proposed_text);
+                entry.insert(
+                    "shots".into(),
+                    Value::Array(shots.into_iter().map(Value::String).collect()),
+                );
+                json!({"scene": id})
+            }
+        }
+        "scene_omit" => {
+            let id = args
+                .get("scene")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ScriptError::new("invalid_op", "scene is required"))?;
+            let omitted = args.get("omitted").and_then(Value::as_bool).unwrap_or(true);
+            let current_scene = scene_by_id(current, id)?;
+            if current_scene
+                .get("omitted")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                == omitted
+            {
+                json!({"scene": id, "unchanged": true})
+            } else {
+                check_scene_fresh(current, id, expected_revision)?;
+                let entry = scene_map_mut(&mut state)
+                    .get_mut(id)
+                    .and_then(Value::as_object_mut)
+                    .expect("scene");
+                entry.insert("omitted".into(), Value::Bool(omitted));
+                entry.insert("revision".into(), Value::Number(revision.into()));
+                entry.insert("by".into(), Value::String(by.to_string()));
+                let numbers = scene_numbers(&state);
+                json!({"scene": id, "number": numbers.get(id).cloned().unwrap_or(Value::Null)})
+            }
+        }
+        "scene_delete" => {
+            let id = args
+                .get("scene")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ScriptError::new("invalid_op", "scene is required"))?;
+            let current_scene = scene_by_id(current, id)?;
+            if current_scene
+                .get("numbered")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                && !args.get("force").and_then(Value::as_bool).unwrap_or(false)
+            {
+                return Err(ScriptError::new(
+                    "scene_numbered",
+                    "scene has a locked number; force: true is required",
+                ));
+            }
+            check_scene_fresh(current, id, expected_revision)?;
+            let mut order = order_mut(&mut state).clone();
+            let was_placed = order.iter().any(|item| item.as_str() == Some(id));
+            order.retain(|item| item.as_str() != Some(id));
+            *order_mut(&mut state) = order;
+            if was_placed {
+                check_order_fresh(current, expected_revision)?;
+                state["order_revision"] = Value::Number(revision.into());
+            }
+            scene_map_mut(&mut state).remove(id);
+            json!({"scene": id, "deleted": true})
+        }
+        "move" => {
+            check_order_fresh(current, expected_revision)?;
+            let ids = args
+                .get("items")
+                .and_then(Value::as_array)
+                .ok_or_else(|| ScriptError::new("invalid_op", "items is required"))?;
+            let wanted: std::collections::HashSet<&str> =
+                ids.iter().filter_map(Value::as_str).collect();
+            let mut order = order_mut(&mut state).clone();
+            let taken: Vec<Value> = order
+                .iter()
+                .filter(|item| id_of(item).is_some_and(|id| wanted.contains(id)))
+                .cloned()
+                .collect();
+            order.retain(|item| !id_of(item).is_some_and(|id| wanted.contains(id)));
+            insert_items(
+                &mut order,
+                taken.clone(),
+                args.get("at").unwrap_or(&Value::Null),
+            )?;
+            let unchanged = order == *order_mut(&mut state);
+            *order_mut(&mut state) = order;
+            if !unchanged {
+                state["order_revision"] = Value::Number(revision.into());
+                assign_numbers(&mut state);
+            }
+            json!({"items": taken.iter().filter_map(id_of).collect::<Vec<_>>()})
+        }
+        "aside" => {
+            check_order_fresh(current, expected_revision)?;
+            let ids = args
+                .get("scenes")
+                .and_then(Value::as_array)
+                .ok_or_else(|| ScriptError::new("invalid_op", "scenes is required"))?;
+            let put_aside = args.get("aside").and_then(Value::as_bool).unwrap_or(true);
+            let mut order = order_mut(&mut state).clone();
+            if put_aside {
+                for id in ids.iter().filter_map(Value::as_str) {
+                    scene_by_id(current, id)?;
+                }
+                order.retain(|item| !ids.iter().any(|id| id.as_str() == item.as_str()));
+            } else {
+                let mut back = Vec::new();
+                for id in ids.iter().filter_map(Value::as_str) {
+                    scene_by_id(current, id)?;
+                    back.push(Value::String(id.to_string()));
+                }
+                insert_items(&mut order, back, args.get("at").unwrap_or(&Value::Null))?;
+            }
+            *order_mut(&mut state) = order;
+            state["order_revision"] = Value::Number(revision.into());
+            assign_numbers(&mut state);
+            json!({"scenes": ids, "aside": aside_ids(&state)})
+        }
+        "break_add" => {
+            check_order_fresh(current, expected_revision)?;
+            let title = args
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let mut taken: std::collections::HashSet<String> = order_mut(&mut state)
+                .iter()
+                .filter_map(|item| {
+                    item.get("id")
+                        .and_then(Value::as_str)
+                        .map(ToString::to_string)
+                })
+                .collect();
+            let id = new_id("a", &mut taken);
+            insert_items(
+                order_mut(&mut state),
+                vec![json!({"break": "act", "id": id, "title": title})],
+                args.get("at").unwrap_or(&Value::Null),
+            )?;
+            state["order_revision"] = Value::Number(revision.into());
+            json!({"break": id})
+        }
+        "break_rename" => {
+            let id = args
+                .get("break")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ScriptError::new("invalid_op", "break is required"))?;
+            let title = args
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            check_order_fresh(current, expected_revision)?;
+            let order = order_mut(&mut state);
+            let entry = order
+                .iter_mut()
+                .find(|item| item.get("id").and_then(Value::as_str) == Some(id))
+                .ok_or_else(|| ScriptError::new("not_found", "act break is not in the order"))?;
+            let unchanged = entry.get("title").and_then(Value::as_str) == Some(title.as_str());
+            entry["title"] = Value::String(title);
+            if !unchanged {
+                state["order_revision"] = Value::Number(revision.into());
+            }
+            json!({"break": id, "unchanged": unchanged})
+        }
+        "break_remove" => {
+            let id = args
+                .get("break")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ScriptError::new("invalid_op", "break is required"))?;
+            check_order_fresh(current, expected_revision)?;
+            let order = order_mut(&mut state);
+            let before = order.len();
+            order.retain(|item| item.get("id").and_then(Value::as_str) != Some(id));
+            if order.len() == before {
+                return Err(ScriptError::new(
+                    "not_found",
+                    "act break is not in the order",
+                ));
+            }
+            state["order_revision"] = Value::Number(revision.into());
+            json!({"break": id, "removed": true})
+        }
+        "numbers_lock" => {
+            let locked = args
+                .get("locked")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| ScriptError::new("invalid_op", "locked is required"))?;
+            if state.get("numbers_locked").and_then(Value::as_bool) == Some(locked) {
+                json!({"locked": locked, "unchanged": true})
+            } else {
+                check_order_fresh(current, expected_revision)?;
+                state["numbers_locked"] = Value::Bool(locked);
+                if locked {
+                    assign_numbers(&mut state);
+                } else {
+                    for scene in scene_map_mut(&mut state)
+                        .values_mut()
+                        .filter_map(Value::as_object_mut)
+                    {
+                        scene.insert("number".into(), Value::Null);
+                    }
+                }
+                state["order_revision"] = Value::Number(revision.into());
+                json!({"locked": locked, "numbers": scene_numbers(&state)})
+            }
+        }
+        "title_page" => {
+            let entries = args
+                .get("entries")
+                .cloned()
+                .unwrap_or(Value::Array(Vec::new()));
+            if state.get("title_page") == Some(&entries) {
+                json!({"unchanged": true})
+            } else {
+                check_order_fresh(current, expected_revision)?;
+                state["title_page"] = entries.clone();
+                state["order_revision"] = Value::Number(revision.into());
+                json!({"title_page": entries})
+            }
+        }
+        "page_size" => {
+            let size = args.get("size").and_then(Value::as_str).unwrap_or("");
+            if size != "letter" && size != "a4" {
+                return Err(ScriptError::new("invalid_op", "size: letter or a4"));
+            }
+            if state
+                .get("page_size")
+                .and_then(Value::as_str)
+                .unwrap_or("letter")
+                == size
+            {
+                json!({"page_size": size, "unchanged": true})
+            } else {
+                check_order_fresh(current, expected_revision)?;
+                if size == "letter" {
+                    state.as_object_mut().expect("state").remove("page_size");
+                } else {
+                    state["page_size"] = Value::String(size.to_string());
+                }
+                state["order_revision"] = Value::Number(revision.into());
+                json!({"page_size": size})
+            }
+        }
+        _ => return Err(ScriptError::new("unknown_op", "unknown script operation")),
+    };
+    Ok((state, result))
+}
+
+fn given_shots(given: Option<&Value>, notes: &[String], text: &str) -> Vec<String> {
+    if let Some(items) = given.and_then(Value::as_array) {
+        let values: Vec<String> = items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(ToString::to_string)
+            .collect();
+        if values.len() == shot_line_indices(text).len() {
+            return values;
+        }
+    }
+    if notes.len() == shot_line_indices(text).len() {
+        return notes.to_vec();
+    }
+    let mut used = std::collections::HashSet::new();
+    shot_line_indices(text)
+        .into_iter()
+        .map(|_| random_id("sh", &mut used))
+        .collect()
+}
+
+fn aside_ids(state: &Value) -> Vec<String> {
+    let placed: std::collections::HashSet<&str> = state
+        .get("order")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    state
+        .get("scenes")
+        .and_then(Value::as_object)
+        .map(|scenes| {
+            scenes
+                .keys()
+                .filter(|id| !placed.contains(id.as_str()))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
 }

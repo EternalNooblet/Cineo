@@ -395,6 +395,35 @@ async fn project_recent_open_and_state_read_the_reference_files() {
     let response = app
         .clone()
         .oneshot(
+            request("POST", "/api/projects/script/scene/write")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "expected_revision": 6,
+                        "scene": "s-11111111",
+                        "text": "INT. ROOM - NIGHT\n\nScene edit."
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["saved"], true);
+    assert_eq!(value["revision"], 7);
+    assert_eq!(
+        value["scene_state"]["text"],
+        "INT. ROOM - NIGHT\n\nScene edit."
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
             request("POST", "/api/projects/script/revisions")
                 .header(header::COOKIE, &cookie)
                 .header("x-cineo-csrf", "1")
@@ -408,8 +437,8 @@ async fn project_recent_open_and_state_read_the_reference_files() {
         .unwrap();
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(value["revision"], 6);
-    assert_eq!(value["revisions"][0]["revision"], 6);
+    assert_eq!(value["revision"], 7);
+    assert_eq!(value["revisions"][0]["revision"], 7);
 
     let response = app
         .oneshot(
@@ -420,7 +449,7 @@ async fn project_recent_open_and_state_read_the_reference_files() {
                 .body(Body::from(
                     serde_json::json!({
                         "project_ref": {"project_id": project_id},
-                        "revision": 6,
+                        "revision": 7,
                         "view": "both"
                     })
                     .to_string(),
@@ -431,11 +460,11 @@ async fn project_recent_open_and_state_read_the_reference_files() {
         .unwrap();
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(value["revision"], 6);
-    assert!(value["fountain"].as_str().unwrap().contains("Hello again."));
+    assert_eq!(value["revision"], 7);
+    assert!(value["fountain"].as_str().unwrap().contains("Scene edit."));
     assert_eq!(
         value["state"]["scenes"]["s-11111111"]["text"],
-        "INT. ROOM - NIGHT\n\nHello again."
+        "INT. ROOM - NIGHT\n\nScene edit."
     );
 }
 

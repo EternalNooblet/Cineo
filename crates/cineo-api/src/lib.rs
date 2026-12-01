@@ -25,7 +25,7 @@ use cineo_domain::{now_rfc3339, ErrorBody, UPSTREAM_COMMIT, UPSTREAM_VERSION};
 use cineo_store::{atomic_write, Config, Layout};
 use futures_util::{stream, TryStreamExt};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
 use url::Url;
 
@@ -280,6 +280,18 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         )
         .route("/projects/script/read", post(projects_script_read))
         .route("/projects/script/write", post(projects_script_write))
+        .route("/projects/script/scene/add", post(script_scene_add))
+        .route("/projects/script/scene/write", post(script_scene_write))
+        .route("/projects/script/scene/omit", post(script_scene_omit))
+        .route("/projects/script/scene/delete", post(script_scene_delete))
+        .route("/projects/script/move", post(script_move))
+        .route("/projects/script/aside", post(script_aside))
+        .route("/projects/script/break/add", post(script_break_add))
+        .route("/projects/script/break/rename", post(script_break_rename))
+        .route("/projects/script/break/remove", post(script_break_remove))
+        .route("/projects/script/numbers", post(script_numbers))
+        .route("/projects/script/title-page", post(script_title_page))
+        .route("/projects/script/page-size", post(script_page_size))
         .route(
             "/projects/script/revisions",
             post(projects_script_revisions),
@@ -701,6 +713,115 @@ async fn projects_script_write(
         Ok(value) => Json(value).into_response(),
         Err(error) => script_error(&error.code, &error.message),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct ScriptChangeBody {
+    project_ref: ProjectReferenceBody,
+    expected_revision: u64,
+    #[serde(default)]
+    by: Option<String>,
+    #[serde(flatten)]
+    args: Map<String, Value>,
+}
+
+async fn run_script_change(
+    state: Arc<AppState>,
+    body: ScriptChangeBody,
+    operation: &str,
+) -> Response {
+    if !valid_project_id(&body.project_ref.project_id) {
+        return script_error("invalid_script", "The project identity is invalid");
+    }
+    let by = body.by.as_deref().unwrap_or("artist");
+    if by != "artist" && by != "hermes" {
+        return script_error("invalid_op", "by must be artist or hermes");
+    }
+    match cineo_store::project::change_script(
+        &state.layout.home,
+        &body.project_ref.project_id,
+        body.project_ref.directory.as_deref(),
+        body.expected_revision,
+        operation,
+        &Value::Object(body.args),
+        by,
+    ) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => script_error(&error.code, &error.message),
+    }
+}
+
+async fn script_scene_add(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptChangeBody>,
+) -> Response {
+    run_script_change(state, body, "scene_add").await
+}
+async fn script_scene_write(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptChangeBody>,
+) -> Response {
+    run_script_change(state, body, "scene_write").await
+}
+async fn script_scene_omit(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptChangeBody>,
+) -> Response {
+    run_script_change(state, body, "scene_omit").await
+}
+async fn script_scene_delete(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptChangeBody>,
+) -> Response {
+    run_script_change(state, body, "scene_delete").await
+}
+async fn script_move(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptChangeBody>,
+) -> Response {
+    run_script_change(state, body, "move").await
+}
+async fn script_aside(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptChangeBody>,
+) -> Response {
+    run_script_change(state, body, "aside").await
+}
+async fn script_break_add(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptChangeBody>,
+) -> Response {
+    run_script_change(state, body, "break_add").await
+}
+async fn script_break_rename(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptChangeBody>,
+) -> Response {
+    run_script_change(state, body, "break_rename").await
+}
+async fn script_break_remove(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptChangeBody>,
+) -> Response {
+    run_script_change(state, body, "break_remove").await
+}
+async fn script_numbers(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptChangeBody>,
+) -> Response {
+    run_script_change(state, body, "numbers_lock").await
+}
+async fn script_title_page(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptChangeBody>,
+) -> Response {
+    run_script_change(state, body, "title_page").await
+}
+async fn script_page_size(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ScriptChangeBody>,
+) -> Response {
+    run_script_change(state, body, "page_size").await
 }
 
 #[derive(Debug, Deserialize)]
