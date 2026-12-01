@@ -4,6 +4,30 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.64.0] - 2026-12-01
+
+### Added
+
+- Rust image upscale, compose, geometry-job and picture export routes.
+- Shared image source resolution for producer jobs and kept revisions, with
+  owner, published-state, size and sha256 checks.
+- Geometry graph construction, MoGe node/model checks, upload, submit, polling,
+  normals/depth conversion, cache and long-poll.
+- Picture export for PNG 8/16, TIFF 8/16, JPEG and lossless WebP, including
+  sRGB ICC, PNG iTXt/XMP recipe embedding, shown-pixel export, saved-develop
+  refusal and no-replace publication under `exports/images/`.
+- Nine route tests for validation, engine-down, geometry and export formats.
+
+### Notes
+
+- A ready engine still answers `upscale_unavailable` for upscale and
+  `image_compose_unavailable` for compose; their upload, graph submission,
+  ledger row and publication paths are not ported.
+- The live MoGe geometry round trip was not exercised against ComfyUI.
+- Lossy WebP is refused (`export_unavailable`) because the bundled encoder is
+  lossless-only; Display P3 is refused as in Python. JPEG uses the `image`
+  crate, so quality/subsampling may differ subtly from Pillow.
+
 ## [0.63.0] - 2026-12-01
 
 ### Added

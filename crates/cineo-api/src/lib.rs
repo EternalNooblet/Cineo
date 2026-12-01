@@ -38,10 +38,14 @@ mod folders;
 mod image_box;
 mod image_bridge;
 mod image_catalog;
+mod image_compose;
 mod image_edit;
 mod image_edit_contract;
 mod image_edit_service;
+mod image_edit_source;
 mod image_edit_store;
+mod image_export;
+mod image_geometry;
 mod image_loras;
 mod image_mask_caps;
 mod image_mask_jobs;
@@ -52,6 +56,7 @@ mod image_producer;
 mod image_recipe;
 mod image_sources;
 mod image_state;
+mod image_upscale;
 mod image_upscale_caps;
 mod image_workflows;
 mod lora_library;
@@ -412,6 +417,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/import", post(projects_script_import))
         .route("/projects/script/export", post(projects_script_export))
         .route("/image/export/options", get(image_options::export_options))
+        .route(
+            "/image/export",
+            post(image_export::export).layer(DefaultBodyLimit::max(100 * 1024 * 1024)),
+        )
         .route("/image/steps", get(image_producer::steps))
         .route("/image/preview", post(image_preview::preview))
         .route("/image/preview/live", get(image_preview::live))
@@ -458,6 +467,12 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             "/image/upscale/capabilities",
             get(image_upscale_caps::capabilities),
         )
+        .route("/image/upscale", post(image_upscale::submit))
+        .route(
+            "/image/compose",
+            post(image_compose::submit).layer(DefaultBodyLimit::max(100 * 1024 * 1024)),
+        )
+        .route("/image/geometry-job", post(image_geometry::job))
         .route(
             "/image/mask-capabilities",
             get(image_mask_caps::capabilities),
