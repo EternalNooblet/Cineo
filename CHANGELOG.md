@@ -4,6 +4,25 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.72.0] - 2026-12-01
+
+### Added
+
+- Timeline delivery loudness: two-pass `loudnorm` on sound-track mixes and
+  film-owned sound, with Python's target/ceiling/LRA defaults and ranges.
+- Measured `audio.loudness` facts (`target`, `before`, `after`,
+  `normalization`, `lra_target_lu`), gain-only ceiling handling when no target
+  is requested, and the above-ceiling refusal before publication.
+- Integration tests with generated tone/picture fixtures: target -14 measured
+  -14.0 LUFS on the written film, no-target ceiling, LRA Off, and film-owned
+  sound.
+
+### Notes
+
+- ffmpeg enforces the true-peak limit, so a real over-ceiling export cannot be
+  forced end-to-end; the gate is covered by `check_ceiling` unit tests.
+- Audio stems and `music_dry` remain unported.
+
 ## [0.71.0] - 2026-12-01
 
 ### Added

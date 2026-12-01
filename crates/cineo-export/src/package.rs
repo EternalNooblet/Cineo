@@ -507,6 +507,7 @@ pub fn export_package(
     name: Option<&str>,
     folder_name: Option<&str>,
     cancel: Option<&dyn Fn() -> bool>,
+    delivery: Option<crate::mix::Delivery>,
 ) -> Result<ExportResult, ExportError> {
     if !KINDS.contains(&kind) {
         return Err(ExportError::new(
@@ -559,14 +560,19 @@ pub fn export_package(
                 quality,
                 &partial.join(".work"),
                 cancel,
+                delivery,
             )?;
             if let Some(audio) = &rendered.loudness {
-                loudness = audio.clone();
+                let mut audio = audio.clone();
                 if let Some(list) = audio.get("warnings").and_then(Value::as_array) {
                     for warning in list.iter().filter_map(Value::as_str) {
                         warnings.push(warning.to_string());
                     }
                 }
+                if let Some(object) = audio.as_object_mut() {
+                    object.remove("warnings");
+                }
+                loudness = audio;
             }
             master = rendered.master.clone().unwrap_or(Value::Null);
             files.push(("film".to_string(), film_path));

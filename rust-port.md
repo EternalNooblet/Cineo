@@ -1,7 +1,7 @@
 # Rust port plan
 
 Status: Phase 0, Phase 1 and the project lifecycle slice are implemented in
-Cineo 0.71.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
+Cineo 0.72.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
 runtime, approved folders, project create/open/state, recent projects, timeline
 reads/writes/apply, script reads/writes/revisions and scene operations, sample
 project copy, picture import, the image/take media feed, media marks, media
@@ -76,7 +76,7 @@ Implemented slices:
   conformance runner with a starter 15-request and fixture-backed
   22-request manifest; image upscale
   SeedVR2 engine submission and publication; image compose passthrough
-  submission and publication.
+  submission and publication; timeline delivery two-pass loudnorm.
 - Music song IN-OUT marks (`music/range` read/write), music analysis/song
   map/evidence/bridge/generation and audio stems; engine settings, style
   browser, model catalog and scene analyse/camera/maps; recipe stamp/backfill;
@@ -133,7 +133,7 @@ Known gaps in shipped slices:
   compose needs a shared published-image fixture.
 - Generation finish/upscale submission is tested against a mock engine, not a
   live ComfyUI; live inference and weights are unverified.
-- Timeline export lacks two-pass loudnorm, stems/music_dry, subtitle burn-in,
+- Timeline export lacks stems/music_dry, subtitle burn-in,
   nested-cut flattening, speed curves and framing rendering; verification is
   structural and the queue is in-process.
 - Image upscale/compose engine submission and publication are not ported;
