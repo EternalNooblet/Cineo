@@ -42,6 +42,7 @@ mod image_mask_caps;
 mod image_mask_jobs;
 mod image_model_files;
 mod image_options;
+mod image_preview;
 mod image_producer;
 mod image_recipe;
 mod image_sources;
@@ -407,6 +408,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/export", post(projects_script_export))
         .route("/image/export/options", get(image_options::export_options))
         .route("/image/steps", get(image_producer::steps))
+        .route("/image/preview", post(image_preview::preview))
+        .route("/image/preview/live", get(image_preview::live))
         .route("/image/box/prompt", post(image_box::prompt))
         .route("/image/box/find", post(image_box::find))
         .route("/image/sources/catalog", post(image_sources::catalog))

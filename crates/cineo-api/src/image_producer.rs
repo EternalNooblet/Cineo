@@ -97,7 +97,11 @@ fn valid_target_id(value: &str) -> bool {
         && !value.contains("..")
 }
 
-fn job_or_unknown(state: &AppState, owner_scope: &str, job_id: &str) -> Result<Value, Response> {
+pub(crate) fn job_or_unknown(
+    state: &AppState,
+    owner_scope: &str,
+    job_id: &str,
+) -> Result<Value, Response> {
     let Some(job) = cineo_media::job(&state.layout.home, job_id) else {
         return Err((
             StatusCode::NOT_FOUND,
