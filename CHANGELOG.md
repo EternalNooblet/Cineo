@@ -4,6 +4,31 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.60.0] - 2026-12-01
+
+### Added
+
+- Rust music reads and jobs: peaks, waveform, open, analysis start/status/stop,
+  song map read/start/status, map preview/resolve and request replay.
+- Rust music interpretation read/write, evidence store and v6 import, and the
+  bridge state/actions/ack routes.
+- Rust music generation targets, takes and generate, including staged notes and
+  seed validation.
+- Rust audio stems read/start/status/stop/sound/to-media.
+- Fifteen music/audio route tests; evidence and map ids checked byte-for-byte
+  against the Python reference.
+
+### Notes
+
+- `/music/analyze` and `/music/analyse/start` reuse cached `flux3.music/6`
+  analyses; without a cache they report `librosa not installed`.
+- Song-map jobs require the external song engine and otherwise end
+  `song_map_failed`; cached maps still read.
+- Stem jobs answer stored stems or refuse `stems_not_ready` without a local
+  ComfyUI engine.
+- Music generation validates and records takes but cannot submit ComfyUI work;
+  planned takes end `take_failed` when the engine is down.
+
 ## [0.59.0] - 2026-12-01
 
 ### Added

@@ -30,6 +30,7 @@ use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
 use url::Url;
 
+mod audio_stems;
 mod chain;
 mod comfy;
 mod film_image;
@@ -55,11 +56,18 @@ mod media_trim;
 mod misc;
 mod models;
 mod music;
+mod music_bridge;
+mod music_cache;
+mod music_contracts;
+mod music_evidence;
+mod music_gen;
+mod music_resolver;
 mod output_folder;
 mod recipe;
 mod review;
 mod scene;
 mod settings;
+mod song_map;
 mod sound_check;
 mod styles;
 mod subtitles;
@@ -441,6 +449,37 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/scene/camera", post(scene::camera))
         .route("/music/range", post(music::write))
         .route("/music/range/read", post(music::read))
+        .route("/music/peaks", post(music::peaks))
+        .route("/music/open", post(music::open))
+        .route("/music/analyze", post(music::analyze))
+        .route("/music/analyse/start", post(music::analyse_start))
+        .route("/music/analyse/status", post(music::analyse_status))
+        .route("/music/analyse/stop", post(music::analyse_stop))
+        .route(
+            "/music/interpretation/read",
+            post(music::interpretation_read),
+        )
+        .route("/music/interpretation", put(music::interpretation_write))
+        .route("/music/evidence/import-v6", post(music::evidence_import))
+        .route("/music/evidence/read", post(music::evidence_read))
+        .route("/music/waveform", post(music::waveform))
+        .route("/music/map/resolve", post(music::map_resolve))
+        .route("/music/map/preview", post(music::map_preview))
+        .route("/music/bridge/state", post(music::bridge_state))
+        .route("/music/bridge/actions", post(music::bridge_actions))
+        .route("/music/bridge/ack", post(music::bridge_ack))
+        .route("/audio/stems/start", post(music::stems_start))
+        .route("/audio/stems/status", post(music::stems_status))
+        .route("/audio/stems/stop", post(music::stems_stop))
+        .route("/audio/stems/read", post(music::stems_read))
+        .route("/audio/stems/sound", post(music::stems_sound))
+        .route("/audio/stems/to-media", post(music::stems_to_media))
+        .route("/music/song-map/start", post(music::song_map_start))
+        .route("/music/song-map/status", get(music::song_map_status))
+        .route("/music/song-map", get(music::song_map_read))
+        .route("/music/gen/targets", post(music::music_gen_targets))
+        .route("/music/gen/takes", post(music::music_gen_takes))
+        .route("/music/gen/generate", post(music::music_gen_generate))
         .route("/generation/catalog", get(generation_catalog))
         .route("/generation/video-steps", get(generation_video_steps))
         .route(
