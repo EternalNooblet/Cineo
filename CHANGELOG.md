@@ -4,6 +4,35 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.69.0] - 2026-12-01
+
+### Added
+
+- Image upscale engine-up path: SeedVR2 class/model health with the 120 s
+  ready / 10 s not-ready cache, factor and long-edge normalization, derived
+  idempotency keys with replay/conflict, current-owner basis claims, source
+  upload, pinned graph submission, ledger recording and publication.
+- `studio.image-upscale-operation/1` answers with source, recipe, History row
+  and poll route, plus finite unreachable/missing-class/upload/rejection/
+  execution/timeout failures.
+- Seven mock-engine tests covering the graph, client id, studio extra data,
+  ledger row, publication, replay, conflict, 4x, long edge, kept revisions and
+  failure paths.
+
+### Fixed
+
+- The edit result cache is scoped by profile home, removing a cross-test-home
+  collision.
+
+### Notes
+
+- Owner tokens are shape-compatible but signed with a deterministic
+  owner-scope HMAC, not Python's profile receipt key; receipt fingerprints in
+  Rust image-state files remain placeholders.
+- ComfyUI memory errors are not mapped to `out_of_memory`; prompt rejection is
+  a finite 502 rather than a quarantined ledger row; publication uses the
+  generic first-image publisher.
+
 ## [0.68.0] - 2026-12-01
 
 ### Added

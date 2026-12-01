@@ -881,8 +881,12 @@ impl ComfyClient {
         let answer = self
             .upload_file(data, filename, "temp", "", "image/png")
             .await
-            .map_err(|_| {
-                GenerationError::new("mask_upload_failed", "ComfyUI did not take the picture")
+            .map_err(|error| {
+                if error.code == "unreachable" {
+                    error
+                } else {
+                    GenerationError::new("mask_upload_failed", "ComfyUI did not take the picture")
+                }
             })?;
         let stored = answer
             .get("name")
@@ -1974,11 +1978,63 @@ pub struct ImageEditSubmit<'a> {
     pub api_graph_sha256: &'a str,
 }
 
-/// Record one edit variant in the image ledger. The snapshot is the caller's
-/// built edit snapshot; its canonical bytes are the job identity.
-pub fn submit_image_edit_job(
+pub struct ImageUpscaleSubmit<'a> {
+    pub owner_scope: &'a str,
+    pub idempotency_key: &'a str,
+    pub request_snapshot: &'a Value,
+    pub provider_prompt_id: &'a str,
+    pub target_id: &'a str,
+    pub capability_manifest_sha256: &'a str,
+    pub api_graph_sha256: &'a str,
+}
+
+fn snapshot_basis_policy(request_snapshot: &Value) -> (Value, Value) {
+    (
+        request_snapshot
+            .get("context_basis")
+            .cloned()
+            .unwrap_or_else(|| json!({})),
+        request_snapshot
+            .get("attach_policy")
+            .cloned()
+            .unwrap_or_else(|| json!({})),
+    )
+}
+
+/// The ledger identity of one snapshot at one idempotency key. The submit
+/// path needs it before it can name the job in ComfyUI's `extra_data`, so it
+/// is public and the insert uses the same function.
+pub fn image_job_id(
+    idempotency_key: &str,
+    request_snapshot: &Value,
+    capability_manifest_sha256: &str,
+    api_graph_sha256: &str,
+) -> String {
+    let (basis, policy) = snapshot_basis_policy(request_snapshot);
+    let identity = canonical(&json!({
+        "idempotency_key": idempotency_key,
+        "request_snapshot": request_snapshot,
+        "capability_manifest_sha256": capability_manifest_sha256,
+        "api_graph_sha256": api_graph_sha256,
+        "context_basis": basis,
+        "attach_policy": policy
+    }));
+    format!(
+        "imgjob_{}",
+        &hex::encode(Sha256::digest(identity.as_bytes()))[..32]
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_image_snapshot_job(
     home: &Path,
-    input: &ImageEditSubmit<'_>,
+    owner_scope: &str,
+    idempotency_key: &str,
+    request_snapshot: &Value,
+    provider_prompt_id: &str,
+    target_id: &str,
+    capability_manifest_sha256: &str,
+    api_graph_sha256: &str,
 ) -> Result<Value, GenerationError> {
     ensure_image_schema(home)?;
     let path = image_db(home, false)?;
@@ -1988,63 +2044,48 @@ pub fn submit_image_edit_job(
     if let Ok(mut statement) =
         connection.prepare("SELECT job_json FROM image_producer_jobs WHERE idempotency_key = ?1")
     {
-        if let Ok(raw) = statement.query_row([input.operation_id], |row| row.get::<_, String>(0)) {
+        if let Ok(raw) = statement.query_row([idempotency_key], |row| row.get::<_, String>(0)) {
             if let Ok(value) = serde_json::from_str::<Value>(&raw) {
                 return Ok(value);
             }
         }
     }
-    let basis = input
-        .request_snapshot
-        .get("context_basis")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    let policy = input
-        .request_snapshot
-        .get("attach_policy")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    let snapshot_hash = hex::encode(Sha256::digest(canonical(input.request_snapshot).as_bytes()));
-    let identity = canonical(&json!({
-        "idempotency_key": input.operation_id,
-        "request_snapshot": input.request_snapshot,
-        "capability_manifest_sha256": input.capability_manifest_sha256,
-        "api_graph_sha256": input.api_graph_sha256,
-        "context_basis": basis,
-        "attach_policy": policy
-    }));
-    let job_id = format!(
-        "imgjob_{}",
-        &hex::encode(Sha256::digest(identity.as_bytes()))[..32]
+    let (basis, policy) = snapshot_basis_policy(request_snapshot);
+    let snapshot_hash = hex::encode(Sha256::digest(canonical(request_snapshot).as_bytes()));
+    let job_id = image_job_id(
+        idempotency_key,
+        request_snapshot,
+        capability_manifest_sha256,
+        api_graph_sha256,
     );
     let job = json!({
         "schema": "studio.image-producer-job/1",
         "image_producer_job_id": job_id,
-        "idempotency_key": input.operation_id,
-        "client_request_id": input.operation_id,
-        "request_snapshot": input.request_snapshot,
+        "idempotency_key": idempotency_key,
+        "client_request_id": idempotency_key,
+        "request_snapshot": request_snapshot,
         "request_snapshot_sha256": snapshot_hash,
-        "capability_manifest_sha256": input.capability_manifest_sha256,
-        "api_graph_sha256": input.api_graph_sha256,
+        "capability_manifest_sha256": capability_manifest_sha256,
+        "api_graph_sha256": api_graph_sha256,
         "context_basis": basis,
         "attach_policy": policy,
         "provider": {
             "provider_id": "local-comfyui",
-            "target_id": input.target_id,
-            "client_request_id": input.operation_id,
-            "prompt_id": input.provider_prompt_id
+            "target_id": target_id,
+            "client_request_id": idempotency_key,
+            "prompt_id": provider_prompt_id
         },
         "submit_intent": {
             "attempt": 1,
-            "client_request_id": input.operation_id,
+            "client_request_id": idempotency_key,
             "request_snapshot_sha256": snapshot_hash
         },
         "submit_reconciliation": {
             "status": "bound",
             "attempt": 1,
-            "client_request_id": input.operation_id,
+            "client_request_id": idempotency_key,
             "request_snapshot_sha256": snapshot_hash,
-            "provider_prompt_id": input.provider_prompt_id
+            "provider_prompt_id": provider_prompt_id
         },
         "state": "queued",
         "attempt": 1,
@@ -2064,10 +2105,10 @@ pub fn submit_image_edit_job(
             ) VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?7, ?7)",
             rusqlite::params![
                 job_id,
-                input.operation_id,
-                canonical(input.request_snapshot),
+                idempotency_key,
+                canonical(request_snapshot),
                 snapshot_hash,
-                input.provider_prompt_id,
+                provider_prompt_id,
                 serde_json::to_string(&job).unwrap_or_default(),
                 timestamp
             ],
@@ -2080,10 +2121,58 @@ pub fn submit_image_edit_job(
         let context = job["context_basis"]["context_id"].as_str().unwrap_or("");
         let _ = owner_connection.execute(
             "INSERT OR IGNORE INTO image_context_owners (context_id, owner_scope) VALUES (?1, ?2)",
-            rusqlite::params![context, input.owner_scope],
+            rusqlite::params![context, owner_scope],
         );
     }
     Ok(job)
+}
+
+/// Record one edit variant in the image ledger. The snapshot is the caller's
+/// built edit snapshot; its canonical bytes are the job identity.
+pub fn submit_image_edit_job(
+    home: &Path,
+    input: &ImageEditSubmit<'_>,
+) -> Result<Value, GenerationError> {
+    insert_image_snapshot_job(
+        home,
+        input.owner_scope,
+        input.operation_id,
+        input.request_snapshot,
+        input.provider_prompt_id,
+        input.target_id,
+        input.capability_manifest_sha256,
+        input.api_graph_sha256,
+    )
+}
+
+/// Record one upscale run in the image ledger under its derived idempotency key.
+pub fn submit_image_upscale_job(
+    home: &Path,
+    input: &ImageUpscaleSubmit<'_>,
+) -> Result<Value, GenerationError> {
+    insert_image_snapshot_job(
+        home,
+        input.owner_scope,
+        input.idempotency_key,
+        input.request_snapshot,
+        input.provider_prompt_id,
+        input.target_id,
+        input.capability_manifest_sha256,
+        input.api_graph_sha256,
+    )
+}
+
+pub fn find_image_job_by_idempotency_key(home: &Path, idempotency_key: &str) -> Option<Value> {
+    let path = image_db(home, false).ok()?;
+    let connection = open(&path)?;
+    let raw: String = connection
+        .query_row(
+            "SELECT job_json FROM image_producer_jobs WHERE idempotency_key = ?1",
+            [idempotency_key],
+            |row| row.get(0),
+        )
+        .ok()?;
+    serde_json::from_str(&raw).ok()
 }
 
 pub fn read_image_job(home: &Path, job_id: &str) -> Option<Value> {
@@ -2151,6 +2240,14 @@ pub fn publish_image_job(home: &Path, job_id: &str, png: &[u8]) -> Result<Value,
         .get("request_snapshot_sha256")
         .and_then(Value::as_str)
         .unwrap_or("");
+    let capability_manifest_sha256 = job
+        .get("capability_manifest_sha256")
+        .and_then(Value::as_str)
+        .unwrap_or(IMAGE_CAPABILITY_SHA);
+    let api_graph_sha256 = job
+        .get("api_graph_sha256")
+        .and_then(Value::as_str)
+        .unwrap_or(IMAGE_GRAPH_SHA);
     let artifact = json!({
         "material_id": format!("imgmat_{}", &sha[..32]),
         "artifact_sha256": sha,
@@ -2175,8 +2272,8 @@ pub fn publish_image_job(home: &Path, job_id: &str, png: &[u8]) -> Result<Value,
         "provider_id": "local-comfyui",
         "provider_prompt_id": prompt_id,
         "target_id": target_id,
-        "capability_manifest_sha256": IMAGE_CAPABILITY_SHA,
-        "api_graph_sha256": IMAGE_GRAPH_SHA,
+        "capability_manifest_sha256": capability_manifest_sha256,
+        "api_graph_sha256": api_graph_sha256,
         "request_snapshot_sha256": snapshot_hash,
         "context_basis": job["context_basis"],
         "result_sha256": sha

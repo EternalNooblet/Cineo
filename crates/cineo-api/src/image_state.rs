@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use hmac::{Hmac, Mac};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -436,6 +437,195 @@ pub fn claim_owner(home: &Path, context_id: &str, owner_scope: &str) -> Result<(
             Ok(())
         }
     }
+}
+
+fn valid_context_id(value: &str) -> bool {
+    value.len() == 39
+        && value.starts_with("imgctx_")
+        && value[7..]
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn valid_work_id(value: &str) -> bool {
+    value.len() == 40
+        && value.starts_with("imgwork_")
+        && value[8..]
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn valid_revision_id(value: &str) -> bool {
+    value.len() == 39
+        && value.starts_with("imgrev_")
+        && value[7..]
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Context and work of one kept revision (an upscale of that revision
+/// continues its work, so the claim names the revision's home).
+pub fn revision_home(
+    home: &Path,
+    owner_scope: &str,
+    revision_id: &str,
+) -> Option<(String, String)> {
+    for context in contexts(home, owner_scope).ok()? {
+        for work in context
+            .pointer("/state/works")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if work
+                .get("saved_revisions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|revision| {
+                    revision.get("revision_id").and_then(Value::as_str) == Some(revision_id)
+                })
+            {
+                return Some((
+                    context.get("context_id")?.as_str()?.to_string(),
+                    work.get("work_id")?.as_str()?.to_string(),
+                ));
+            }
+        }
+    }
+    None
+}
+
+fn owner_token(owner_scope: &str, claim: &Value) -> Result<String, StateError> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(owner_scope.as_bytes())
+        .map_err(|_| StateError::new("image_state_unavailable", "Image state is unavailable"))?;
+    mac.update(canonical(claim).as_bytes());
+    Ok(format!(
+        "imgown_{}",
+        hex::encode(mac.finalize().into_bytes())
+    ))
+}
+
+/// The current owner claim of a context/work (`studio.image-owner-claim/1`).
+///
+/// The ids and the basis come from the append-only state the producer already
+/// writes; the basis content hash and `expected_revision` are the current
+/// ones, so a snapshot built from this claim attaches to exactly this state.
+pub fn load_current_owner(
+    home: &Path,
+    owner_scope: &str,
+    context_id: &str,
+    work_id: &str,
+    basis_kind: &str,
+    revision_id: Option<&str>,
+) -> Result<Value, StateError> {
+    if !valid_context_id(context_id) {
+        return Err(StateError::new(
+            "image_state_unavailable",
+            "Image state is unavailable",
+        ));
+    }
+    if !valid_work_id(work_id) {
+        return Err(StateError::new(
+            "image_state_unavailable",
+            "Image state is unavailable",
+        ));
+    }
+    if revision_id.is_some_and(|id| !valid_revision_id(id)) {
+        return Err(StateError::new(
+            "image_state_unavailable",
+            "Image state is unavailable",
+        ));
+    }
+    if !matches!(basis_kind, "draft" | "saved_revision") {
+        return Err(StateError::new(
+            "image_state_unavailable",
+            "Image state is unavailable",
+        ));
+    }
+    if (basis_kind == "saved_revision") != revision_id.is_some() {
+        return Err(StateError::new(
+            "image_state_unavailable",
+            "Image state is unavailable",
+        ));
+    }
+    let state = context(home, context_id)?;
+    let works = state
+        .pointer("/state/works")
+        .and_then(Value::as_array)
+        .ok_or_else(|| StateError::new("image_state_unavailable", "Image state is unavailable"))?;
+    let matching: Vec<&Value> = works
+        .iter()
+        .filter(|work| work.get("work_id").and_then(Value::as_str) == Some(work_id))
+        .collect();
+    if matching.len() != 1 {
+        return Err(StateError::new(
+            "image_state_unavailable",
+            "Image state is unavailable",
+        ));
+    }
+    let work = matching[0];
+    let (content, draft_generation) = if basis_kind == "saved_revision" {
+        let revision_id = revision_id.unwrap_or_default();
+        let revisions = work
+            .get("saved_revisions")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                StateError::new("image_state_unavailable", "Image state is unavailable")
+            })?;
+        let matching: Vec<&Value> = revisions
+            .iter()
+            .filter(|revision| {
+                revision.get("revision_id").and_then(Value::as_str) == Some(revision_id)
+            })
+            .collect();
+        if matching.len() != 1
+            || matching[0].get("work_id").and_then(Value::as_str) != Some(work_id)
+        {
+            return Err(StateError::new(
+                "image_state_unavailable",
+                "Image state is unavailable",
+            ));
+        }
+        let content = matching[0]
+            .get("content")
+            .filter(|content| content.is_object())
+            .ok_or_else(|| {
+                StateError::new("image_state_unavailable", "Image state is unavailable")
+            })?;
+        (content, None)
+    } else {
+        let content = work
+            .get("draft")
+            .filter(|draft| draft.is_object())
+            .ok_or_else(|| {
+                StateError::new("image_state_unavailable", "Image state is unavailable")
+            })?;
+        let generation = content
+            .get("draft_generation")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| {
+                StateError::new("image_state_unavailable", "Image state is unavailable")
+            })?;
+        (content, Some(generation))
+    };
+    let expected_revision = state
+        .get("revision")
+        .and_then(Value::as_u64)
+        .filter(|revision| *revision > 0)
+        .ok_or_else(|| StateError::new("image_state_unavailable", "Image state is unavailable"))?;
+    let mut claim = json!({
+        "schema": "studio.image-owner-claim/1",
+        "context_id": context_id,
+        "work_id": work_id,
+        "basis_kind": basis_kind,
+        "revision_id": revision_id,
+        "draft_generation": draft_generation,
+        "basis_content_sha256": hex_digest(canonical(content).as_bytes()),
+        "expected_revision": expected_revision
+    });
+    claim["owner_token"] = Value::String(owner_token(owner_scope, &claim)?);
+    Ok(claim)
 }
 
 fn validate_name(name: &str) -> Result<String, StateError> {

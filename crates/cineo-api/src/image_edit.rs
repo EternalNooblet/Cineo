@@ -1705,14 +1705,17 @@ pub async fn result(
         );
     }
     let key = format!("{job_id}|{}", u8::from(composite));
-    if let Some(cached) = cache_get(&key) {
+    // The cache and its build lock are process-wide; a profile switch (and a
+    // test that opens several homes) must not read another profile's result.
+    let cache_key = format!("{}|{key}", state.layout.home.display());
+    if let Some(cached) = cache_get(&cache_key) {
         return Json(cached).into_response();
     }
     if let Some(kept) = store::result(&state.layout.home, &key) {
-        cache_put(&key, &kept);
+        cache_put(&cache_key, &kept);
         return Json(kept).into_response();
     }
-    let lock = build_lock(&key);
+    let lock = build_lock(&cache_key);
     let guard =
         match tokio::time::timeout(Duration::from_secs(RESULT_WAIT_SECONDS), lock.lock()).await {
             Err(_) => {
@@ -1728,12 +1731,12 @@ pub async fn result(
             }
             Ok(guard) => guard,
         };
-    if let Some(cached) = cache_get(&key) {
+    if let Some(cached) = cache_get(&cache_key) {
         drop(guard);
         return Json(cached).into_response();
     }
     if let Some(kept) = store::result(&state.layout.home, &key) {
-        cache_put(&key, &kept);
+        cache_put(&cache_key, &kept);
         drop(guard);
         return Json(kept).into_response();
     }
@@ -1764,7 +1767,7 @@ pub async fn result(
             );
         }
     };
-    cache_put(&key, &built);
+    cache_put(&cache_key, &built);
     if let Err(error) = store::put_result(&state.layout.home, &key, &built) {
         drop(guard);
         return edit_error(StatusCode::SERVICE_UNAVAILABLE, &error);
