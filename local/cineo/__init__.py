@@ -4,7 +4,7 @@ Phase 0: one process serves the existing Continuo router under ``/api``, a
 health/capabilities surface, and loopback cookie/bearer authentication.
 """
 
-VERSION = "0.13.0"
+VERSION = "0.13.1"
 UPSTREAM_VERSION = "1.2.2"
 UPSTREAM_COMMIT = "0b72b1f"
 

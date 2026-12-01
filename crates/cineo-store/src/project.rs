@@ -582,8 +582,7 @@ pub fn read_script(
         .filter(|value| value.is_object())
         .cloned()
         .ok_or_else(|| ProjectError::new("invalid_script", "The script document is invalid"))?;
-    let fountain = read_bounded(&directory.join("script/script.fountain"), 8 * 1024 * 1024)
-        .unwrap_or_default();
+    let fountain = cineo_script::write_fountain(&state, true);
     let numbers: Value = state
         .get("scenes")
         .and_then(Value::as_object)

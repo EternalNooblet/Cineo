@@ -4,6 +4,17 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.1] - 2026-12-01
+
+### Fixed
+
+- Script reads return the editor Fountain with scene ID notes, so a second
+  whole-script save preserves the scene instead of creating a new one.
+- Shot notes are stripped from stored scene text and their IDs survive a
+  whole-script save.
+- Added a Rust-only browser check: create project, save script, save again and
+  list revisions without Python.
+
 ## [0.13.0] - 2026-12-01
 
 ### Added
