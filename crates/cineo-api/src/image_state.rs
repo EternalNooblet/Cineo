@@ -79,6 +79,11 @@ pub fn step_history_root(home: &Path) -> PathBuf {
     state_data_root(home).join("image-step-history")
 }
 
+/// The private edit records, masks and built results.
+pub fn edits_root(home: &Path) -> PathBuf {
+    state_data_root(home).join("image-edits")
+}
+
 pub fn prepared_root(home: &Path) -> PathBuf {
     // Python: prepared_cache_dir() = state_root(<base>/hermes) / "prepared".
     let legacy = home.join("hermes").join("flux3-console").join("prepared");

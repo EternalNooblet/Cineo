@@ -4,6 +4,28 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.63.0] - 2026-12-01
+
+### Added
+
+- Rust image edit: submit, capabilities, status and result, with on-disk edit
+  records/masks/results, imported-picture and kept-revision resolution,
+  variant/aggregate envelopes, the 40-second result-building path, cached
+  result builds, outpaint canvas and the proof envelope.
+- Edit capability evidence and readiness; four route tests covering validation,
+  engine-down, status and the result cache.
+
+### Notes
+
+- Box requests are validated but not rendered; a reachable engine returns
+  `edit_not_available`.
+- Remove on latent-mask targets returns `inpaint_engine_missing` because the
+  LaMa prefill engine is not ported.
+- Live latent-mask insertion covers Qwen Replace only; FLUX.3/FLUX.2/Krea
+  adapters, membrane/matte/sky stitching, prompt-enhancer history and
+  `comfy_ms` enrichment are not ported.
+- Engine-up readiness checks workflows and node classes, not live model files.
+
 ## [0.62.0] - 2026-12-01
 
 ### Added
