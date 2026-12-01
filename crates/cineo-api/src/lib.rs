@@ -274,6 +274,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/open", post(projects_open))
         .route("/projects/open-recent", post(projects_open_recent))
         .route("/projects/state", post(projects_state))
+        .route("/projects/timeline/read", post(projects_timeline_read))
         .fallback(any(proxy_handler));
 
     let media = Router::new().fallback(any(proxy_handler));
@@ -528,6 +529,32 @@ async fn projects_open_recent(
     }
     match cineo_store::project::find_recent(&state.layout.home, &body.project_id) {
         Ok(directory) => open_response(&directory, Some(&body.project_id)),
+        Err(error) => project_error(&error.code, &error.message),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelineReadBody {
+    project_ref: ProjectReferenceBody,
+    #[serde(default, rename = "detail")]
+    _detail: Option<String>,
+}
+
+async fn projects_timeline_read(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<TimelineReadBody>,
+) -> Response {
+    let reference = body.project_ref;
+    if !valid_project_id(&reference.project_id) {
+        return project_error("project_invalid", "The project identity is invalid");
+    }
+    match cineo_store::project::read_timeline(
+        &state.layout.home,
+        &reference.project_id,
+        reference.directory.as_deref(),
+    ) {
+        Ok(value) => Json(value).into_response(),
         Err(error) => project_error(&error.code, &error.message),
     }
 }

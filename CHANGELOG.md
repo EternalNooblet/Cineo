@@ -4,6 +4,17 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-01
+
+### Added
+
+- Rust timeline read route for existing `state/timeline.json` documents,
+  including revision, label and full state.
+
+### Notes
+
+- Timeline writes, script, media and generation still proxy to Python.
+
 ## [0.8.0] - 2026-12-01
 
 ### Added

@@ -157,6 +157,20 @@ async fn project_recent_open_and_state_read_the_reference_files() {
         .to_string(),
     )
     .unwrap();
+    std::fs::write(
+        project_dir.join("state/timeline.json"),
+        serde_json::json!({
+            "schema": "studio.timeline/1",
+            "project_id": project_id,
+            "revision": 4,
+            "updated_at": "2026-01-01T00:00:00Z",
+            "label": "test cut",
+            "by": "artist",
+            "state": {"timelines": [], "active": null}
+        })
+        .to_string(),
+    )
+    .unwrap();
     let registry_dir = home.path().join("plugin-data/film-suite");
     std::fs::create_dir_all(&registry_dir).unwrap();
     std::fs::write(
@@ -229,6 +243,7 @@ async fn project_recent_open_and_state_read_the_reference_files() {
     assert_eq!(value["shoot"]["revision"], 2);
 
     let response = app
+        .clone()
         .oneshot(
             request("POST", "/api/projects/state")
                 .header(header::COOKIE, &cookie)
@@ -248,6 +263,29 @@ async fn project_recent_open_and_state_read_the_reference_files() {
     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(value["revision"], 2);
     assert_eq!(value["state"]["prompt"], "hello");
+
+    let response = app
+        .oneshot(
+            request("POST", "/api/projects/timeline/read")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_ref": {"project_id": project_id},
+                        "detail": "full"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["exists"], true);
+    assert_eq!(value["revision"], 4);
+    assert_eq!(value["label"], "test cut");
 }
 
 #[tokio::test]

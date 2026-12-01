@@ -193,6 +193,70 @@ pub fn find_recent(home: &Path, project_id: &str) -> Result<PathBuf, ProjectErro
     ))
 }
 
+pub fn read_timeline(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+) -> Result<Value, ProjectError> {
+    let directory = match directory.filter(|value| !value.trim().is_empty()) {
+        Some(directory) => PathBuf::from(directory),
+        None => find_recent(home, project_id)?,
+    };
+    let directory = fs::canonicalize(directory).map_err(|_| {
+        ProjectError::new("project_unavailable", "The project folder is unavailable")
+    })?;
+    let manifest = read_bounded(&directory.join("project.json"), MAX_MANIFEST_BYTES)
+        .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|_| ()))
+        .map_err(|_| ProjectError::new("project_invalid", "The project manifest is unavailable"))?;
+    if manifest.get("project_id").and_then(Value::as_str) != Some(project_id) {
+        return Err(ProjectError::new(
+            "project_invalid",
+            "The project identity does not match",
+        ));
+    }
+    let path = directory.join("state/timeline.json");
+    let Ok(raw) = read_bounded(&path, 64 * 1024 * 1024) else {
+        return Ok(json!({
+            "exists": false,
+            "revision": 0,
+            "updated_at": null,
+            "label": "",
+            "by": "artist",
+            "state": null
+        }));
+    };
+    let envelope: Value = serde_json::from_str(&raw)
+        .map_err(|_| ProjectError::new("invalid_timeline", "The timeline document is invalid"))?;
+    if envelope.get("schema").and_then(Value::as_str) != Some("studio.timeline/1")
+        && envelope.get("schema").and_then(Value::as_str) != Some("studio.timeline/1.1")
+    {
+        return Err(ProjectError::new(
+            "invalid_timeline",
+            "The timeline document is invalid",
+        ));
+    }
+    if envelope.get("project_id").and_then(Value::as_str) != Some(project_id) {
+        return Err(ProjectError::new(
+            "invalid_timeline",
+            "The timeline belongs to another project",
+        ));
+    }
+    let Some(state) = envelope.get("state").filter(|value| value.is_object()) else {
+        return Err(ProjectError::new(
+            "invalid_timeline",
+            "The timeline document is invalid",
+        ));
+    };
+    Ok(json!({
+        "exists": true,
+        "revision": envelope.get("revision").and_then(Value::as_u64).unwrap_or(0),
+        "updated_at": envelope.get("updated_at").cloned().unwrap_or(Value::Null),
+        "label": envelope.get("label").and_then(Value::as_str).unwrap_or(""),
+        "by": envelope.get("by").and_then(Value::as_str).unwrap_or("artist"),
+        "state": state
+    }))
+}
+
 fn read_bounded(path: &Path, limit: u64) -> Result<String, ()> {
     let metadata = fs::metadata(path).map_err(|_| ())?;
     if metadata.len() > limit || !metadata.is_file() {
