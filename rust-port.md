@@ -31,7 +31,7 @@ cargo test --workspace
 .venv/bin/python -m pytest tests -q
 ```
 
-Current baseline: 104 Rust tests (1 ignored ffmpeg integration) and 44 Python
+Current baseline: 105 Rust tests (1 ignored ffmpeg integration) and 44 Python
 tests pass. The Rust routes are registered before the Python proxy fallback;
 unported paths still proxy through `CINEO_PYTHON_URL`.
 
@@ -54,6 +54,8 @@ Implemented slices:
 - H3 take facts: freeze-check and lineage reads; static video-step manifests.
 - Approved-root resolver; media list/probe/frame/peaks/poster routes; take
   review start/read/note/decide; Loose-work folders and folder grants.
+- Native MCP transport and the 208-tool catalog; route tools dispatch through
+  the HTTP API, with brief/wait/script_apply/media_import/help native.
 - Tool contracts carry method/path/core/composite dispatch data; the static
   generation catalog is generated from Python and checked in.
 
@@ -63,7 +65,7 @@ Ordered next work:
    in place).
 2. Remaining image-producer routes: edit job/status/result, compose, mask,
    upscale, preview, bridge, recipe, sources catalog, steps and image export.
-3. MCP transport over the generated 208-tool contracts.
+3. MCP export/artifact_path composites (the rest of `/mcp` is native).
 4. Generation read routes: take freeze-check/lineage, video-steps/support,
    upscale settings and sound check, then finish/upscale submission.
 5. Audio (6 routes), music (24) and the remaining voice runtime routes.

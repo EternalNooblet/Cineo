@@ -4,6 +4,28 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.37.0] - 2026-12-01
+
+### Added
+
+- Native Rust `/mcp` streamable HTTP: initialize, tools/list, tools/call,
+  resources/list, resources/read and resource templates over the generated
+  208-tool contract, with the same wire names, schemas, annotations and
+  `_meta` block.
+- Route tools dispatch to this server's own `/api` (including the Python proxy
+  fallback) with the service bearer; result shaping follows
+  `{ok, http_status, data}` and the failed-state rules.
+- Native composites: `brief`, `wait`, `script_apply`, `media_import`, `help`.
+  `export` and `artifact_path` forward to the Python MCP server while their
+  routes remain unported.
+- MCP integration test covers initialize, the 208-tool list, a route tool call,
+  help and a resource read.
+
+### Notes
+
+- The MCP `export`/`artifact_path` composites still need the Python sidecar.
+  SSE responses are not emitted; the server answers JSON.
+
 ## [0.36.0] - 2026-12-01
 
 ### Added

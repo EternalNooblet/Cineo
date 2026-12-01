@@ -33,6 +33,12 @@ pub fn video_steps() -> serde_json::Value {
         .expect("the video steps contract is valid JSON")
 }
 
+/// The 208 MCP tool contracts, embedded so the binary needs no checkout.
+pub fn tools() -> Vec<ToolContract> {
+    serde_json::from_str(include_str!("../../../rust/contracts/tools.json"))
+        .expect("the tool contracts are valid JSON")
+}
+
 /// HTTP methods a route tool may dispatch with.
 pub const TOOL_METHODS: [&str; 3] = ["GET", "POST", "PUT"];
 

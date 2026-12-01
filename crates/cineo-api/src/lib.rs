@@ -31,6 +31,7 @@ use subtle::ConstantTimeEq;
 use url::Url;
 
 mod folders;
+mod mcp;
 mod media_list;
 mod media_peaks;
 mod media_poster;
@@ -231,7 +232,7 @@ impl AppState {
 
     fn mcp_health(&self) -> Value {
         json!({
-            "enabled": self.proxy.is_some(),
+            "enabled": true,
             "profile": "full",
             "tools": MCP_TOOL_COUNT,
             "route_tools": ROUTE_TOOL_COUNT,
@@ -247,7 +248,7 @@ impl AppState {
             "version": self.version(),
             "upstream": {"version": UPSTREAM_VERSION, "commit": UPSTREAM_COMMIT},
             "profile": "full",
-            "enabled": self.proxy.is_some(),
+            "enabled": true,
             "naming": {
                 "wire": "unprefixed (for example projects_list)",
                 "opencode": "cineo_<wire> (for example cineo_projects_list)"
@@ -399,7 +400,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/auth/bootstrap/new", post(bootstrap_new))
         .route("/auth/logout", post(logout))
         .route("/events", get(events))
-        .route("/mcp", any(proxy_handler))
+        .route(
+            "/mcp",
+            any(mcp::handler).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
         .nest("/api", api)
         .nest("/media", media)
         .fallback(any(static_handler))
@@ -511,7 +515,7 @@ async fn runtime(State(state): State<Arc<AppState>>) -> Json<Value> {
         "started_at": state.started_at,
         "core": "loaded",
         "mcp": {
-            "enabled": state.proxy.is_some(),
+            "enabled": true,
             "profile": "full",
             "endpoint": "/mcp"
         }
@@ -5747,7 +5751,7 @@ pub fn write_runtime(state: &AppState) -> std::io::Result<()> {
         "port": state.config.port(),
         "started_at": state.started_at,
         "core": "loaded",
-        "mcp": {"enabled": state.proxy.is_some(), "profile": "full"}
+        "mcp": {"enabled": true, "profile": "full"}
     }))
 }
 
