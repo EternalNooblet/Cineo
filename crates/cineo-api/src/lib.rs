@@ -33,6 +33,7 @@ use url::Url;
 mod folders;
 mod image_options;
 mod mcp;
+mod media_control;
 mod media_list;
 mod media_peaks;
 mod media_poster;
@@ -369,6 +370,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/cancel", post(generation_cancel))
         .route("/projects/{project_id}/media", get(projects_media))
         .route("/media/list", post(media_list::list))
+        .route("/media/control/list", post(media_control::list))
+        .route("/media/control/use", post(media_control::use_layer))
         .route("/media/peaks", post(media_peaks::peaks))
         .route("/media/trim", post(media_trim::trim))
         .route("/media/thumb", post(media_thumb::thumb))

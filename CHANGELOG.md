@@ -4,6 +4,21 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.47.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/media/control/list` and `/api/media/control/use`: the read-only
+  control-layer index (`studio.control-layers/1`), path containment, newest
+  layer per source/layer/range, grouped Media items, motion-guide, camera and
+  picture-control hand-offs, and the scratch motion-guide refusal.
+- Tests seed an index with a pose clip and a camera sentence and cover list,
+  both hand-offs, wrong use and an unknown layer.
+
+### Notes
+
+- The extract/status/stop routes still run the Python extraction service.
+
 ## [0.46.0] - 2026-12-01
 
 ### Added
