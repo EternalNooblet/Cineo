@@ -206,11 +206,6 @@ fn approved_roots(directory: &Path, manifest: &Value) -> Vec<String> {
             }
         }
     }
-    let project = std::fs::canonicalize(directory).unwrap_or_else(|_| directory.to_path_buf());
-    let project = project.to_string_lossy().to_string();
-    if !roots.contains(&project) {
-        roots.push(project);
-    }
     roots
 }
 
