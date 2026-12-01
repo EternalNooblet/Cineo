@@ -113,7 +113,8 @@ impl EvidenceStore {
     fn write(&self, kind: &str, value: &Value, id: &str) -> Result<(), EvidenceError> {
         let path = self.path(kind, id);
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|_| store_error("private_store_unavailable"))?;
+            std::fs::create_dir_all(parent)
+                .map_err(|_| store_error("private_store_unavailable"))?;
         }
         let bytes = music_contracts::canonical_json(value).into_bytes();
         if path.is_file() {
@@ -169,7 +170,9 @@ fn int(value: &Value) -> Option<i64> {
 }
 
 fn curve(value: &Value) -> Result<Vec<Value>, EvidenceError> {
-    let rows = value.as_array().ok_or_else(|| store_error("invalid_artifact"))?;
+    let rows = value
+        .as_array()
+        .ok_or_else(|| store_error("invalid_artifact"))?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let time = number(row.get("time").unwrap_or(&Value::Null))
@@ -293,8 +296,14 @@ fn validate_v6(payload: &Value) -> Result<(), EvidenceError> {
         || object.get("accents").and_then(Value::as_array).is_none()
         || object.get("energy").and_then(Value::as_array).is_none()
         || object.get("peaks").and_then(Value::as_array).is_none()
-        || object.get("tempo_curve").and_then(Value::as_array).is_none()
-        || object.get("tempo_curve_raw").and_then(Value::as_array).is_none()
+        || object
+            .get("tempo_curve")
+            .and_then(Value::as_array)
+            .is_none()
+        || object
+            .get("tempo_curve_raw")
+            .and_then(Value::as_array)
+            .is_none()
     {
         return Err(store_error("invalid_artifact"));
     }
@@ -315,7 +324,10 @@ fn catalog_facts(row: Option<&Value>) -> Value {
     facts.insert("match".to_string(), Value::Null);
     facts.insert("recording_id".to_string(), Value::Null);
     facts.insert("title".to_string(), Value::Null);
-    facts.insert("catalog_snapshot_hash".to_string(), Value::String(String::new()));
+    facts.insert(
+        "catalog_snapshot_hash".to_string(),
+        Value::String(String::new()),
+    );
     facts.insert("tempo".to_string(), Value::Null);
     facts.insert("meter".to_string(), Value::Null);
     facts.insert("structure".to_string(), Value::Null);
@@ -330,20 +342,29 @@ fn catalog_facts(row: Option<&Value>) -> Value {
         facts.insert("match".to_string(), Value::String("sha256".to_string()));
         facts.insert("recording_id".to_string(), Value::String(id.to_string()));
         facts.insert("title".to_string(), Value::String(title.to_string()));
-        facts.insert("tempo".to_string(), row.get("tempo").cloned().unwrap_or(Value::Null));
-        facts.insert("meter".to_string(), row.get("meter").cloned().unwrap_or(Value::Null));
+        facts.insert(
+            "tempo".to_string(),
+            row.get("tempo").cloned().unwrap_or(Value::Null),
+        );
+        facts.insert(
+            "meter".to_string(),
+            row.get("meter").cloned().unwrap_or(Value::Null),
+        );
         facts.insert(
             "structure".to_string(),
             row.get("structure").cloned().unwrap_or(Value::Null),
         );
         facts.insert(
             "citations".to_string(),
-            row.get("evidence").cloned().unwrap_or_else(|| Value::Array(Vec::new())),
+            row.get("evidence")
+                .cloned()
+                .unwrap_or_else(|| Value::Array(Vec::new())),
         );
     }
     let mut projection = facts.clone();
     projection.remove("catalog_snapshot_hash");
-    let hash = music_contracts::sha256_hex(&music_contracts::canonical_json(&Value::Object(projection)));
+    let hash =
+        music_contracts::sha256_hex(&music_contracts::canonical_json(&Value::Object(projection)));
     facts.insert("catalog_snapshot_hash".to_string(), Value::String(hash));
     Value::Object(facts)
 }
@@ -373,8 +394,7 @@ fn events(
 pub fn import_v6(payload: &Value) -> Result<(Value, Value), EvidenceError> {
     validate_v6(payload)?;
     let item = payload;
-    let raw_payload_sha256 =
-        music_contracts::sha256_hex(&music_contracts::canonical_json(item));
+    let raw_payload_sha256 = music_contracts::sha256_hex(&music_contracts::canonical_json(item));
     let mut normalized = item.as_object().cloned().unwrap_or_else(Map::new);
     for field in ["source_path", "analyzed_at", "peaks", "integer_spans"] {
         normalized.remove(field);
@@ -387,9 +407,10 @@ pub fn import_v6(payload: &Value) -> Result<(Value, Value), EvidenceError> {
     let catalog_match = row.is_some();
 
     let sections = item["sections"].as_array().cloned().unwrap_or_default();
-    let sections_overridden = sections
-        .iter()
-        .any(|row| row.as_object().is_some_and(|row| row.contains_key("source")));
+    let sections_overridden = sections.iter().any(|row| {
+        row.as_object()
+            .is_some_and(|row| row.contains_key("source"))
+    });
     let mixed = item["tempo_global"]["source"].as_str() == Some("recording_catalog")
         || item["meter"]["source"].as_str() == Some("recording_catalog")
         || sections_overridden;
@@ -447,7 +468,11 @@ pub fn import_v6(payload: &Value) -> Result<(Value, Value), EvidenceError> {
         _ => "available",
     };
     let mut tempo_candidates = Vec::new();
-    for source_row in tempo_global["candidates"].as_array().cloned().unwrap_or_default() {
+    for source_row in tempo_global["candidates"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+    {
         let mut body = Map::new();
         body.insert("bpm".to_string(), source_row["bpm"].clone());
         body.insert("relation".to_string(), source_row["relation"].clone());
@@ -457,7 +482,10 @@ pub fn import_v6(payload: &Value) -> Result<(Value, Value), EvidenceError> {
                 legacy_source(source_row["source"].as_str().unwrap_or("signal")).to_string(),
             ),
         );
-        body.insert("method".to_string(), Value::String(tempo_method.to_string()));
+        body.insert(
+            "method".to_string(),
+            Value::String(tempo_method.to_string()),
+        );
         body.insert("confidence".to_string(), source_row["confidence"].clone());
         body.insert(
             "selected_for_grid".to_string(),
@@ -501,7 +529,10 @@ pub fn import_v6(payload: &Value) -> Result<(Value, Value), EvidenceError> {
             "source".to_string(),
             Value::String(legacy_source(meter["source"].as_str().unwrap_or("signal")).to_string()),
         );
-        body.insert("method".to_string(), Value::String(meter_method.to_string()));
+        body.insert(
+            "method".to_string(),
+            Value::String(meter_method.to_string()),
+        );
         body.insert("confidence".to_string(), meter["confidence"].clone());
         meter_candidates.push(candidate("meter", &body));
     }

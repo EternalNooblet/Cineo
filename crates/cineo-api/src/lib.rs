@@ -403,7 +403,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/music/analyse/start", post(music::analyse_start))
         .route("/music/analyse/status", post(music::analyse_status))
         .route("/music/analyse/stop", post(music::analyse_stop))
-        .route("/music/interpretation/read", post(music::interpretation_read))
+        .route(
+            "/music/interpretation/read",
+            post(music::interpretation_read),
+        )
         .route("/music/interpretation", put(music::interpretation_write))
         .route("/music/evidence/import-v6", post(music::evidence_import))
         .route("/music/evidence/read", post(music::evidence_read))

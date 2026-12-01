@@ -177,12 +177,20 @@ fn string_value(value: &Value, path: &str, max_bytes: usize) -> Result<String, C
         return Err(fail(path, "expected a string"));
     };
     if text.len() > max_bytes {
-        return Err(fail(path, &format!("UTF-8 length exceeds {max_bytes} bytes")));
+        return Err(fail(
+            path,
+            &format!("UTF-8 length exceeds {max_bytes} bytes"),
+        ));
     }
     Ok(text.to_string())
 }
 
-fn num(value: &Value, path: &str, minimum: Option<f64>, maximum: Option<f64>) -> Result<f64, ContractError> {
+fn num(
+    value: &Value,
+    path: &str,
+    minimum: Option<f64>,
+    maximum: Option<f64>,
+) -> Result<f64, ContractError> {
     let Some(number) = value.as_f64() else {
         return Err(fail(path, "expected a JSON number"));
     };
@@ -230,7 +238,11 @@ fn boolean(value: &Value, path: &str) -> Result<bool, ContractError> {
         .ok_or_else(|| fail(path, "expected a JSON boolean"))
 }
 
-fn enum_value<'a>(value: &'a Value, path: &str, allowed: &[&'a str]) -> Result<&'a str, ContractError> {
+fn enum_value<'a>(
+    value: &'a Value,
+    path: &str,
+    allowed: &[&'a str],
+) -> Result<&'a str, ContractError> {
     let Some(text) = value.as_str() else {
         return Err(fail(path, "expected a string"));
     };
@@ -261,10 +273,9 @@ fn valid_id(value: &Value, path: &str, prefix: Option<&str>) -> Result<String, C
     if !first.is_ascii_lowercase() && !first.is_ascii_digit() {
         return Err(fail(path, "has an invalid stable ID"));
     }
-    if !text
-        .chars()
-        .all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || "._-".contains(character))
-    {
+    if !text.chars().all(|character| {
+        character.is_ascii_lowercase() || character.is_ascii_digit() || "._-".contains(character)
+    }) {
         return Err(fail(path, "has an invalid stable ID"));
     }
     if text.len() > 96 {
@@ -279,7 +290,10 @@ fn valid_id(value: &Value, path: &str, prefix: Option<&str>) -> Result<String, C
 }
 
 pub fn valid_sha(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn sha(value: &Value, path: &str) -> Result<String, ContractError> {
@@ -418,7 +432,10 @@ fn validate_tempo_body(value: &Value, path: &str) -> Result<Value, ContractError
     };
     if mode_text == "fixed" {
         if bpm.is_none() || selected.is_some() {
-            return Err(fail(path, "fixed tempo requires bpm and no selected candidate"));
+            return Err(fail(
+                path,
+                "fixed tempo requires bpm and no selected candidate",
+            ));
         }
     } else if bpm.is_some() {
         return Err(fail(
@@ -438,7 +455,10 @@ fn validate_tempo_body(value: &Value, path: &str) -> Result<Value, ContractError
         &["inherit", "detected_beats", "regular_grid"],
     )?;
     if mode_text == "no_pulse" && grid_source != "inherit" {
-        return Err(fail(&format!("{path}.grid_source"), "no_pulse requires inherit"));
+        return Err(fail(
+            &format!("{path}.grid_source"),
+            "no_pulse requires inherit",
+        ));
     }
     let beat_unit = enum_value_str(
         &item["beat_unit"],
@@ -459,7 +479,10 @@ fn validate_tempo_body(value: &Value, path: &str) -> Result<Value, ContractError
         "bpm".to_string(),
         bpm.map(number_value).unwrap_or(Value::Null),
     );
-    out.insert("beat_unit".to_string(), Value::String(beat_unit.to_string()));
+    out.insert(
+        "beat_unit".to_string(),
+        Value::String(beat_unit.to_string()),
+    );
     out.insert(
         "grid_source".to_string(),
         Value::String(grid_source.to_string()),
@@ -468,12 +491,19 @@ fn validate_tempo_body(value: &Value, path: &str) -> Result<Value, ContractError
     Ok(Value::Object(out))
 }
 
-fn enum_value_str<'a>(value: &'a Value, path: &str, allowed: &[&'a str]) -> Result<&'a str, ContractError> {
+fn enum_value_str<'a>(
+    value: &'a Value,
+    path: &str,
+    allowed: &[&'a str],
+) -> Result<&'a str, ContractError> {
     let Some(text) = value.as_str() else {
         return Err(fail(path, "expected a string"));
     };
     if !allowed.contains(&text) {
-        return Err(fail(path, &format!("must be one of {}", allowed.join(", "))));
+        return Err(fail(
+            path,
+            &format!("must be one of {}", allowed.join(", ")),
+        ));
     }
     Ok(text)
 }
@@ -486,7 +516,13 @@ fn validate_meter_body(
     let item = object(
         value,
         path,
-        &["mode", "numerator", "denominator", "regions", "confirmed_by_artist"],
+        &[
+            "mode",
+            "numerator",
+            "denominator",
+            "regions",
+            "confirmed_by_artist",
+        ],
     )?;
     let mode = enum_value_str(
         &item["mode"],
@@ -560,10 +596,7 @@ fn validate_meter_body(
         )?;
         let rid = valid_id(&row["region_id"], &format!("{where_}.region_id"), None)?;
         if !seen.insert(rid.clone()) {
-            return Err(fail(
-                &format!("{where_}.region_id"),
-                "must be unique",
-            ));
+            return Err(fail(&format!("{where_}.region_id"), "must be unique"));
         }
         let (start, end) = time_range(
             &row["start_seconds"],
@@ -689,14 +722,15 @@ fn validate_section_body(
     let item = object(
         value,
         path,
-        &["section_id", "start_seconds", "end_seconds", "label", "status"],
+        &[
+            "section_id",
+            "start_seconds",
+            "end_seconds",
+            "label",
+            "status",
+        ],
     )?;
-    let (start, end) = time_range(
-        &item["start_seconds"],
-        &item["end_seconds"],
-        path,
-        duration,
-    )?;
+    let (start, end) = time_range(&item["start_seconds"], &item["end_seconds"], path, duration)?;
     let section_id = valid_id(&item["section_id"], &format!("{path}.section_id"), None)?;
     let label = string_value(&item["label"], &format!("{path}.label"), 256)?;
     let status = enum_value_str(
@@ -729,7 +763,11 @@ fn validate_lyrics(value: &Value, path: &str) -> Result<Value, ContractError> {
             "words",
         ],
     )?;
-    let original = string_value(&item["original_text"], &format!("{path}.original_text"), MAX_STRING_BYTES)?;
+    let original = string_value(
+        &item["original_text"],
+        &format!("{path}.original_text"),
+        MAX_STRING_BYTES,
+    )?;
     let language = if item["language"].is_null() {
         None
     } else {
@@ -741,12 +779,10 @@ fn validate_lyrics(value: &Value, path: &str) -> Result<Value, ContractError> {
                 "is not a bounded BCP-47-style language tag",
             ));
         };
-        let head_ok = (2..=8).contains(&head.len()) && head.bytes().all(|byte| byte.is_ascii_alphabetic());
+        let head_ok =
+            (2..=8).contains(&head.len()) && head.bytes().all(|byte| byte.is_ascii_alphabetic());
         let tail_ok = parts.all(|part| {
-            (1..=8).contains(&part.len())
-                && part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric())
+            (1..=8).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
         });
         if !head_ok || !tail_ok {
             return Err(fail(
@@ -797,11 +833,7 @@ pub fn validate_interpretation_body(
     let mut seen = HashSet::new();
     let mut previous_end: Option<f64> = None;
     for (index, section) in sections.iter().enumerate() {
-        let normalized = validate_section_body(
-            section,
-            &format!("$.sections[{index}]"),
-            duration,
-        )?;
+        let normalized = validate_section_body(section, &format!("$.sections[{index}]"), duration)?;
         let id = normalized["section_id"].as_str().unwrap_or("").to_string();
         if !seen.insert(id.clone()) {
             return Err(fail(
@@ -823,7 +855,10 @@ pub fn validate_interpretation_body(
         output.push(normalized);
     }
     let mut body = Map::new();
-    body.insert("tempo".to_string(), validate_tempo_body(&top["tempo"], "$.tempo")?);
+    body.insert(
+        "tempo".to_string(),
+        validate_tempo_body(&top["tempo"], "$.tempo")?,
+    );
     body.insert(
         "meter".to_string(),
         validate_meter_body(&top["meter"], "$.meter", duration)?,
@@ -833,7 +868,10 @@ pub fn validate_interpretation_body(
         validate_downbeat_body(&top["downbeat"], "$.downbeat", duration)?,
     );
     body.insert("sections".to_string(), Value::Array(output));
-    body.insert("lyrics".to_string(), validate_lyrics(&top["lyrics"], "$.lyrics")?);
+    body.insert(
+        "lyrics".to_string(),
+        validate_lyrics(&top["lyrics"], "$.lyrics")?,
+    );
     Ok(Value::Object(body))
 }
 
@@ -949,11 +987,7 @@ pub fn validate_interpretation(
     Ok(value)
 }
 
-pub fn validate_integral_pulse_count(
-    numerator: i64,
-    denominator: i64,
-    beat_unit: &str,
-) -> bool {
+pub fn validate_integral_pulse_count(numerator: i64, denominator: i64, beat_unit: &str) -> bool {
     let factor = UNIT_FACTORS
         .iter()
         .find(|(name, _)| *name == beat_unit)
@@ -978,10 +1012,7 @@ pub fn validate_interpretation_against_evidence(
     };
     let evidence = validate_evidence(evidence)?;
     if evidence["track_sha256"].as_str() != Some(track.as_str()) {
-        return Err(fail(
-            "track_sha256",
-            "does not match Evidence track_sha256",
-        ));
+        return Err(fail("track_sha256", "does not match Evidence track_sha256"));
     }
     let duration = evidence["analyzer"]["decoded_audio"]["duration_seconds"]
         .as_f64()
@@ -1020,7 +1051,9 @@ pub fn validate_interpretation_against_evidence(
     if grid_source == "detected_beats" {
         let beats = &evidence["families"]["beats"];
         if beats["status"].as_str() == Some("unavailable")
-            || beats["events"].as_array().is_none_or(|rows| rows.is_empty())
+            || beats["events"]
+                .as_array()
+                .is_none_or(|rows| rows.is_empty())
         {
             return Err(fail(
                 "$.tempo.grid_source",
@@ -1042,7 +1075,9 @@ pub fn validate_interpretation_against_evidence(
             Some("inherit") => {
                 let family = &evidence["families"]["downbeats"];
                 family["status"].as_str() != Some("unavailable")
-                    && family["events"].as_array().is_some_and(|rows| !rows.is_empty())
+                    && family["events"]
+                        .as_array()
+                        .is_some_and(|rows| !rows.is_empty())
             }
             _ => false,
         };
@@ -1076,7 +1111,9 @@ pub fn validate_interpretation_against_evidence(
     if mode != "no_pulse" && grid_source == "inherit" {
         let beats = &evidence["families"]["beats"];
         if beats["status"].as_str() != Some("unavailable")
-            && beats["events"].as_array().is_some_and(|rows| !rows.is_empty())
+            && beats["events"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty())
         {
             effective_detected = true;
         }
@@ -1128,7 +1165,12 @@ pub fn validate_interpretation_against_evidence(
             ));
         }
     } else if mode != "no_pulse" && meter["mode"].as_str() == Some("mixed") {
-        for (index, region) in meter["regions"].as_array().into_iter().flatten().enumerate() {
+        for (index, region) in meter["regions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
             let numerator = region["numerator"].as_i64().unwrap_or(0);
             let denominator = region["denominator"].as_i64().unwrap_or(0);
             if !validate_integral_pulse_count(numerator, denominator, beat_unit) {
@@ -1159,7 +1201,9 @@ fn effective_validation_bpm(body: &Value, evidence: &Value) -> Option<f64> {
     }
     let catalog = &evidence["families"]["catalog_facts"];
     if catalog["match"].as_str() == Some("sha256")
-        && catalog["citations"].as_array().is_some_and(|rows| !rows.is_empty())
+        && catalog["citations"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
     {
         let catalog_tempo = &catalog["tempo"];
         if catalog_tempo.is_object() {
@@ -1177,7 +1221,9 @@ fn effective_validation_bpm(body: &Value, evidence: &Value) -> Option<f64> {
             }
         }
     }
-    if evidence["families"]["tempo"]["status"].as_str() == Some("ambiguous") || candidates.is_empty() {
+    if evidence["families"]["tempo"]["status"].as_str() == Some("ambiguous")
+        || candidates.is_empty()
+    {
         return None;
     }
     let selected_for_grid: Vec<&Value> = candidates
@@ -1284,7 +1330,10 @@ pub fn validate_evidence(value: &Value) -> Result<Value, ContractError> {
             .get(key)
             .ok_or_else(|| fail("$", &format!("missing key(s): {key}")))?;
     }
-    let families = object.get("families").and_then(Value::as_object).ok_or_else(|| fail("$.families", "expected an object"))?;
+    let families = object
+        .get("families")
+        .and_then(Value::as_object)
+        .ok_or_else(|| fail("$.families", "expected an object"))?;
     for key in [
         "tempo",
         "beats",
@@ -1302,10 +1351,23 @@ pub fn validate_evidence(value: &Value) -> Result<Value, ContractError> {
             .get(key)
             .ok_or_else(|| fail("$.families", &format!("missing key(s): {key}")))?;
     }
-    let analyzer = object.get("analyzer").and_then(Value::as_object).ok_or_else(|| fail("$.analyzer", "expected an object"))?;
-    let decoded = analyzer.get("decoded_audio").and_then(Value::as_object).ok_or_else(|| fail("$.analyzer.decoded_audio", "expected an object"))?;
-    if decoded.get("duration_seconds").and_then(Value::as_f64).is_none_or(|value| value <= 0.0) {
-        return Err(fail("$.analyzer.decoded_audio.duration_seconds", "must be > 0"));
+    let analyzer = object
+        .get("analyzer")
+        .and_then(Value::as_object)
+        .ok_or_else(|| fail("$.analyzer", "expected an object"))?;
+    let decoded = analyzer
+        .get("decoded_audio")
+        .and_then(Value::as_object)
+        .ok_or_else(|| fail("$.analyzer.decoded_audio", "expected an object"))?;
+    if decoded
+        .get("duration_seconds")
+        .and_then(Value::as_f64)
+        .is_none_or(|value| value <= 0.0)
+    {
+        return Err(fail(
+            "$.analyzer.decoded_audio.duration_seconds",
+            "must be > 0",
+        ));
     }
     Ok(value.clone())
 }
@@ -1331,7 +1393,10 @@ pub fn validate_waveform(value: &Value) -> Result<Value, ContractError> {
     if buckets.len() as i64 != bucket_count {
         return Err(fail("$.buckets", "length must equal bucket_count"));
     }
-    let waveform_id = object.get("waveform_id").and_then(Value::as_str).unwrap_or("");
+    let waveform_id = object
+        .get("waveform_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     if waveform_id != compute_waveform_id(value) {
         return Err(fail(
             "$.waveform_id",

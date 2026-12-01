@@ -125,7 +125,11 @@ fn finite(value: &Value, label: &str, minimum: Option<f64>) -> Result<f64, Bridg
     Ok(number)
 }
 
-fn optional_text(value: &Value, label: &str, maximum: usize) -> Result<Option<String>, BridgeError> {
+fn optional_text(
+    value: &Value,
+    label: &str,
+    maximum: usize,
+) -> Result<Option<String>, BridgeError> {
     if value.is_null() {
         return Ok(None);
     }
@@ -138,7 +142,12 @@ fn optional_text(value: &Value, label: &str, maximum: usize) -> Result<Option<St
     Ok(Some(text.to_string()))
 }
 
-fn keys(value: &Value, label: &str, required: &[&str], optional: &[&str]) -> Result<Map<String, Value>, BridgeError> {
+fn keys(
+    value: &Value,
+    label: &str,
+    required: &[&str],
+    optional: &[&str],
+) -> Result<Map<String, Value>, BridgeError> {
     let Some(object) = value.as_object() else {
         return Err(fail(&format!("{label} fields are invalid")));
     };
@@ -152,7 +161,11 @@ fn keys(value: &Value, label: &str, required: &[&str], optional: &[&str]) -> Res
     Ok(object.clone())
 }
 
-fn exact_keys(value: &Value, label: &str, required: &[&str]) -> Result<Map<String, Value>, BridgeError> {
+fn exact_keys(
+    value: &Value,
+    label: &str,
+    required: &[&str],
+) -> Result<Map<String, Value>, BridgeError> {
     keys(value, label, required, &[])
 }
 
@@ -198,9 +211,9 @@ fn validate_music_block(value: &Value) -> Result<(), BridgeError> {
         return Err(fail("music fields are invalid"));
     };
     if !MUSIC_KEYS.iter().all(|key| object.contains_key(*key))
-        || object
-            .keys()
-            .any(|key| !MUSIC_KEYS.contains(&key.as_str()) && !MUSIC_OPTIONAL_KEYS.contains(&key.as_str()))
+        || object.keys().any(|key| {
+            !MUSIC_KEYS.contains(&key.as_str()) && !MUSIC_OPTIONAL_KEYS.contains(&key.as_str())
+        })
     {
         return Err(fail("music fields are invalid"));
     }
@@ -208,7 +221,10 @@ fn validate_music_block(value: &Value) -> Result<(), BridgeError> {
         let key = exact_keys(&object["key"], "music.key", &["name", "mode", "sure"])?;
         let name = key["name"].as_str().unwrap_or("");
         let mode = key["mode"].as_str().unwrap_or("");
-        if !KEY_NAMES.contains(&name) || !matches!(mode, "major" | "minor") || !key["sure"].is_boolean() {
+        if !KEY_NAMES.contains(&name)
+            || !matches!(mode, "major" | "minor")
+            || !key["sure"].is_boolean()
+        {
             return Err(fail("music.key is invalid"));
         }
     }
@@ -255,18 +271,20 @@ fn validate_music_block(value: &Value) -> Result<(), BridgeError> {
             return Err(fail("music.tempo.word is invalid"));
         }
         if !tempo["engine"].is_null()
-            && !tempo["engine"].as_str().is_some_and(|engine| ENGINE_IDS.contains(&engine))
+            && !tempo["engine"]
+                .as_str()
+                .is_some_and(|engine| ENGINE_IDS.contains(&engine))
         {
             return Err(fail("music.tempo.engine is invalid"));
         }
         for name in ["reason", "status", "meter_status", "decoder"] {
             if !tempo[name].is_null() {
-                let ok = tempo[name]
-                    .as_str()
-                    .is_some_and(|text| {
-                        (1..=24).contains(&text.len())
-                            && text.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_')
-                    });
+                let ok = tempo[name].as_str().is_some_and(|text| {
+                    (1..=24).contains(&text.len())
+                        && text
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+                });
                 if !ok {
                     return Err(fail(&format!("music.tempo.{name} is invalid")));
                 }
@@ -293,9 +311,14 @@ fn validate_music_block(value: &Value) -> Result<(), BridgeError> {
         if markers.len() > 200 {
             return Err(fail("music.markers is invalid"));
         }
-        let re = Regex::new(r"^music:[0-9a-f]{12}:(?:m[0-9]{1,6}|cue[1-9])$").expect("marker regex");
+        let re =
+            Regex::new(r"^music:[0-9a-f]{12}:(?:m[0-9]{1,6}|cue[1-9])$").expect("marker regex");
         for row in markers {
-            let row = exact_keys(row, "music.markers row", &["id", "time", "frame", "cue", "by"])?;
+            let row = exact_keys(
+                row,
+                "music.markers row",
+                &["id", "time", "frame", "cue", "by"],
+            )?;
             if !row["id"].as_str().is_some_and(|id| re.is_match(id)) {
                 return Err(fail("music.markers id is invalid"));
             }
@@ -328,17 +351,16 @@ fn validate_music_block(value: &Value) -> Result<(), BridgeError> {
         )?;
         if !readout["bar_beat"].is_null() {
             let ok = readout["bar_beat"].as_str().is_some_and(|text| {
-                text == "–"
-                    || {
-                        let mut parts = text.split('.');
-                        let bar = parts.next().unwrap_or("");
-                        let beat = parts.next().unwrap_or("");
-                        parts.next().is_none()
-                            && (1..=5).contains(&bar.len())
-                            && bar.bytes().all(|byte| byte.is_ascii_digit())
-                            && (1..=2).contains(&beat.len())
-                            && beat.bytes().all(|byte| byte.is_ascii_digit())
-                    }
+                text == "–" || {
+                    let mut parts = text.split('.');
+                    let bar = parts.next().unwrap_or("");
+                    let beat = parts.next().unwrap_or("");
+                    parts.next().is_none()
+                        && (1..=5).contains(&bar.len())
+                        && bar.bytes().all(|byte| byte.is_ascii_digit())
+                        && (1..=2).contains(&beat.len())
+                        && beat.bytes().all(|byte| byte.is_ascii_digit())
+                }
             });
             if !ok {
                 return Err(fail("music.readout.bar_beat is invalid"));
@@ -379,12 +401,7 @@ fn validate_music_block(value: &Value) -> Result<(), BridgeError> {
         }
     }
     if let Some(inspector) = object.get("inspector") {
-        let inspector = keys(
-            inspector,
-            "music.inspector",
-            &["open", "tab"],
-            &["markers"],
-        )?;
+        let inspector = keys(inspector, "music.inspector", &["open", "tab"], &["markers"])?;
         if !inspector["open"].is_boolean()
             || !inspector["tab"]
                 .as_str()
@@ -486,7 +503,11 @@ pub fn validate_state(state: &Value) -> Result<Value, BridgeError> {
     if track["selected"].as_bool().unwrap_or(false) && name.is_none() {
         return Err(fail("selected track needs a name"));
     }
-    let analysis = exact_keys(&object["analysis"], "analysis", &["status", "available", "duration"])?;
+    let analysis = exact_keys(
+        &object["analysis"],
+        "analysis",
+        &["status", "available", "duration"],
+    )?;
     if !matches!(
         analysis["status"].as_str(),
         Some("none" | "loading" | "ready" | "error")
@@ -508,7 +529,14 @@ pub fn validate_state(state: &Value) -> Result<Value, BridgeError> {
     let transport = exact_keys(
         &object["transport"],
         "transport",
-        &["status", "ready", "playing", "logical_time", "media_duration", "error_code"],
+        &[
+            "status",
+            "ready",
+            "playing",
+            "logical_time",
+            "media_duration",
+            "error_code",
+        ],
     )?;
     let status = transport["status"].as_str().unwrap_or("");
     if status.chars().count() > 40 {
@@ -524,7 +552,10 @@ pub fn validate_state(state: &Value) -> Result<Value, BridgeError> {
     }
     optional_text(&transport["error_code"], "transport.error_code", 96)?;
     let notice = exact_keys(&object["notice"], "notice", &["tone", "text"])?;
-    if !matches!(notice["tone"].as_str(), Some("info" | "success" | "warning" | "error")) {
+    if !matches!(
+        notice["tone"].as_str(),
+        Some("info" | "success" | "warning" | "error")
+    ) {
         return Err(fail("notice.tone is invalid"));
     }
     let text = notice["text"].as_str().unwrap_or("");
@@ -582,12 +613,15 @@ impl MusicBridgeStore {
 
     fn read_json(path: &Path) -> Option<Value> {
         let text = std::fs::read_to_string(path).ok()?;
-        serde_json::from_str::<Value>(&text).ok().filter(Value::is_object)
+        serde_json::from_str::<Value>(&text)
+            .ok()
+            .filter(Value::is_object)
     }
 
     fn write_json(path: &Path, value: &Value) -> Result<(), BridgeError> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|_| fail("Music bridge storage is unavailable"))?;
+            std::fs::create_dir_all(parent)
+                .map_err(|_| fail("Music bridge storage is unavailable"))?;
         }
         let bytes = music_contracts::canonical_json(value).into_bytes();
         cineo_store::atomic_write(path, &bytes, 0o600)
@@ -649,18 +683,25 @@ impl MusicBridgeStore {
             let Some(action) = record.get("action").and_then(Value::as_str) else {
                 continue;
             };
-            let expires = record.get("expires_at").and_then(Value::as_f64).unwrap_or(0.0);
+            let expires = record
+                .get("expires_at")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
             if found_window != window || expires <= moment {
                 let _ = std::fs::remove_file(&path);
                 continue;
             }
-            let created = record.get("created_at").and_then(Value::as_f64).unwrap_or(0.0);
+            let created = record
+                .get("created_at")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
             if created < since {
                 continue;
             }
-            if context_epoch
-                .is_some_and(|epoch| record.get("context_epoch").and_then(Value::as_str) != Some(epoch) && !record["context_epoch"].is_null())
-            {
+            if context_epoch.is_some_and(|epoch| {
+                record.get("context_epoch").and_then(Value::as_str) != Some(epoch)
+                    && !record["context_epoch"].is_null()
+            }) {
                 continue;
             }
             if action_id(found_action).is_err()
@@ -672,8 +713,14 @@ impl MusicBridgeStore {
             rows.push(record);
         }
         rows.sort_by(|left, right| {
-            let left_time = left.get("created_at").and_then(Value::as_f64).unwrap_or(0.0);
-            let right_time = right.get("created_at").and_then(Value::as_f64).unwrap_or(0.0);
+            let left_time = left
+                .get("created_at")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let right_time = right
+                .get("created_at")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
             left_time
                 .partial_cmp(&right_time)
                 .unwrap_or(std::cmp::Ordering::Equal)
@@ -698,7 +745,14 @@ impl MusicBridgeStore {
         let ack = exact_keys(
             ack,
             "ack",
-            &["ok", "reason_code", "message", "applied", "revision", "context_epoch"],
+            &[
+                "ok",
+                "reason_code",
+                "message",
+                "applied",
+                "revision",
+                "context_epoch",
+            ],
         )?;
         if !ack["ok"].is_boolean()
             || (!ack["reason_code"].is_null() && !ack["reason_code"].is_string())

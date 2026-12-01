@@ -14,17 +14,14 @@ use crate::music_cache;
 
 pub const SCHEMA: &str = "studio.music-targets/1";
 pub const TAKES_SCHEMA: &str = "studio.music-takes/1";
-pub const TARGET_IDS: [&str; 3] = [
-    "sa3-small-music-v1",
-    "yue2-song-v1",
-    "foundation1-loop-v1",
-];
+pub const TARGET_IDS: [&str; 3] = ["sa3-small-music-v1", "yue2-song-v1", "foundation1-loop-v1"];
 pub const HEADROOM_DB: i64 = -6;
 const FOUNDATION1_TRAINED_BPM: (i64, i64) = (100, 150);
 const FOUNDATION1_TRAINED_SECONDS: f64 = 20.0;
 const KEEP_TAKES: usize = 4;
 
-const SA3: &str = include_str!("../../../core/dashboard/workflows/sa3-small-music-v1/manifest.json");
+const SA3: &str =
+    include_str!("../../../core/dashboard/workflows/sa3-small-music-v1/manifest.json");
 const YUE2: &str = include_str!("../../../core/dashboard/workflows/yue2-song-v1/manifest.json");
 const FOUNDATION1: &str =
     include_str!("../../../core/dashboard/workflows/foundation1-loop-v1/manifest.json");
@@ -86,8 +83,9 @@ pub fn public_target(manifest: &Value) -> Value {
     if engine == "sa3" {
         for control in &mut controls {
             if control["id"].as_str() == Some("key") {
-                control["hint"] =
-                    Value::String("A hint in the prompt: the model does not always follow the key".to_string());
+                control["hint"] = Value::String(
+                    "A hint in the prompt: the model does not always follow the key".to_string(),
+                );
             }
         }
     }
@@ -121,23 +119,26 @@ pub fn health(engine_reachable: bool) -> Value {
     }
 }
 
-fn resolve_controls(manifest: &Value, values: &Value, only: &[&str]) -> Result<Value, MusicGenError> {
+fn resolve_controls(
+    manifest: &Value,
+    values: &Value,
+    only: &[&str],
+) -> Result<Value, MusicGenError> {
     let Some(input) = values.as_object() else {
         return Err(fail("not_an_object", "values must be an object"));
     };
     let controls = manifest["controls"].as_array().cloned().unwrap_or_default();
     let controls: Vec<Value> = controls
         .into_iter()
-        .filter(|control| only.is_empty() || control["id"].as_str().is_some_and(|id| only.contains(&id)))
+        .filter(|control| {
+            only.is_empty() || control["id"].as_str().is_some_and(|id| only.contains(&id))
+        })
         .collect();
     let known: Vec<&str> = controls
         .iter()
         .filter_map(|control| control["id"].as_str())
         .collect();
-    if let Some(unknown) = input
-        .keys()
-        .find(|key| !known.contains(&key.as_str()))
-    {
+    if let Some(unknown) = input.keys().find(|key| !known.contains(&key.as_str())) {
         return Err(fail(
             "unknown_setting",
             &format!(
@@ -152,7 +153,10 @@ fn resolve_controls(manifest: &Value, values: &Value, only: &[&str]) -> Result<V
         let id = control["id"].as_str().unwrap_or("");
         let kind = control["kind"].as_str().unwrap_or("");
         let label = control["label"].as_str().unwrap_or(id);
-        let mut value = input.get(id).cloned().unwrap_or_else(|| control["default"].clone());
+        let mut value = input
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| control["default"].clone());
         match kind {
             "boolean" => {
                 if !value.is_boolean() {
@@ -254,11 +258,10 @@ pub fn expected_seconds(manifest: &Value, graph: &str, values: &Value) -> Option
         "yue2" if graph == "song" => resolved["length"].as_f64().filter(|value| *value > 0.0),
         "foundation1" if graph == "keybed" => {
             let notes = resolved["notes"].as_str().unwrap_or("");
-            let count = notes
-                .replace(',', " ")
-                .split_whitespace()
-                .count();
-            Some(round6(count as f64 * 3.0 + count.saturating_sub(1) as f64 * 0.25))
+            let count = notes.replace(',', " ").split_whitespace().count();
+            Some(round6(
+                count as f64 * 3.0 + count.saturating_sub(1) as f64 * 0.25,
+            ))
         }
         "foundation1" => {
             let bars = resolved["bars"].as_f64()?;
@@ -286,7 +289,11 @@ pub fn take_warnings(manifest: &Value, graph: &str, values: &Value) -> Vec<Value
         return out;
     }
     if resolved["wet"].as_str() == Some("Dry")
-        && !resolved["fx"].as_str().unwrap_or("").trim_matches(|ch| ch == ' ' || ch == ',').is_empty()
+        && !resolved["fx"]
+            .as_str()
+            .unwrap_or("")
+            .trim_matches(|ch| ch == ' ' || ch == ',')
+            .is_empty()
     {
         out.push(json!({"code": "fx_left_out", "message": "Dry: the FX words were left out, as the model's author does"}));
     }
@@ -320,8 +327,12 @@ fn read_state(dir: &Path, project_id: &str) -> Result<Value, MusicGenError> {
             ))
         }
     };
-    let body: Value = serde_json::from_str(&text)
-        .map_err(|_| fail("music_state_unreadable", "The music takes could not be read"))?;
+    let body: Value = serde_json::from_str(&text).map_err(|_| {
+        fail(
+            "music_state_unreadable",
+            "The music takes could not be read",
+        )
+    })?;
     if body.get("schema").and_then(Value::as_str) != Some(TAKES_SCHEMA)
         || !body.get("takes").is_some_and(Value::is_object)
     {
@@ -335,11 +346,23 @@ fn read_state(dir: &Path, project_id: &str) -> Result<Value, MusicGenError> {
 
 fn write_state(dir: &Path, project_id: &str, body: &Value) -> Result<(), MusicGenError> {
     if std::fs::create_dir_all(dir).is_err() {
-        return Err(fail("music_state_unreadable", "The music takes could not be read"));
+        return Err(fail(
+            "music_state_unreadable",
+            "The music takes could not be read",
+        ));
     }
     let text = python_sorted_json(body);
-    cineo_store::atomic_write(&dir.join(format!("{project_id}.json")), text.as_bytes(), 0o600)
-        .map_err(|_| fail("music_state_unreadable", "The music takes could not be read"))
+    cineo_store::atomic_write(
+        &dir.join(format!("{project_id}.json")),
+        text.as_bytes(),
+        0o600,
+    )
+    .map_err(|_| {
+        fail(
+            "music_state_unreadable",
+            "The music takes could not be read",
+        )
+    })
 }
 
 fn python_sorted_json(value: &Value) -> String {
@@ -354,7 +377,9 @@ fn python_sorted_json(value: &Value) -> String {
                     if index > 0 {
                         out.push_str(", ");
                     }
-                    out.push_str(&serde_json::to_string(key).unwrap_or_else(|_| "\"\"".to_string()));
+                    out.push_str(
+                        &serde_json::to_string(key).unwrap_or_else(|_| "\"\"".to_string()),
+                    );
                     out.push_str(": ");
                     write(&object[*key], out);
                 }
@@ -379,9 +404,9 @@ fn python_sorted_json(value: &Value) -> String {
                     out.push_str("null");
                 }
             }
-            Value::String(text) => out.push_str(
-                &serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string()),
-            ),
+            Value::String(text) => {
+                out.push_str(&serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string()))
+            }
             other => out.push_str(&other.to_string()),
         }
     }
@@ -481,8 +506,12 @@ pub fn generate(
         .ok_or_else(|| fail("unknown_target", "That music model is not in the catalog"))?;
     let engine = manifest["engine"].as_str().unwrap_or("");
     let mut values = request.values.as_object().cloned().unwrap_or_default();
-    let state_dir = takes_dir(home)
-        .ok_or_else(|| fail("music_state_unreadable", "The music takes could not be read"))?;
+    let state_dir = takes_dir(home).ok_or_else(|| {
+        fail(
+            "music_state_unreadable",
+            "The music takes could not be read",
+        )
+    })?;
     let state = read_state(&state_dir, &request.project_id)?;
     if let Some(notes_from) = &request.notes_from {
         if engine != "yue2" {
@@ -530,7 +559,10 @@ pub fn generate(
     }
     // Every stage is checked with the first seed before anything is planned.
     let mut first_values = values.as_object().cloned().unwrap_or_default();
-    first_values.insert("seed".to_string(), Value::from(seeds.first().copied().unwrap_or(base)));
+    first_values.insert(
+        "seed".to_string(),
+        Value::from(seeds.first().copied().unwrap_or(base)),
+    );
     if stages.first().is_some_and(|stage| stage == "song")
         && stages.iter().any(|stage| stage == "notes")
         && first_values
@@ -620,7 +652,10 @@ pub fn generate(
                                 "error".to_string(),
                                 Value::String("The local engine is not running".to_string()),
                             );
-                            row.insert("code".to_string(), Value::String("take_failed".to_string()));
+                            row.insert(
+                                "code".to_string(),
+                                Value::String("take_failed".to_string()),
+                            );
                         }
                     }
                 }
@@ -638,8 +673,12 @@ pub fn project_takes_body(
     project_id: &str,
     take_ids: Option<&[String]>,
 ) -> Result<Value, MusicGenError> {
-    let dir = takes_dir(home)
-        .ok_or_else(|| fail("music_state_unreadable", "The music takes could not be read"))?;
+    let dir = takes_dir(home).ok_or_else(|| {
+        fail(
+            "music_state_unreadable",
+            "The music takes could not be read",
+        )
+    })?;
     project_takes(&dir, project_id, take_ids)
 }
 

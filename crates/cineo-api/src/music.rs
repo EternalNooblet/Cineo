@@ -182,10 +182,7 @@ const MUSIC_NEUTRAL_MESSAGES: [(&str, &str); 8] = [
         "music_candidate_missing",
         "Selected music candidate is unavailable in the current evidence.",
     ),
-    (
-        "music_conflict",
-        "Music interpretation changed elsewhere.",
-    ),
+    ("music_conflict", "Music interpretation changed elsewhere."),
     (
         "music_scope_mismatch",
         "Music interpretation belongs to another context.",
@@ -210,10 +207,7 @@ fn neutral_error(code: &str) -> Response {
     Json(json!({"ok": false, "reason_code": code, "message": message})).into_response()
 }
 
-fn music_project_directory(
-    state: &AppState,
-    reference: &ProjectReferenceBody,
-) -> Option<PathBuf> {
+fn music_project_directory(state: &AppState, reference: &ProjectReferenceBody) -> Option<PathBuf> {
     project_directory(state, reference)
 }
 
@@ -274,10 +268,7 @@ fn read_interpretation_file(
     Ok(Some(validated))
 }
 
-fn write_interpretation_file(
-    path: &Path,
-    interpretation: &Value,
-) -> Result<(), &'static str> {
+fn write_interpretation_file(path: &Path, interpretation: &Value) -> Result<(), &'static str> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|_| "music_state_unavailable")?;
     }
@@ -304,14 +295,16 @@ fn read_interpretation(
                 .unwrap_or_else(empty_interpretation))
         }
         Some(reference) => {
-            let directory = music_project_directory(state, reference)
-                .ok_or("music_state_unavailable")?;
+            let directory =
+                music_project_directory(state, reference).ok_or("music_state_unavailable")?;
             let scope = json!({"kind": "project", "project_id": &reference.project_id});
-            Ok(
-                read_interpretation_file(&project_music_path(&directory, track_sha256), track_sha256, &scope)?
-                    .map(interpretation_result)
-                    .unwrap_or_else(empty_interpretation),
-            )
+            Ok(read_interpretation_file(
+                &project_music_path(&directory, track_sha256),
+                track_sha256,
+                &scope,
+            )?
+            .map(interpretation_result)
+            .unwrap_or_else(empty_interpretation))
         }
     }
 }
@@ -416,15 +409,13 @@ pub async fn interpretation_write(
         let value = body.value.clone();
         let result = tokio::task::spawn_blocking(move || {
             let store = music_evidence::EvidenceStore::new(&home)
-                .ok_or_else(|| music_evidence::EvidenceError("private_store_unavailable"))?;
+                .ok_or(music_evidence::EvidenceError("private_store_unavailable"))?;
             let evidence = store.read_evidence(&evidence_id)?;
             if evidence.get("track_sha256").and_then(Value::as_str) != Some(track.as_str()) {
                 return Err(music_evidence::EvidenceError("invalid_artifact"));
             }
             let body = music_contracts::validate_interpretation_against_evidence(
-                &value,
-                &evidence,
-                &track,
+                &value, &evidence, &track,
             )
             .map_err(|error| {
                 if error
@@ -578,6 +569,7 @@ fn empty_values() -> Value {
     json!({})
 }
 
+#[allow(clippy::result_large_err)]
 fn music_gen_project(
     state: &AppState,
     reference: &ProjectReferenceBody,
@@ -674,14 +666,20 @@ pub async fn music_gen_generate(
     if body.target_id.is_empty()
         || body.target_id.chars().count() > 64
         || !(1..=4).contains(&body.count)
-        || body.seeds.as_ref().is_some_and(|seeds| seeds.is_empty() || seeds.len() > 4)
+        || body
+            .seeds
+            .as_ref()
+            .is_some_and(|seeds| seeds.is_empty() || seeds.len() > 4)
         || body.notes_from.as_deref().is_some_and(|notes| {
             notes.len() != 18
                 || !notes.starts_with("mtake_")
                 || !notes[6..].bytes().all(|byte| byte.is_ascii_hexdigit())
         })
         || body.request_id.as_deref().is_some_and(|id| {
-            !(8..=64).contains(&id.len()) || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            !(8..=64).contains(&id.len())
+                || !id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
         })
         || !body.values.is_object()
     {
@@ -761,9 +759,9 @@ fn song_map_confined(
     )
     .map_err(|error| Box::new(folder_refusal(error)))?;
     let Ok(candidate) = std::fs::canonicalize(song) else {
-        return Err(Box::new(song_map_refused(
-            &music_cache::music_error("The local video file does not exist."),
-        )));
+        return Err(Box::new(song_map_refused(&music_cache::music_error(
+            "The local video file does not exist.",
+        ))));
     };
     let allowed = roots.iter().any(|root| {
         cineo_store::roots::canonical(root)
@@ -771,9 +769,9 @@ fn song_map_confined(
             .unwrap_or(false)
     });
     if !allowed || !candidate.is_file() {
-        return Err(Box::new(song_map_refused(
-            &music_cache::music_error("The local video file does not exist."),
-        )));
+        return Err(Box::new(song_map_refused(&music_cache::music_error(
+            "The local video file does not exist.",
+        ))));
     }
     let digest = song_map::sha256_file(&candidate)
         .map_err(|error| Box::new(song_map_refused(&music_cache::music_error(&error))))?;
@@ -862,10 +860,13 @@ pub async fn song_map_start(
                 .into_response();
         }
     }
-    let project_ref = body.project_ref.as_ref().map(|reference| ProjectReferenceBody {
-        project_id: reference.project_id.clone(),
-        directory: None,
-    });
+    let project_ref = body
+        .project_ref
+        .as_ref()
+        .map(|reference| ProjectReferenceBody {
+            project_id: reference.project_id.clone(),
+            directory: None,
+        });
     let (_source, digest) = match song_map_confined(
         &state,
         &body.song,
@@ -1047,14 +1048,13 @@ fn stems_source(
 }
 
 fn stems_folder(state: &AppState, digest: &str, split: &str) -> Result<PathBuf, Box<Response>> {
-    audio_stems::split_dir(&state.layout.home, digest, split)
-        .ok_or_else(|| {
-            Box::new(stems_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "stems_failed",
-                "The separation failed",
-            ))
-        })
+    audio_stems::split_dir(&state.layout.home, digest, split).ok_or_else(|| {
+        Box::new(stems_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "stems_failed",
+            "The separation failed",
+        ))
+    })
 }
 
 pub async fn stems_read(
@@ -1091,7 +1091,9 @@ pub async fn stems_read(
 pub async fn stems_status(Json(body): Json<AudioStemsJobBody>) -> Response {
     if body.job_id.len() != 36
         || !body.job_id.starts_with("stm_")
-        || !body.job_id[4..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !body.job_id[4..]
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
     {
         return stems_error(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -1110,7 +1112,9 @@ pub async fn stems_status(Json(body): Json<AudioStemsJobBody>) -> Response {
 pub async fn stems_stop(Json(body): Json<AudioStemsJobBody>) -> Response {
     if body.job_id.len() != 36
         || !body.job_id.starts_with("stm_")
-        || !body.job_id[4..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !body.job_id[4..]
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
     {
         return stems_error(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -1214,11 +1218,7 @@ pub async fn stems_sound(
         .collect();
     match audio_stems::mix_audible(&folder, &kept, &audible) {
         Ok(bytes) => Json(audio_stems::sound_response(&bytes, &audible)).into_response(),
-        Err(error) => stems_error(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            error.code,
-            &error.message,
-        ),
+        Err(error) => stems_error(StatusCode::UNPROCESSABLE_ENTITY, error.code, &error.message),
     }
 }
 
@@ -1261,21 +1261,21 @@ pub async fn stems_to_media(
             "The project could not be read",
         );
     };
-    let folders = match cineo_store::project::project_folders(&directory, &body.project_ref.project_id)
-    {
-        Ok(folders) => folders,
-        Err(error) => {
-            return stems_error(
-                if error.code == "project_not_found" {
-                    StatusCode::NOT_FOUND
-                } else {
-                    StatusCode::SERVICE_UNAVAILABLE
-                },
-                &error.code,
-                "The project could not be read",
-            )
-        }
-    };
+    let folders =
+        match cineo_store::project::project_folders(&directory, &body.project_ref.project_id) {
+            Ok(folders) => folders,
+            Err(error) => {
+                return stems_error(
+                    if error.code == "project_not_found" {
+                        StatusCode::NOT_FOUND
+                    } else {
+                        StatusCode::SERVICE_UNAVAILABLE
+                    },
+                    &error.code,
+                    "The project could not be read",
+                )
+            }
+        };
     let project_name = cinneo_project_name(&directory, &body.project_ref.project_id);
     let song = source
         .file_stem()
@@ -1296,9 +1296,11 @@ pub async fn stems_to_media(
         .unwrap_or_default()
         .into_iter()
         .filter(|stem| {
-            body.stems
-                .as_ref()
-                .is_none_or(|wanted| wanted.iter().any(|id| Some(id.as_str()) == stem["id"].as_str()))
+            body.stems.as_ref().is_none_or(|wanted| {
+                wanted
+                    .iter()
+                    .any(|id| Some(id.as_str()) == stem["id"].as_str())
+            })
         })
         .collect();
     let mut rule_stem: Option<String> = None;
@@ -1337,14 +1339,14 @@ pub async fn stems_to_media(
             }
         };
         let out = target.join(&out_name);
-        if std::fs::read(&out).ok().as_deref() != Some(data.as_slice()) {
-            if cineo_store::atomic_write(&out, &data, 0o600).is_err() {
-                return stems_error(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "stems_failed",
-                    "The stems could not be copied",
-                );
-            }
+        if std::fs::read(&out).ok().as_deref() != Some(data.as_slice())
+            && cineo_store::atomic_write(&out, &data, 0o600).is_err()
+        {
+            return stems_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "stems_failed",
+                "The stems could not be copied",
+            );
         }
         added.push(json!({
             "id": id,
@@ -1516,7 +1518,10 @@ pub struct MusicMapPreviewBody {
 }
 
 fn map_contract_error(error: &music_contracts::ContractError) -> &'static str {
-    if error.0.contains("absent from Evidence.families.tempo.candidates") {
+    if error
+        .0
+        .contains("absent from Evidence.families.tempo.candidates")
+    {
         "music_candidate_missing"
     } else {
         "invalid_music_interpretation"
@@ -1540,14 +1545,17 @@ pub async fn map_resolve(
     let home = state.layout.home.clone();
     let track = body.track_sha256.clone();
     let evidence_id = body.evidence_id.clone();
-    let project_reference = body.project_ref.as_ref().map(|reference| ProjectReferenceBody {
-        project_id: reference.project_id.clone(),
-        directory: None,
-    });
+    let project_reference = body
+        .project_ref
+        .as_ref()
+        .map(|reference| ProjectReferenceBody {
+            project_id: reference.project_id.clone(),
+            directory: None,
+        });
     let state_for_read = state.clone();
     let result = tokio::task::spawn_blocking(move || {
         let store = music_evidence::EvidenceStore::new(&home)
-            .ok_or_else(|| music_evidence::EvidenceError("private_store_unavailable"))?;
+            .ok_or(music_evidence::EvidenceError("private_store_unavailable"))?;
         let evidence = store.read_evidence(&evidence_id)?;
         if evidence.get("track_sha256").and_then(Value::as_str) != Some(track.as_str()) {
             return Err(music_evidence::EvidenceError("invalid_artifact"));
@@ -1594,17 +1602,14 @@ pub async fn map_preview(
     let value = body.value.clone();
     let result = tokio::task::spawn_blocking(move || {
         let store = music_evidence::EvidenceStore::new(&home)
-            .ok_or_else(|| music_evidence::EvidenceError("private_store_unavailable"))?;
+            .ok_or(music_evidence::EvidenceError("private_store_unavailable"))?;
         let evidence = store.read_evidence(&evidence_id)?;
         if evidence.get("track_sha256").and_then(Value::as_str) != Some(track.as_str()) {
             return Err(music_evidence::EvidenceError("invalid_artifact"));
         }
-        let body = music_contracts::validate_interpretation_against_evidence(
-            &value,
-            &evidence,
-            &track,
-        )
-        .map_err(|_| music_evidence::EvidenceError("invalid_artifact"))?;
+        let body =
+            music_contracts::validate_interpretation_against_evidence(&value, &evidence, &track)
+                .map_err(|_| music_evidence::EvidenceError("invalid_artifact"))?;
         let preview = music_resolver::preview_music_map(&evidence, &body)
             .map_err(|_| music_evidence::EvidenceError("invalid_artifact"))?;
         Ok::<_, music_evidence::EvidenceError>(preview)
@@ -1669,7 +1674,7 @@ pub async fn evidence_read(
     let evidence_id = body.evidence_id.clone();
     let result = tokio::task::spawn_blocking(move || {
         let store = music_evidence::EvidenceStore::new(&home)
-            .ok_or_else(|| music_evidence::EvidenceError("private_store_unavailable"))?;
+            .ok_or(music_evidence::EvidenceError("private_store_unavailable"))?;
         let evidence = store.read_evidence(&evidence_id)?;
         if evidence.get("track_sha256").and_then(Value::as_str) != Some(track.as_str()) {
             return Err(music_evidence::EvidenceError("invalid_artifact"));
@@ -1699,7 +1704,7 @@ pub async fn waveform(
     let evidence_id = body.evidence_id.clone();
     let result = tokio::task::spawn_blocking(move || {
         let store = music_evidence::EvidenceStore::new(&home)
-            .ok_or_else(|| music_evidence::EvidenceError("private_store_unavailable"))?;
+            .ok_or(music_evidence::EvidenceError("private_store_unavailable"))?;
         let evidence = store.read_evidence(&evidence_id)?;
         if evidence.get("track_sha256").and_then(Value::as_str) != Some(track.as_str()) {
             return Err(music_evidence::EvidenceError("invalid_artifact"));
@@ -1708,7 +1713,7 @@ pub async fn waveform(
             .get("waveform")
             .and_then(|value| value.get("waveform_id"))
             .and_then(Value::as_str)
-            .ok_or_else(|| music_evidence::EvidenceError("invalid_artifact"))?;
+            .ok_or(music_evidence::EvidenceError("invalid_artifact"))?;
         let waveform = store.read_waveform(waveform_id)?;
         if waveform.get("track_sha256").and_then(Value::as_str) != Some(track.as_str()) {
             return Err(music_evidence::EvidenceError("invalid_artifact"));
@@ -1739,7 +1744,7 @@ pub async fn evidence_import(
         let (evidence, waveform) =
             music_evidence::import_from_cache(&home, &track, engine.as_deref())?;
         let store = music_evidence::EvidenceStore::new(&home)
-            .ok_or_else(|| music_evidence::EvidenceError("private_store_unavailable"))?;
+            .ok_or(music_evidence::EvidenceError("private_store_unavailable"))?;
         let (evidence_id, waveform_id) = store.publish_pair(&evidence, &waveform)?;
         Ok::<_, music_evidence::EvidenceError>((evidence_id, waveform_id))
     })
@@ -1871,7 +1876,10 @@ fn valid_engine(engine: Option<&str>) -> bool {
 }
 
 fn valid_sha(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn open_payload(home: &Path, source: &Path, engine: Option<&str>) -> Result<Value, String> {
@@ -1897,11 +1905,11 @@ fn open_payload(home: &Path, source: &Path, engine: Option<&str>) -> Result<Valu
             )
             .collect(),
     };
-    let shown = order.iter().copied().find(|name| {
-        music_cache::stored_engine_analysis(home, &digest, name).is_some()
-    });
-    let analysis =
-        shown.and_then(|name| music_cache::stored_engine_analysis(home, &digest, name));
+    let shown = order
+        .iter()
+        .copied()
+        .find(|name| music_cache::stored_engine_analysis(home, &digest, name).is_some());
+    let analysis = shown.and_then(|name| music_cache::stored_engine_analysis(home, &digest, name));
     let mut out = json!({
         "ok": true,
         "track_sha256": digest,
@@ -1938,14 +1946,14 @@ pub async fn peaks(
     };
     let home = state.layout.home.clone();
     let source_for_hash = source.clone();
-    let digest = match tokio::task::spawn_blocking(move || music_cache::sha256_file(&source_for_hash))
-        .await
-    {
-        Ok(Ok(digest)) => digest,
-        _ => {
-            return Json(json!({"error": "That track could not be found."})).into_response();
-        }
-    };
+    let digest =
+        match tokio::task::spawn_blocking(move || music_cache::sha256_file(&source_for_hash)).await
+        {
+            Ok(Ok(digest)) => digest,
+            _ => {
+                return Json(json!({"error": "That track could not be found."})).into_response();
+            }
+        };
     let cached_home = home.clone();
     let cached_digest = digest.clone();
     let cached = tokio::task::spawn_blocking(move || {
@@ -1979,10 +1987,7 @@ pub async fn peaks(
     }
 }
 
-pub async fn open(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<MusicOpenBody>,
-) -> Response {
+pub async fn open(State(state): State<Arc<AppState>>, Json(body): Json<MusicOpenBody>) -> Response {
     if !valid_engine(body.engine.as_deref()) {
         return crate::json_error(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -2001,13 +2006,43 @@ pub async fn open(
     };
     let home = state.layout.home.clone();
     let engine = body.engine.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        open_payload(&home, &source, engine.as_deref())
-    })
-    .await;
+    let result =
+        tokio::task::spawn_blocking(move || open_payload(&home, &source, engine.as_deref())).await;
     match result {
-        Ok(Ok(payload)) => Json(payload).into_response(),
-        Ok(Err(message)) => Json(json!({"error": music_cache::music_error(&message)})).into_response(),
+        Ok(Ok(mut payload)) => {
+            if payload.get("analysed").and_then(Value::as_bool) == Some(true) {
+                let digest = payload["track_sha256"].as_str().unwrap_or("").to_string();
+                let shown = payload["engine"].as_str().map(ToString::to_string);
+                let interpretation =
+                    read_interpretation(&state, &digest, body.project_ref.as_ref())
+                        .ok()
+                        .filter(|value| value["exists"].as_bool() == Some(true))
+                        .map(|value| value["interpretation"].clone())
+                        .unwrap_or(Value::Null);
+                let home = state.layout.home.clone();
+                let ids = tokio::task::spawn_blocking(move || {
+                    let (evidence, waveform) =
+                        music_evidence::import_from_cache(&home, &digest, shown.as_deref())?;
+                    let store = music_evidence::EvidenceStore::new(&home)
+                        .ok_or(music_evidence::EvidenceError("private_store_unavailable"))?;
+                    let (evidence_id, _waveform_id) = store.publish_pair(&evidence, &waveform)?;
+                    let map = music_resolver::resolve_music_map(&evidence, &interpretation)
+                        .map_err(|_| music_evidence::EvidenceError("invalid_artifact"))?;
+                    Ok::<_, music_evidence::EvidenceError>((evidence_id, map["map_id"].clone()))
+                })
+                .await;
+                let (evidence_id, map_id) = match ids {
+                    Ok(Ok((evidence_id, map_id))) => (Value::String(evidence_id), map_id),
+                    _ => (Value::Null, Value::Null),
+                };
+                payload["evidence_id"] = evidence_id;
+                payload["map_id"] = map_id;
+            }
+            Json(payload).into_response()
+        }
+        Ok(Err(message)) => {
+            Json(json!({"error": music_cache::music_error(&message)})).into_response()
+        }
         Err(_) => Json(json!({"error": "That track could not be analysed."})).into_response(),
     }
 }
@@ -2031,12 +2066,13 @@ pub async fn analyze(
         let Some((_, proxy)) = music_cache::cache_paths(&home, &digest) else {
             return Err("Music state is unavailable.".to_string());
         };
-        let analysis = music_cache::stored_engine_analysis(&home, &digest, music_cache::default_engine())
-            .or_else(|| {
-                music_cache::ENGINE_CHOICES
-                    .iter()
-                    .find_map(|engine| music_cache::stored_engine_analysis(&home, &digest, engine))
-            });
+        let analysis =
+            music_cache::stored_engine_analysis(&home, &digest, music_cache::default_engine())
+                .or_else(|| {
+                    music_cache::ENGINE_CHOICES.iter().find_map(|engine| {
+                        music_cache::stored_engine_analysis(&home, &digest, engine)
+                    })
+                });
         let Some(analysis) = analysis else {
             return Err("librosa not installed".to_string());
         };
@@ -2046,7 +2082,9 @@ pub async fn analyze(
     .await;
     match result {
         Ok(Ok(payload)) => Json(payload).into_response(),
-        Ok(Err(message)) => Json(json!({"error": music_cache::music_error(&message)})).into_response(),
+        Ok(Err(message)) => {
+            Json(json!({"error": music_cache::music_error(&message)})).into_response()
+        }
         Err(_) => Json(json!({"error": "That track could not be analysed."})).into_response(),
     }
 }
@@ -2094,6 +2132,63 @@ fn analysis_public(job: &Arc<Mutex<AnalysisJob>>) -> Value {
     job.lock().expect("music job").public()
 }
 
+fn song_audio_suffix(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("wav" | "mp3" | "flac" | "opus" | "ogg" | "oga" | "m4a" | "aac")
+    )
+}
+
+/// A Cut can name a song by its content id; the project's own file of that
+/// content is found by scanning its folders (the footage index's job).
+fn song_by_content(
+    state: &AppState,
+    reference: &ProjectReferenceBody,
+    track_sha256: &str,
+) -> Option<PathBuf> {
+    let directory = music_project_directory(state, reference)?;
+    let folders = cineo_store::project::project_folders(&directory, &reference.project_id).ok()?;
+    let mut roots = folders.approved_roots;
+    for path in [folders.media_folder, folders.output_folder] {
+        let text = path.to_string_lossy().to_string();
+        if !roots.contains(&text) {
+            roots.push(text);
+        }
+    }
+    let mut stack: Vec<(PathBuf, usize)> =
+        roots.iter().map(|root| (PathBuf::from(root), 0)).collect();
+    let mut seen = 0_usize;
+    while let Some((folder, depth)) = stack.pop() {
+        if depth > 5 || seen > 20_000 {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            let path = entry.path();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() && !file_type.is_symlink() {
+                stack.push((path, depth + 1));
+                continue;
+            }
+            if !file_type.is_file() || !song_audio_suffix(&path) {
+                continue;
+            }
+            if music_cache::sha256_file(&path).ok().as_deref() == Some(track_sha256) {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
 pub async fn analyse_start(
     State(state): State<Arc<AppState>>,
     Json(body): Json<MusicAnalyseStartBody>,
@@ -2106,7 +2201,12 @@ pub async fn analyse_start(
         );
     }
     let by_content = body.path.is_none();
-    if by_content && body.track_sha256.as_deref().is_none_or(|value| !valid_sha(value)) {
+    if by_content
+        && body
+            .track_sha256
+            .as_deref()
+            .is_none_or(|value| !valid_sha(value))
+    {
         return Json(json!({"error": "A path or a track_sha256 is required."})).into_response();
     }
     let source = match body.path.as_deref() {
@@ -2120,7 +2220,18 @@ pub async fn analyse_start(
             Err(response) => return *response,
         },
         None => {
-            return Json(json!({"error": "That track could not be found."})).into_response();
+            let Some(reference) = body.project_ref.as_ref() else {
+                return Json(json!({"error": "That track could not be analysed."})).into_response();
+            };
+            let Some(track) = body.track_sha256.as_deref() else {
+                return Json(json!({"error": "That track could not be found."})).into_response();
+            };
+            match song_by_content(&state, reference, track) {
+                Some(source) => source,
+                None => {
+                    return Json(json!({"error": "That track could not be found."})).into_response()
+                }
+            }
         }
     };
     let home = state.layout.home.clone();
@@ -2238,7 +2349,9 @@ pub async fn analyse_start(
 pub async fn analyse_status(Json(body): Json<MusicJobBody>) -> Response {
     if body.job_id.len() != 36
         || !body.job_id.starts_with("man_")
-        || !body.job_id[4..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !body.job_id[4..]
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
     {
         return crate::json_error(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -2265,7 +2378,9 @@ pub async fn analyse_status(Json(body): Json<MusicJobBody>) -> Response {
 pub async fn analyse_stop(Json(body): Json<MusicJobBody>) -> Response {
     if body.job_id.len() != 36
         || !body.job_id.starts_with("man_")
-        || !body.job_id[4..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !body.job_id[4..]
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
     {
         return crate::json_error(
             StatusCode::UNPROCESSABLE_ENTITY,

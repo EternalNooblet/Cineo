@@ -19,7 +19,8 @@ use crate::music_cache;
 
 pub const SCHEMA: &str = "studio.audio-stems/1";
 pub const SPLITS: [&str; 2] = ["vocals_rest", "four"];
-const MANIFEST: &str = include_str!("../../../core/dashboard/workflows/audio-stems-v1/manifest.json");
+const MANIFEST: &str =
+    include_str!("../../../core/dashboard/workflows/audio-stems-v1/manifest.json");
 
 #[derive(Debug, Clone)]
 pub struct StemsError {
@@ -124,10 +125,7 @@ pub fn safe_name(text: &str, limit: usize) -> String {
             keep.push(' ');
         }
     }
-    let joined = keep
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join("-");
+    let joined = keep.split_whitespace().collect::<Vec<_>>().join("-");
     if joined.is_empty() {
         "song".to_string()
     } else {
@@ -203,8 +201,10 @@ fn decode_flac(
         }
     };
     let mut samples = Vec::with_capacity(output.stdout.len() / 4);
-    for chunk in output.stdout.chunks_exact(4) {
-        samples.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    for chunk in output.stdout.chunks(4) {
+        if let [a, b, c, d] = chunk {
+            samples.push(f32::from_le_bytes([*a, *b, *c, *d]));
+        }
     }
     Ok((samples, rate, channels))
 }

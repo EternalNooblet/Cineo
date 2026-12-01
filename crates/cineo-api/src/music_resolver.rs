@@ -12,10 +12,7 @@ use serde_json::{json, Map, Value};
 
 use crate::music_contracts::{self, ContractError};
 
-const RESOLVER: [(&str, &str); 2] = [
-    ("id", "studio.music-map-resolver"),
-    ("version", "2"),
-];
+const RESOLVER: [(&str, &str); 2] = [("id", "studio.music-map-resolver"), ("version", "2")];
 const SEMANTIC_LABELS: [&str; 16] = [
     "intro",
     "verse",
@@ -155,7 +152,9 @@ fn effective_grid_source(evidence: &Value, requested: &str, status: &str) -> Str
     if requested == "inherit" && status != "no_pulse" {
         let beats = &evidence["families"]["beats"];
         if beats["status"].as_str() != Some("unavailable")
-            && beats["events"].as_array().is_some_and(|rows| !rows.is_empty())
+            && beats["events"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty())
         {
             return "detected_beats".to_string();
         }
@@ -258,7 +257,11 @@ fn tempo_claim(
         let candidates = family["candidates"].as_array().cloned().unwrap_or_default();
         let ambiguous = candidate_choice(&candidates, false);
         let source_refs = ambiguous
-            .and_then(|row| row["candidate_id"].as_str().map(|id| refs(&[&format!("evidence:{id}")])))
+            .and_then(|row| {
+                row["candidate_id"]
+                    .as_str()
+                    .map(|id| refs(&[&format!("evidence:{id}")]))
+            })
             .unwrap_or_default();
         return json!({
             "status": "ambiguous",
@@ -344,12 +347,7 @@ fn regular_grid_indices(anchor: f64, duration: f64, bpm: f64) -> (i64, i64) {
     (first as i64, last as i64)
 }
 
-fn regular_beats(
-    anchor: f64,
-    duration: f64,
-    bpm: f64,
-    source_refs: &[Value],
-) -> Vec<Value> {
+fn regular_beats(anchor: f64, duration: f64, bpm: f64, source_refs: &[Value]) -> Vec<Value> {
     let (first, last) = regular_grid_indices(anchor, duration, bpm);
     if last < first {
         return Vec::new();
@@ -391,7 +389,10 @@ fn downbeats(evidence: &Value, authored: &Value, no_pulse: bool) -> Vec<Value> {
         return Vec::new();
     }
     copy_evidence_events(
-        family["events"].as_array().map(Vec::as_slice).unwrap_or(&[]),
+        family["events"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[]),
         "downbeat",
         false,
     )
@@ -438,7 +439,10 @@ fn beats(
         return Vec::new();
     }
     copy_evidence_events(
-        family["events"].as_array().map(Vec::as_slice).unwrap_or(&[]),
+        family["events"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[]),
         "beat",
         false,
     )
@@ -605,6 +609,8 @@ fn unique_phase_index(events: &[Value], phase: f64) -> Option<usize> {
     }
 }
 
+type BarGroup = (usize, Option<String>, i64, i64, Option<f64>);
+
 fn bars(
     beats: &[Value],
     downbeats: &[Value],
@@ -617,7 +623,9 @@ fn bars(
         return (Vec::new(), false);
     }
     if status == "mixed"
-        && meter["regions"].as_array().is_none_or(|rows| rows.is_empty())
+        && meter["regions"]
+            .as_array()
+            .is_none_or(|rows| rows.is_empty())
     {
         return (Vec::new(), false);
     }
@@ -625,7 +633,7 @@ fn bars(
         return (Vec::new(), BAR_CAPABLE.contains(&status));
     }
     let mut withheld = false;
-    let mut groups: Vec<(usize, Option<String>, i64, i64, Option<f64>)> = Vec::new();
+    let mut groups: Vec<BarGroup> = Vec::new();
     if status == "fixed" || status == "beats_per_bar_only" {
         let Some(phase_index) = unique_phase_index(beats, event_time(downbeats, 0)) else {
             return (Vec::new(), true);
@@ -823,10 +831,7 @@ fn sections(evidence: &Value, body: &Value, catalog: &Value, duration: f64) -> V
         let family = &evidence["families"]["sections"];
         if family["status"].as_str() != Some("unavailable") {
             for row in family["candidates"].as_array().cloned().unwrap_or_default() {
-                let reference = format!(
-                    "evidence:{}",
-                    row["candidate_id"].as_str().unwrap_or("")
-                );
+                let reference = format!("evidence:{}", row["candidate_id"].as_str().unwrap_or(""));
                 rows.push(effective_section(
                     number(&row["start_seconds"]).unwrap_or(0.0),
                     number(&row["end_seconds"]).unwrap_or(0.0),
@@ -973,7 +978,10 @@ fn interpretation_body(
         }
     }
     if let Some(object) = interpretation.as_object() {
-        if object.len() == 1 && object.get("kind").is_some_and(|value| value == "default" || value == "none")
+        if object.len() == 1
+            && object
+                .get("kind")
+                .is_some_and(|value| value == "default" || value == "none")
         {
             return Ok((
                 music_contracts::default_interpretation_body(),
@@ -994,11 +1002,9 @@ fn interpretation_body(
         }
         let body_keys = ["tempo", "meter", "downbeat", "sections", "lyrics"];
         if object.len() == 5 && body_keys.iter().all(|key| object.contains_key(*key)) {
-            let body = music_contracts::validate_interpretation_body(interpretation, Some(duration))?;
-            return Ok((
-                body,
-                json!({"scope": {"kind": "default"}, "revision": 0}),
-            ));
+            let body =
+                music_contracts::validate_interpretation_body(interpretation, Some(duration))?;
+            return Ok((body, json!({"scope": {"kind": "default"}, "revision": 0})));
         }
     }
     let envelope = music_contracts::validate_interpretation(interpretation, Some(duration))?;
@@ -1012,10 +1018,7 @@ fn interpretation_body(
     ))
 }
 
-pub fn preview_music_map(
-    evidence: &Value,
-    interpretation: &Value,
-) -> Result<Value, ContractError> {
+pub fn preview_music_map(evidence: &Value, interpretation: &Value) -> Result<Value, ContractError> {
     let evidence = music_contracts::validate_evidence(evidence)?;
     let duration = duration(&evidence);
     let (body, _) = interpretation_body(interpretation, duration)?;
@@ -1041,10 +1044,7 @@ pub fn preview_music_map(
     }))
 }
 
-pub fn resolve_music_map(
-    evidence: &Value,
-    interpretation: &Value,
-) -> Result<Value, ContractError> {
+pub fn resolve_music_map(evidence: &Value, interpretation: &Value) -> Result<Value, ContractError> {
     let evidence = music_contracts::validate_evidence(evidence)?;
     let duration = duration(&evidence);
     let (body, projection) = interpretation_body(interpretation, duration)?;
@@ -1062,7 +1062,10 @@ pub fn resolve_music_map(
             Vec::new()
         } else {
             copy_evidence_events(
-                family["events"].as_array().map(Vec::as_slice).unwrap_or(&[]),
+                family["events"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
                 "accent",
                 true,
             )

@@ -103,8 +103,8 @@ pub fn bridge_dir(home: &Path) -> Option<PathBuf> {
 }
 
 pub fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut file =
-        std::fs::File::open(path).map_err(|error| format!("could not read file to hash: {error}"))?;
+    let mut file = std::fs::File::open(path)
+        .map_err(|error| format!("could not read file to hash: {error}"))?;
     let mut digest = Sha256::new();
     std::io::copy(&mut file, &mut digest).map_err(|error| error.to_string())?;
     Ok(hex::encode(digest.finalize()))
@@ -153,10 +153,7 @@ pub fn stored_engine_analysis(home: &Path, digest: &str, engine: &str) -> Option
         return None;
     }
     let directory = analysis_dir(home)?;
-    for name in [
-        format!("{digest}.{engine}.json"),
-        format!("{digest}.json"),
-    ] {
+    for name in [format!("{digest}.{engine}.json"), format!("{digest}.json")] {
         let Some(cached) = read_json(&directory.join(name)) else {
             continue;
         };
@@ -228,7 +225,8 @@ pub fn ensure_proxy(source: &Path, proxy: &Path) -> Result<PathBuf, String> {
         let _ = std::fs::remove_file(proxy);
     }
     if let Some(parent) = proxy.parent() {
-        std::fs::create_dir_all(parent).map_err(|_| "The playback proxy was not created.".to_string())?;
+        std::fs::create_dir_all(parent)
+            .map_err(|_| "The playback proxy was not created.".to_string())?;
     }
     let temporary = proxy.with_file_name(format!(
         ".{}.tmp-{}",
@@ -259,7 +257,9 @@ pub fn ensure_proxy(source: &Path, proxy: &Path) -> Result<PathBuf, String> {
         .output();
     let result = match output {
         Ok(output) if output.status.success() => {
-            let size = std::fs::metadata(&temporary).map(|meta| meta.len()).unwrap_or(0);
+            let size = std::fs::metadata(&temporary)
+                .map(|meta| meta.len())
+                .unwrap_or(0);
             if size < 44 {
                 Err("The playback proxy was not created.".to_string())
             } else {
@@ -310,7 +310,8 @@ struct Wav {
 }
 
 fn parse_wav(proxy: &Path) -> Result<Wav, String> {
-    let bytes = std::fs::read(proxy).map_err(|_| "The playback proxy could not be read.".to_string())?;
+    let bytes =
+        std::fs::read(proxy).map_err(|_| "The playback proxy could not be read.".to_string())?;
     if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err("The playback proxy is not a WAV file.".to_string());
     }
@@ -342,8 +343,10 @@ fn parse_wav(proxy: &Path) -> Result<Wav, String> {
     }
     let usable = data.len() - data.len() % (2 * channels);
     let mut samples = Vec::with_capacity(usable / 2);
-    for chunk in data[..usable].chunks_exact(2) {
-        samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
+    for chunk in data[..usable].chunks(2) {
+        if let [low, high] = chunk {
+            samples.push(i16::from_le_bytes([*low, *high]));
+        }
     }
     let frames = samples.len() / channels;
     Ok(Wav {
@@ -373,10 +376,7 @@ pub fn proxy_peaks(proxy: &Path) -> Result<(Vec<Value>, f64), String> {
             low = low.min(*value);
             high = high.max(*value);
         }
-        peaks.push(json!([
-            round_places(low, 4),
-            round_places(high, 4)
-        ]));
+        peaks.push(json!([round_places(low, 4), round_places(high, 4)]));
     }
     let rest = &mono[count * size..];
     if !rest.is_empty() {
@@ -396,9 +396,14 @@ pub fn music_error(message: &str) -> String {
     {
         return message.to_string();
     }
-    if ["no audio", "no streams", "audio stream", "matches no stream"]
-        .iter()
-        .any(|token| lowered.contains(token))
+    if [
+        "no audio",
+        "no streams",
+        "audio stream",
+        "matches no stream",
+    ]
+    .iter()
+    .any(|token| lowered.contains(token))
     {
         return "This file has no audio.".to_string();
     }
@@ -408,9 +413,14 @@ pub fn music_error(message: &str) -> String {
     {
         return "That file is too short to analyse.".to_string();
     }
-    if ["does not exist", "could not read", "not found", "file is empty"]
-        .iter()
-        .any(|token| lowered.contains(token))
+    if [
+        "does not exist",
+        "could not read",
+        "not found",
+        "file is empty",
+    ]
+    .iter()
+    .any(|token| lowered.contains(token))
     {
         return "That track could not be found.".to_string();
     }
@@ -454,10 +464,14 @@ fn fmt_mmss(seconds: f64) -> String {
 
 fn brightness_word(hz: f64) -> &'static str {
     if hz <= 0.0 {
-        "unknown brightness"
-    } else if hz < 1500.0 {
+        return "dark";
+    }
+    let lo = 200.0_f64.ln();
+    let hi = 5000.0_f64.ln();
+    let normalized = ((hz.ln() - lo) / (hi - lo)).clamp(0.0, 1.0);
+    if normalized < 0.45 {
         "dark"
-    } else if hz < 4000.0 {
+    } else if normalized < 0.70 {
         "warm"
     } else {
         "bright"
@@ -482,7 +496,12 @@ pub fn summarize(analysis: &Value) -> String {
 
     let energy_pairs: Vec<(f64, f64)> = energy
         .iter()
-        .filter_map(|point| Some((f64_at(point, "time")?, f64_at(point, "value").unwrap_or(0.0))))
+        .filter_map(|point| {
+            Some((
+                f64_at(point, "time")?,
+                f64_at(point, "value").unwrap_or(0.0),
+            ))
+        })
         .collect();
     let max_energy = energy_pairs
         .iter()
@@ -517,7 +536,7 @@ pub fn summarize(analysis: &Value) -> String {
         diffs.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
         if !diffs.is_empty() {
             let middle = diffs.len() / 2;
-            bar_len = Some(if diffs.len() % 2 == 0 {
+            bar_len = Some(if diffs.len().is_multiple_of(2) {
                 (diffs[middle - 1] + diffs[middle]) / 2.0
             } else {
                 diffs[middle]
@@ -531,7 +550,8 @@ pub fn summarize(analysis: &Value) -> String {
         let end = f64_at(section, "end").unwrap_or(0.0);
         let mid = (start + end) / 2.0;
         let word = energy_word(energy_near(mid));
-        let pulse = if global_bpm <= 0.0 || f64_at(tempo_global, "confidence").unwrap_or(0.0) < 0.2 {
+        let pulse = if global_bpm <= 0.0 || f64_at(tempo_global, "confidence").unwrap_or(0.0) < 0.2
+        {
             "no strong pulse".to_string()
         } else {
             format!("~{global_bpm:.0} BPM")
@@ -550,10 +570,7 @@ pub fn summarize(analysis: &Value) -> String {
                 }
             }
         }
-        let label = section
-            .get("label")
-            .and_then(Value::as_str)
-            .unwrap_or("?");
+        let label = section.get("label").and_then(Value::as_str).unwrap_or("?");
         let confidence = section
             .get("confidence")
             .and_then(Value::as_f64)
@@ -604,10 +621,15 @@ pub fn summarize(analysis: &Value) -> String {
     let key_confidence = f64_at(analysis, "key_confidence").unwrap_or(0.0);
     let meter = analysis.get("meter").unwrap_or(&Value::Null);
     let meter_value = meter.get("value").and_then(Value::as_i64);
-    let meter_status = meter
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or(if meter_value.is_some() { "fixed" } else { "none" });
+    let meter_status =
+        meter
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or(if meter_value.is_some() {
+                "fixed"
+            } else {
+                "none"
+            });
     let meter_clause = match meter_status {
         "fixed" if meter_value.is_some() => format!(
             "meter {} beats/bar (confidence {})",
@@ -643,7 +665,9 @@ pub fn summarize(analysis: &Value) -> String {
             "none"
         });
     match tempo_status {
-        "none" => lines.push("No detectable tempo: this track has no defensible pulse.".to_string()),
+        "none" => {
+            lines.push("No detectable tempo: this track has no defensible pulse.".to_string())
+        }
         "variable" => lines.push(
             "Tempo varies through the recording; no single global BPM is asserted.".to_string(),
         ),
@@ -696,15 +720,20 @@ pub fn summarize(analysis: &Value) -> String {
                     .unwrap_or(true);
                 Some(format!(
                     "{bars} bars = {seconds} s{}",
-                    if conventional { "" } else { " (unconventional)" }
+                    if conventional {
+                        ""
+                    } else {
+                        " (unconventional)"
+                    }
                 ))
             })
             .collect();
-        lines.push(format!("Exact-integer spans at this tempo: {}.", rendered.join(", ")));
+        lines.push(format!(
+            "Exact-integer spans at this tempo: {}.",
+            rendered.join(", ")
+        ));
     } else if spans.is_empty() {
-        lines.push(
-            "Exact-integer spans at this tempo: none (tempo or meter unknown).".to_string(),
-        );
+        lines.push("Exact-integer spans at this tempo: none (tempo or meter unknown).".to_string());
     } else {
         let rendered: Vec<String> = spans
             .iter()
