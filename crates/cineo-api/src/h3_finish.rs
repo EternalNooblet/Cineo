@@ -627,12 +627,14 @@ pub async fn finish(State(state): State<Arc<AppState>>, Json(body): Json<FinishB
         }))
         .into_response();
     };
+    let mut finish = compiled["finish"].clone();
+    finish["source_job"] = Value::String(source.row.studio_job_id.clone());
     let facts = json!({
         "effective_frames": compiled["effective_frames"],
         "canvas": compiled["canvas"],
         "media": compiled["media"],
         "prompt_sent": compiled["prompt_sent"],
-        "finish": compiled["finish"],
+        "finish": finish,
         "staged": [staged],
         "source_job": source.row.studio_job_id
     });

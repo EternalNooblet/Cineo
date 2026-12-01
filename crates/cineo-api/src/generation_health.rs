@@ -385,6 +385,187 @@ fn runtime_verdict(manifest: &Value, identity: Option<&Map<String, Value>>) -> &
     }
 }
 
+fn unverified_facts(manifest: &Value, stats: &Value) -> (Value, String) {
+    let keys = [
+        "comfyui_version",
+        "required_frontend_version",
+        "installed_templates_version",
+        "required_templates_version",
+    ];
+    let lists = [
+        ("comfyui_version", "comfyui_versions", "ComfyUI version"),
+        (
+            "required_frontend_version",
+            "frontend_versions",
+            "frontend version",
+        ),
+        (
+            "installed_templates_version",
+            "workflow_templates_versions",
+            "installed templates version",
+        ),
+        (
+            "required_templates_version",
+            "workflow_templates_versions",
+            "required templates version",
+        ),
+    ];
+    let system = stats
+        .get("system")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut reported = Map::new();
+    for key in keys {
+        if let Some(value) = system.get(key).and_then(Value::as_str) {
+            reported.insert(key.to_string(), Value::String(value.to_string()));
+        }
+    }
+    let not_reported: Vec<&str> = keys
+        .iter()
+        .copied()
+        .filter(|key| !reported.contains_key(*key))
+        .collect();
+    let compatibility = manifest
+        .get("runtime_compatibility")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let mut listed = Map::new();
+    for (_, list, _) in lists {
+        let values: Vec<Value> = compatibility
+            .get(list)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .take(12)
+            .cloned()
+            .collect();
+        listed.insert(list.to_string(), Value::Array(values));
+    }
+    let unlisted: Vec<String> = reported
+        .iter()
+        .filter(|(key, value)| {
+            let list = lists
+                .iter()
+                .find(|(name, _, _)| name == key)
+                .map(|(_, list, _)| *list)
+                .unwrap_or("");
+            !compatibility
+                .get(list)
+                .and_then(Value::as_array)
+                .is_some_and(|values| values.iter().any(|item| item == *value))
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    let policy = compatibility.get("policy").cloned().unwrap_or(Value::Null);
+    let facts = json!({
+        "reported": reported,
+        "not_reported": not_reported,
+        "unlisted": unlisted,
+        "listed": listed,
+        "policy": policy
+    });
+    let engine = reported
+        .get("comfyui_version")
+        .and_then(Value::as_str)
+        .map(|version| format!("ComfyUI {version}"))
+        .unwrap_or_else(|| "The engine".to_string());
+    let words = |keys: &[&str]| -> Vec<&str> {
+        keys.iter()
+            .filter_map(|key| {
+                lists
+                    .iter()
+                    .find(|(name, _, _)| name == key)
+                    .map(|(_, _, words)| *words)
+            })
+            .collect()
+    };
+    let target = manifest
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("this target");
+    let shown_for = |keys: &[&str]| -> Vec<String> {
+        let mut seen = Vec::new();
+        let mut rows = Vec::new();
+        for (_, list, _) in lists {
+            if !keys.iter().any(|key| {
+                lists
+                    .iter()
+                    .any(|(name, candidate, _)| name == key && candidate == &list)
+            }) {
+                continue;
+            }
+            if seen.contains(&list) {
+                continue;
+            }
+            seen.push(list);
+            let values: Vec<&str> = listed
+                .get(list)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            let label = match list {
+                "comfyui_versions" => "ComfyUI",
+                "frontend_versions" => "frontend",
+                _ => "templates",
+            };
+            rows.push(format!("{label} {}", values.join(", ")));
+        }
+        rows
+    };
+    let sentence = if !not_reported.is_empty() {
+        let mut sentence = format!("{engine} reports no {}", words(&not_reported).join(", no "));
+        let shown = shown_for(&not_reported);
+        if !shown.is_empty() {
+            sentence.push_str(&format!(" (listed for {target}: {})", shown.join("; ")));
+        }
+        sentence
+    } else if !unlisted.is_empty() {
+        let reported_words: Vec<String> = unlisted
+            .iter()
+            .map(|key| {
+                let value = reported.get(key).and_then(Value::as_str).unwrap_or("");
+                if key == "comfyui_version" {
+                    format!("ComfyUI {value}")
+                } else {
+                    format!(
+                        "{} {value}",
+                        words(&[key])
+                            .first()
+                            .map(|word| {
+                                let mut chars = word.chars();
+                                match chars.next() {
+                                    Some(first) => {
+                                        first.to_uppercase().collect::<String>() + chars.as_str()
+                                    }
+                                    None => String::new(),
+                                }
+                            })
+                            .unwrap_or_default()
+                    )
+                }
+            })
+            .collect();
+        let mut sentence = format!("{} is not listed for {target}", reported_words.join(", "));
+        let shown = shown_for(&unlisted.iter().map(String::as_str).collect::<Vec<_>>());
+        if !shown.is_empty() {
+            sentence.push_str(&format!(" (listed: {})", shown.join("; ")));
+        }
+        sentence
+    } else {
+        format!(
+            "The runtime policy {:?} of {target} is not one Continuo knows",
+            compatibility
+                .get("policy")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+        )
+    };
+    (facts, sentence)
+}
+
 fn manifest_models(manifest: &Value) -> Vec<(String, String)> {
     manifest
         .get("models")
@@ -653,6 +834,7 @@ pub(crate) async fn workflow_static_health(
         health.runtime_tested = Some(verdict == "tested");
     }
     if verdict == "blocked" {
+        health.state = "unverified_runtime".to_string();
         return health.with_reason("unverified_runtime");
     }
     health = health.ok("runtime_version");
@@ -850,6 +1032,21 @@ pub async fn health(State(state): State<Arc<AppState>>, Json(body): Json<HealthB
     };
     let health =
         workflow_static_health(&state, &body.target_id, &workflow.manifest, &workflow.graph).await;
+    if health.state == "unverified_runtime" {
+        let mut body = health.to_dict();
+        let origin = state
+            .config
+            .comfy_url()
+            .unwrap_or_else(|| "http://127.0.0.1:8188".to_string());
+        if let Ok(client) = cineo_generation::ComfyClient::new(&origin) {
+            if let Ok(stats) = client.system_stats().await {
+                let (facts, sentence) = unverified_facts(&workflow.manifest, &stats);
+                body["runtime_facts"] = facts;
+                body["reason"] = Value::String(sentence);
+            }
+        }
+        return Json(body).into_response();
+    }
     if health.state == "unreachable" {
         return Json(unreachable_answer(
             &state,
@@ -880,6 +1077,24 @@ mod tests {
                 "{target} drifted from its manifest"
             );
         }
+    }
+
+    #[test]
+    fn unverified_runtime_names_what_is_missing() {
+        let manifest = json!({
+            "id": "minimax-h3-t2v",
+            "runtime_compatibility": {
+                "comfyui_versions": ["0.41.0"],
+                "frontend_versions": ["1.55.17"],
+                "workflow_templates_versions": ["0.11.86"],
+                "policy": "schema_verified"
+            }
+        });
+        let stats = json!({"system": {"comfyui_version": "0.42.0"}});
+        let (facts, sentence) = unverified_facts(&manifest, &stats);
+        assert_eq!(facts["not_reported"][0], "required_frontend_version");
+        assert!(sentence.contains("reports no frontend version"));
+        assert!(sentence.contains("listed for minimax-h3-t2v"));
     }
 
     #[test]

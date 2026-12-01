@@ -716,6 +716,7 @@ async fn take_finish_and_upscale_submit_through_a_mock_engine() {
     )
     .unwrap();
     assert_eq!(facts["finish"]["relation"], "finishes");
+    assert_eq!(facts["finish"]["source_job"], take);
 
     write_config(fixture.home.path(), &upscale_origin);
     let upscale_state = state(fixture.home.path(), &upscale_origin);
