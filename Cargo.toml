@@ -11,6 +11,7 @@ members = [
     "crates/cineo-script",
     "crates/cineo-subtitles",
     "crates/cineo-domain",
+    "crates/cineo-export",
     "crates/cineo-store",
     "crates/cineo-media",
     "crates/cineo-generation",

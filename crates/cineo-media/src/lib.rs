@@ -3,6 +3,7 @@
 
 pub mod derivation;
 pub mod edits;
+pub mod footage;
 mod ledger;
 pub mod marks;
 pub mod mask;

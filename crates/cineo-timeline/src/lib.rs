@@ -431,6 +431,199 @@ fn place_audio(state: &mut Value, op: &Value) -> Result<Value, TimelineError> {
     Ok(json!({"op": "place_audio", "track": track_id, "created": [ident]}))
 }
 
+fn place_music(state: &mut Value, op: &Value) -> Result<Value, TimelineError> {
+    let track_sha = op
+        .get("track_sha256")
+        .and_then(Value::as_str)
+        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or_else(|| {
+            TimelineError::new("invalid_op", "track_sha256 must be a sha256 (64 hex)")
+        })?;
+    let map_id = op
+        .get("map_id")
+        .and_then(Value::as_str)
+        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or_else(|| TimelineError::new("invalid_op", "map_id must be a sha256 (64 hex)"))?;
+    let start = op
+        .get("record_start_frame")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let source_in = op
+        .get("source_in_frame")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let duration = op
+        .get("duration_frames")
+        .and_then(Value::as_i64)
+        .filter(|value| *value >= 1)
+        .ok_or_else(|| {
+            TimelineError::new("invalid_op", "duration_frames must be a whole number >= 1")
+        })?;
+    if start < 0 || source_in < 0 {
+        return Err(TimelineError::new(
+            "invalid_op",
+            "record_start_frame and source_in_frame must be whole numbers >= 0",
+        ));
+    }
+    let timeline_index = active_timeline_index(state, op)?;
+    let ident = next_id(state, "a");
+    let timeline_rate = state["timelines"][timeline_index]["rate"].clone();
+    let tracks = state["timelines"][timeline_index]["tracks"]
+        .as_array_mut()
+        .ok_or_else(|| TimelineError::new("invalid_timeline", "tracks is missing"))?;
+    if let Some(lane) = tracks
+        .iter_mut()
+        .find(|track| track.get("kind").and_then(Value::as_str) == Some("music"))
+    {
+        if lane.get("locked").and_then(Value::as_bool) == Some(true) {
+            return Err(TimelineError::new("locked", "the music lane is locked"));
+        }
+        if lane.get("music").is_some_and(|music| !music.is_null()) {
+            lane["music"] = Value::Null;
+        }
+    }
+    let mut track_index = tracks.iter().position(|track| {
+        track.get("kind").and_then(Value::as_str) == Some("audio")
+            && track.get("role").and_then(Value::as_str) == Some("music")
+    });
+    if track_index.is_none() {
+        let audio_count = tracks
+            .iter()
+            .filter(|track| track.get("kind").and_then(Value::as_str) == Some("audio"))
+            .count();
+        if audio_count >= 3 {
+            return Err(TimelineError::new(
+                "track_full",
+                "a cut holds at most 3 sound tracks (A1-A3)",
+            ));
+        }
+        let used: BTreeSet<String> = tracks
+            .iter()
+            .filter_map(|track| track.get("id").and_then(Value::as_str))
+            .map(ToString::to_string)
+            .collect();
+        let ident = (1..=4)
+            .map(|number| format!("A{number}"))
+            .find(|candidate| !used.contains(candidate))
+            .ok_or_else(|| {
+                TimelineError::new("track_full", "a cut holds at most 3 sound tracks (A1-A3)")
+            })?;
+        tracks.push(json!({
+            "id": ident,
+            "kind": "audio",
+            "role": "music",
+            "gain_db": 0,
+            "mute": false,
+            "solo": false,
+            "locked": false,
+            "items": []
+        }));
+        track_index = Some(tracks.len() - 1);
+    }
+    let track_index = track_index.expect("music track");
+    if tracks[track_index].get("locked").and_then(Value::as_bool) == Some(true) {
+        let id = tracks[track_index]
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("track")
+            .to_string();
+        return Err(TimelineError::new(
+            "locked",
+            &format!("track {id} is locked"),
+        ));
+    }
+    let track_id = tracks[track_index]
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let same = format!("file:{track_sha}");
+    let mut removed = BTreeSet::new();
+    if let Some(items) = tracks[track_index]
+        .get_mut("items")
+        .and_then(Value::as_array_mut)
+    {
+        items.retain(|item| {
+            let referenced = item
+                .get("source")
+                .and_then(|source| source.get("ref"))
+                .and_then(Value::as_str)
+                == Some(same.as_str());
+            let has_map = item.get("map_id").is_some_and(|value| !value.is_null());
+            let drop = referenced || has_map;
+            if drop {
+                if let Some(id) = item.get("id").and_then(Value::as_str) {
+                    removed.insert(id.to_string());
+                }
+            }
+            !drop
+        });
+    }
+    let end = start + duration;
+    if let Some(hit) = tracks[track_index]
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|item| {
+            let item_start = item
+                .get("record_start_frame")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let item_length = item
+                .get("duration_frames")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            item_start < end && start < item_start + item_length
+        })
+        .and_then(|item| item.get("id").and_then(Value::as_str))
+    {
+        return Err(TimelineError::new(
+            "overlap",
+            &format!("the song would overlap {hit} on {track_id}"),
+        ));
+    }
+    let gain = op.get("gain_db").and_then(Value::as_f64).unwrap_or(0.0);
+    if !(-60.0..=24.0).contains(&gain) {
+        return Err(TimelineError::new(
+            "invalid_op",
+            "gain_db must be a number in -60..24",
+        ));
+    }
+    tracks[track_index]["items"]
+        .as_array_mut()
+        .expect("items")
+        .push(json!({
+            "id": ident,
+            "type": "clip",
+            "duration_frames": duration,
+            "source": {"kind": "media", "ref": same},
+            "source_in_frame": source_in,
+            "source_rate": timeline_rate,
+            "media_info": {"frames": source_in + duration, "sample_rate": null, "channels": null},
+            "record_start_frame": start,
+            "gain_db": gain,
+            "fade_in_frames": 0,
+            "fade_out_frames": 0,
+            "enabled": true,
+            "label": "Song",
+            "note": "",
+            "map_id": map_id
+        }));
+    let items = tracks[track_index]["items"].as_array_mut().expect("items");
+    items.sort_by_key(|item| {
+        item.get("record_start_frame")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+    });
+    Ok(json!({
+        "op": "place_music",
+        "track": track_id,
+        "created": [ident],
+        "removed": removed.into_iter().collect::<Vec<_>>()
+    }))
+}
+
 pub fn apply_ops(
     state: &Value,
     ops: &[Value],
@@ -565,6 +758,7 @@ pub fn apply_ops(
                 json!({"op": "set_active"})
             }
             "place_audio" => place_audio(&mut next, op)?,
+            "place_music" => place_music(&mut next, op)?,
             "auto_duck" => json!({"op": "auto_duck"}),
             "trim" => {
                 let id = op

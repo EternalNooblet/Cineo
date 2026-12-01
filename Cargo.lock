@@ -289,6 +289,7 @@ dependencies = [
  "cineo-comfy",
  "cineo-contracts",
  "cineo-domain",
+ "cineo-export",
  "cineo-generation",
  "cineo-media",
  "cineo-plan",
@@ -391,6 +392,19 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "cineo-export"
+version = "0.61.0"
+dependencies = [
+ "chrono",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "uuid",
 ]
 
 [[package]]
