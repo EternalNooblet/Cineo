@@ -94,6 +94,26 @@ async fn mcp_lists_tools_and_dispatches_a_route_tool() {
     assert_eq!(tools.len(), 208);
     assert!(tools.iter().any(|tool| tool["name"] == "projects_list"));
     assert!(tools.iter().any(|tool| tool["name"] == "brief"));
+    let export = tools.iter().find(|tool| tool["name"] == "export").unwrap();
+    assert_eq!(
+        export["inputSchema"]["properties"]["kind"]["enum"],
+        json!(["film", "fcpxml", "fcp7", "edl", "otio"])
+    );
+    assert!(export["inputSchema"]["properties"]["document"].is_object());
+    assert!(export["inputSchema"]["properties"]["sources"].is_object());
+    assert!(export["inputSchema"]["properties"]["music"].is_object());
+    assert_eq!(
+        export["inputSchema"]["properties"]["subtitles"]["enum"],
+        json!(["files", "burn", "off"])
+    );
+    let artifact = tools
+        .iter()
+        .find(|tool| tool["name"] == "artifact_path")
+        .unwrap();
+    assert_eq!(
+        artifact["inputSchema"]["properties"]["project_id"]["pattern"],
+        "^prj_[0-9a-f]{32}$"
+    );
     let projects = tools
         .iter()
         .find(|tool| tool["name"] == "projects_list")
@@ -159,6 +179,44 @@ async fn mcp_lists_tools_and_dispatches_a_route_tool() {
         value["result"]["contents"][0]["mimeType"],
         "application/json"
     );
+
+    let artifact = client
+        .post(&url)
+        .header(header::AUTHORIZATION.as_str(), format!("Bearer {token}"))
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {"name": "artifact_path", "arguments": {}}
+        }))
+        .send()
+        .await
+        .unwrap();
+    let value: serde_json::Value = artifact.json().await.unwrap();
+    assert_eq!(value["result"]["isError"], true);
+    let text = value["result"]["content"][0]["text"].as_str().unwrap();
+    let answer: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_eq!(answer["ok"], false);
+    assert_eq!(answer["error"]["code"], "artifact_path_unavailable");
+
+    let export = client
+        .post(&url)
+        .header(header::AUTHORIZATION.as_str(), format!("Bearer {token}"))
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {"name": "export", "arguments": {}}
+        }))
+        .send()
+        .await
+        .unwrap();
+    let value: serde_json::Value = export.json().await.unwrap();
+    assert_eq!(value["result"]["isError"], true);
+    let text = value["result"]["content"][0]["text"].as_str().unwrap();
+    let answer: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_eq!(answer["ok"], false);
+    assert_eq!(answer["error"]["code"], "invalid_arguments");
 
     server.abort();
 }
