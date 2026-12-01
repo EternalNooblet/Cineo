@@ -4,6 +4,24 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.62.0] - 2026-12-01
+
+### Added
+
+- Rust image preview and live-preview routes with owner-checked job lookup,
+  ledger state mapping, `since`/ETag unchanged responses and `no-store`.
+- Rust image workbench bridge: state, actions, ack and view, with canonical
+  per-window storage, pending-action TTL/filtering and ack tables.
+- Four preview/bridge route tests covering published and engine-down jobs,
+  unknown/foreign requests and the bridge lifecycle.
+
+### Notes
+
+- There is no ComfyUI websocket preview hub: preview is ledger-only, so live
+  preview reports `unavailable` even when the engine is up. Krea/Qwen
+  preview-node bookkeeping and published-take step history are not ported.
+- The bridge is file-backed and engine-independent.
+
 ## [0.61.0] - 2026-12-01
 
 ### Added

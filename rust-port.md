@@ -1,7 +1,7 @@
 # Rust port plan
 
 Status: Phase 0, Phase 1 and the project lifecycle slice are implemented in
-Cineo 0.61.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
+Cineo 0.62.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
 runtime, approved folders, project create/open/state, recent projects, timeline
 reads/writes/apply, script reads/writes/revisions and scene operations, sample
 project copy, picture import, the image/take media feed, media marks, media
@@ -67,7 +67,8 @@ Implemented slices:
 - Media list/probe/frame/peaks/poster/trim/prepare/thumb and control
   list/use; image export options/session, upscale/mask capabilities, the image
   mask job and recipe reads; image producer workflow/context/keep/cancel, box,
-  source catalog, steps and recipe routes.
+  source catalog, steps and recipe routes; image preview/live and the image
+  workbench bridge.
 - Music song IN-OUT marks (`music/range` read/write), music analysis/song
   map/evidence/bridge/generation and audio stems; engine settings, style
   browser, model catalog and scene analyse/camera/maps; recipe stamp/backfill;
@@ -79,8 +80,8 @@ Implemented slices:
 
 Ordered next work:
 
-1. The remaining image routes: edit job/status/result, compose, upscale,
-   preview, bridge and export.
+1. The remaining image routes: edit job/status/result, compose, upscale and
+   export.
 2. Generation: h3 controls, finish/upscale submission and health; video-step
    support, upscale settings and sound check are ported.
 3. Timeline footage/audio/export/QC.
@@ -109,6 +110,7 @@ Known gaps in shipped slices:
   needs `camera_flow.py`.
 - Voice: no re-duck on Add to cut, no live generate progress, no `job_lost`
   settlement, no ASR child timeout, and no moved-footage relink.
+- Image live preview needs the ComfyUI websocket hub; preview is ledger-only.
 - Image workflow submission needs the pinned graph compilers/reference
   upload; live box detection, pinned workflow health and the preview-hub steps
   source are not ported.
