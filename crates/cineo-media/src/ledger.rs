@@ -236,6 +236,33 @@ pub(crate) fn image(home: &Path, job_id: &str) -> Option<Picture> {
     picture_from_job(&job, &scope, &root)
 }
 
+pub(crate) fn job(home: &Path, job_id: &str) -> Option<Value> {
+    let path = first_file(home, "image-producer-jobs.sqlite3")?;
+    let connection = open(&path)?;
+    let mut statement = connection
+        .prepare("SELECT job_json FROM image_producer_jobs WHERE image_producer_job_id = ?1")
+        .ok()?;
+    let raw: String = statement.query_row([job_id], |row| row.get(0)).ok()?;
+    serde_json::from_str::<Value>(&raw).ok()
+}
+
+pub(crate) fn job_owner(home: &Path, job: &Value) -> String {
+    let owners = owner_scopes(home);
+    let context = job
+        .get("request_snapshot")
+        .and_then(|value| value.get("context_basis"))
+        .and_then(|value| value.get("context_id"))
+        .and_then(Value::as_str);
+    context
+        .and_then(|context| owners.get(context).cloned())
+        .or_else(|| {
+            job.get("client_request_id")
+                .and_then(Value::as_str)
+                .and_then(scope_from_request)
+        })
+        .unwrap_or_else(|| "film_owner:scratch".to_string())
+}
+
 fn private_destinations(home: &Path) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for root in plugin_roots(home) {

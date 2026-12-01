@@ -36,7 +36,10 @@ mod image_loras;
 mod image_mask_caps;
 mod image_model_files;
 mod image_options;
+mod image_producer;
+mod image_state;
 mod image_upscale_caps;
+mod image_workflows;
 mod lora_library;
 mod mcp;
 mod media_control;
@@ -355,6 +358,28 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/import", post(projects_script_import))
         .route("/projects/script/export", post(projects_script_export))
         .route("/image/export/options", get(image_options::export_options))
+        .route("/image/steps", get(image_producer::steps))
+        .route(
+            "/projects/image-producer/workflow-health",
+            post(image_producer::workflow_health),
+        )
+        .route(
+            "/projects/image-producer/workflow-submit",
+            post(image_producer::workflow_submit),
+        )
+        .route(
+            "/projects/image-producer/contexts",
+            post(image_producer::contexts),
+        )
+        .route(
+            "/projects/image-producer/stage-opening-frame",
+            post(image_producer::stage_opening_frame),
+        )
+        .route("/projects/image-producer/keep", post(image_producer::keep))
+        .route(
+            "/projects/image-producer/cancel",
+            post(image_producer::cancel),
+        )
         .route(
             "/image/upscale/capabilities",
             get(image_upscale_caps::capabilities),

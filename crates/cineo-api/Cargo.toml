@@ -19,6 +19,7 @@ cineo-plan = { path = "../cineo-plan" }
 cineo-review = { path = "../cineo-review" }
 cineo-store = { path = "../cineo-store" }
 cineo-voice = { path = "../cineo-voice" }
+flate2.workspace = true
 fs2.workspace = true
 futures-util.workspace = true
 hex.workspace = true
@@ -27,6 +28,7 @@ mime_guess.workspace = true
 percent-encoding = "2"
 regex.workspace = true
 reqwest.workspace = true
+rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

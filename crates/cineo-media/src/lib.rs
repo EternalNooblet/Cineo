@@ -362,6 +362,146 @@ pub fn picture(home: &Path, job_id: &str) -> Option<Picture> {
     ledger::image(home, job_id)
 }
 
+/// One ledger job as its stored JSON envelope. An imported picture of the
+/// Rust index (which has no Python ledger row) is answered with the same
+/// import snapshot and artifact shape the Python import writes.
+pub fn job(home: &Path, job_id: &str) -> Option<Value> {
+    if let Some(job) = ledger::job(home, job_id) {
+        return Some(job);
+    }
+    let imported = get_job(home, job_id)?;
+    let picture = image_job_picture(home, &imported);
+    let byte_size = fs::metadata(&picture.path).ok()?.len();
+    let material = format!(
+        "imgmat_{}",
+        &digest(imported.picture_sha256.as_bytes())[..32]
+    );
+    let context_id = format!(
+        "imgctx_{}",
+        &digest(format!("import-context:{}", imported.owner_scope).as_bytes())[..32]
+    );
+    let work_id = format!(
+        "imgwork_{}",
+        &digest(format!("import-work:{}", imported.owner_scope).as_bytes())[..32]
+    );
+    let basis_content_sha256 = digest(b"");
+    let basis = serde_json::json!({
+        "context_id": context_id,
+        "work_id": work_id,
+        "basis_kind": "draft",
+        "revision_id": null,
+        "draft_generation": 0,
+        "basis_content_sha256": basis_content_sha256
+    });
+    let policy = serde_json::json!({
+        "mode": "current",
+        "owner_token": format!("imgown_{}", digest(format!("import-owner:{}", imported.owner_scope).as_bytes())),
+        "expected_revision": 1
+    });
+    let imported_ref = serde_json::json!({
+        "schema": "studio.image-import/1",
+        "file_name": imported.file_name,
+        "source_sha256": imported.source_sha256,
+        "picture_sha256": imported.picture_sha256,
+        "source_format": imported.source_format,
+        "bit_depth": imported.bit_depth,
+        "orientation": 1,
+        "icc": null,
+        "alpha": imported.alpha
+    });
+    let snapshot = serde_json::json!({
+        "operation": "import",
+        "target_id": TARGET_ID,
+        "artist_input": {
+            "prompt": imported.file_name,
+            "width": imported.width,
+            "height": imported.height
+        },
+        "effective_input": {"imported": imported_ref},
+        "context_basis": basis,
+        "attach_policy": policy,
+        "capability_manifest_sha256": digest(b"import-capability"),
+        "api_graph_sha256": digest(b"import-graph")
+    });
+    let snapshot_sha256 = digest(canonical_json(&snapshot).as_bytes());
+    Some(serde_json::json!({
+        "schema": "studio.image-producer-job/1",
+        "image_producer_job_id": imported.image_producer_job_id,
+        "idempotency_key": format!("import:{}:{}", imported.owner_scope, imported.source_sha256),
+        "client_request_id": format!("import:{}:{}", imported.owner_scope, imported.source_sha256),
+        "request_snapshot": snapshot,
+        "request_snapshot_sha256": snapshot_sha256,
+        "capability_manifest_sha256": snapshot["capability_manifest_sha256"],
+        "api_graph_sha256": snapshot["api_graph_sha256"],
+        "context_basis": snapshot["context_basis"],
+        "attach_policy": snapshot["attach_policy"],
+        "provider": {
+            "provider_id": "filmsuite-import-v1",
+            "target_id": TARGET_ID,
+            "client_request_id": format!("import:{}:{}", imported.owner_scope, imported.source_sha256),
+            "prompt_id": null
+        },
+        "submit_intent": {
+            "attempt": 1,
+            "client_request_id": format!("import:{}:{}", imported.owner_scope, imported.source_sha256),
+            "request_snapshot_sha256": snapshot_sha256
+        },
+        "state": "published",
+        "attempt": 1,
+        "submission_count": 1,
+        "artifact": {
+            "material_id": material,
+            "artifact_sha256": imported.picture_sha256,
+            "byte_size": byte_size,
+            "width": imported.width,
+            "height": imported.height,
+            "format": "png",
+            "mime_type": "image/png",
+            "artifact_version": 1
+        },
+        "publication_path": format!("materials/{}.png", imported.picture_sha256),
+        "revision_count": 1,
+        "retry_keys": [],
+        "quarantine_record_ids": []
+    }))
+}
+
+pub fn job_owner(home: &Path, job: &Value) -> Option<String> {
+    let job_id = job.get("image_producer_job_id").and_then(Value::as_str)?;
+    if ledger::job(home, job_id).is_some() {
+        return Some(ledger::job_owner(home, job));
+    }
+    get_job(home, job_id).map(|job| job.owner_scope)
+}
+
+fn canonical_json(value: &Value) -> String {
+    match value {
+        Value::Object(object) => {
+            let mut keys: Vec<&String> = object.keys().collect();
+            keys.sort();
+            let rows: Vec<String> = keys
+                .into_iter()
+                .map(|key| {
+                    format!(
+                        "{}:{}",
+                        serde_json::to_string(key).unwrap_or_else(|_| "\"\"".to_string()),
+                        canonical_json(&object[key])
+                    )
+                })
+                .collect();
+            format!("{{{}}}", rows.join(","))
+        }
+        Value::Array(rows) => format!(
+            "[{}]",
+            rows.iter()
+                .map(canonical_json)
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        other => serde_json::to_string(other).unwrap_or_else(|_| "null".to_string()),
+    }
+}
+
 pub fn list_takes(home: &Path, project_id: &str) -> Vec<Take> {
     ledger::takes(home, project_id)
 }
