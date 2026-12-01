@@ -58,6 +58,7 @@ mod suite_bridge;
 mod timeline_refs;
 mod video_support;
 mod video_upscale;
+mod voice_runtime;
 
 pub const COOKIE_NAME: &str = "cineo_session";
 pub const CSRF_HEADER: &str = "x-cineo-csrf";
@@ -457,6 +458,16 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/timeline/read", post(projects_timeline_read))
         .route("/projects/timeline/write", post(projects_timeline_write))
         .route("/projects/timeline/apply", post(projects_timeline_apply))
+        .route("/voice/generate", post(voice_runtime::generate))
+        .route("/voice/import", post(voice_runtime::import))
+        .route("/voice/take/import", post(voice_runtime::take_import))
+        .route("/voice/take/recut", post(voice_runtime::take_recut))
+        .route("/voice/take/sound", post(voice_runtime::take_sound))
+        .route("/voice/take/to-cut", post(voice_runtime::take_to_cut))
+        .route("/voice/take/words", post(voice_runtime::take_words))
+        .route("/voice/takes", post(voice_runtime::takes))
+        .route("/voice/targets", post(voice_runtime::targets))
+        .route("/voice/transcribe", post(voice_runtime::transcribe))
         .route("/voice/state/read", post(voice_state_read))
         .route("/voice/state/write", post(voice_state_write))
         .route("/voice/take/set", post(voice_take_set))
@@ -919,7 +930,7 @@ fn valid_job_id(value: &str) -> bool {
         && value[7..].bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn valid_take_id(value: &str) -> bool {
+pub(crate) fn valid_take_id(value: &str) -> bool {
     let Some(body) = value.strip_prefix("studio:") else {
         return false;
     };
@@ -4261,12 +4272,12 @@ struct ProjectStateBody {
     project_ref: ProjectReferenceBody,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ProjectReferenceBody {
-    project_id: String,
+pub(crate) struct ProjectReferenceBody {
+    pub(crate) project_id: String,
     #[serde(default)]
-    directory: Option<String>,
+    pub(crate) directory: Option<String>,
 }
 
 async fn projects_open(Json(body): Json<ProjectDirectoryBody>) -> Response {
@@ -5473,7 +5484,7 @@ fn script_error(code: &str, message: &str) -> Response {
     .into_response()
 }
 
-fn valid_project_id(value: &str) -> bool {
+pub(crate) fn valid_project_id(value: &str) -> bool {
     value.len() == 36
         && value.starts_with("prj_")
         && value[4..].bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -5782,7 +5793,7 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     None
 }
 
-fn json_error(status: StatusCode, code: &str, message: &str) -> Response {
+pub(crate) fn json_error(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(ErrorBody::new(code, message))).into_response()
 }
 

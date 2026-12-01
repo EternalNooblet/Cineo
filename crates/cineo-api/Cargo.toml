@@ -18,6 +18,7 @@ cineo-media = { path = "../cineo-media" }
 cineo-plan = { path = "../cineo-plan" }
 cineo-review = { path = "../cineo-review" }
 cineo-store = { path = "../cineo-store" }
+cineo-timeline = { path = "../cineo-timeline" }
 cineo-voice = { path = "../cineo-voice" }
 fs2.workspace = true
 futures-util.workspace = true
