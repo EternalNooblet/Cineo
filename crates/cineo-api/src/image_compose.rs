@@ -458,8 +458,10 @@ fn done(job: &Value) -> bool {
         .is_some_and(|state| DONE.contains(&state))
 }
 
-/// Poll history until the job is terminal or 20 s pass, publishing the one
-/// PreviewImage output exactly like `/projects/image-producer/status`.
+/// Poll history and queue until the job is terminal or 20 s pass, publishing
+/// the one PreviewImage output exactly like `/projects/image-producer/status`.
+/// A prompt no engine owns after the second read is `job_lost`, not a silent
+/// queued row (Python's coordinator asks once more before it settles one).
 async fn wait_for_terminal(
     state: &AppState,
     client: &cineo_generation::ComfyClient,
@@ -483,42 +485,65 @@ async fn wait_for_terminal(
             return job;
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if let Ok(Ok(history)) = tokio::time::timeout(remaining, client.history(&prompt_id)).await {
-            if let Some(entry) = history.get(&prompt_id) {
-                let status = entry.get("status");
-                let status_str = status
-                    .and_then(|status| status.get("status_str"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let completed = status
-                    .and_then(|status| status.get("completed"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                if matches!(status_str, "error" | "failed") {
-                    if let Some(updated) = cineo_generation::mark_image_job_failed(
-                        &state.layout.home,
-                        &job_id,
-                        "execution_failed",
-                    ) {
-                        job = updated;
-                    }
-                } else if status_str == "success" || completed {
-                    if !history_identity_matches(&history, &prompt_id, &job) {
+        let polled =
+            tokio::time::timeout(remaining, crate::image_provider_poll(client, &prompt_id)).await;
+        match polled {
+            Ok(crate::ProviderPoll::History(history)) => {
+                if let Some(entry) = history.get(&prompt_id) {
+                    let status = entry.get("status");
+                    let status_str = status
+                        .and_then(|status| status.get("status_str"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let completed = status
+                        .and_then(|status| status.get("completed"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    if matches!(status_str, "error" | "failed") {
                         if let Some(updated) = cineo_generation::mark_image_job_failed(
                             &state.layout.home,
                             &job_id,
-                            "output_invalid",
+                            cineo_generation::comfy_failure_reason(entry),
                         ) {
                             job = updated;
                         }
-                    } else if let Some(output) = compose_output(&history, &prompt_id) {
-                        match client.view(&output).await {
-                            Ok(bytes) => match cineo_generation::publish_image_job(
+                    } else if status_str == "success" || completed {
+                        if !history_identity_matches(&history, &prompt_id, &job) {
+                            if let Some(updated) = cineo_generation::mark_image_job_failed(
                                 &state.layout.home,
                                 &job_id,
-                                &bytes,
+                                "output_invalid",
                             ) {
-                                Ok(updated) => job = updated,
+                                job = updated;
+                            }
+                        } else if let Some(output) = compose_output(&history, &prompt_id) {
+                            if job.get("state").and_then(Value::as_str) == Some("queued") {
+                                if let Some(updated) = cineo_generation::mark_image_job_running(
+                                    &state.layout.home,
+                                    &job_id,
+                                ) {
+                                    job = updated;
+                                }
+                            }
+                            match client.view(&output).await {
+                                Ok(bytes) => match cineo_generation::publish_image_job(
+                                    &state.layout.home,
+                                    &job_id,
+                                    &bytes,
+                                ) {
+                                    Ok(updated) => job = updated,
+                                    Err(error) => {
+                                        if let Some(updated) =
+                                            cineo_generation::mark_image_job_failed(
+                                                &state.layout.home,
+                                                &job_id,
+                                                &error.code,
+                                            )
+                                        {
+                                            job = updated;
+                                        }
+                                    }
+                                },
                                 Err(error) => {
                                     if let Some(updated) = cineo_generation::mark_image_job_failed(
                                         &state.layout.home,
@@ -528,24 +553,32 @@ async fn wait_for_terminal(
                                         job = updated;
                                     }
                                 }
-                            },
-                            Err(error) => {
-                                if let Some(updated) = cineo_generation::mark_image_job_failed(
-                                    &state.layout.home,
-                                    &job_id,
-                                    &error.code,
-                                ) {
-                                    job = updated;
-                                }
                             }
+                        } else if let Some(updated) = cineo_generation::mark_image_job_failed(
+                            &state.layout.home,
+                            &job_id,
+                            "output_invalid",
+                        ) {
+                            job = updated;
                         }
-                    } else if let Some(updated) = cineo_generation::mark_image_job_failed(
-                        &state.layout.home,
-                        &job_id,
-                        "output_invalid",
-                    ) {
+                    }
+                }
+            }
+            Ok(crate::ProviderPoll::Running) => {
+                if job.get("state").and_then(Value::as_str) == Some("queued") {
+                    if let Some(updated) =
+                        cineo_generation::mark_image_job_running(&state.layout.home, &job_id)
+                    {
                         job = updated;
                     }
+                }
+            }
+            Ok(crate::ProviderPoll::Queued | crate::ProviderPoll::Transport) | Err(_) => {}
+            Ok(crate::ProviderPoll::Missing) => {
+                if let Some(updated) =
+                    cineo_generation::mark_image_job_lost(&state.layout.home, &job_id)
+                {
+                    job = updated;
                 }
             }
         }
@@ -781,8 +814,39 @@ pub async fn submit(State(state): State<Arc<AppState>>, Json(body): Json<Compose
     if stored != name {
         return upload_failed();
     }
-    let job_id =
-        cineo_generation::image_job_id(&body.operation_id, &snapshot, capability_sha(), graph_sha);
+    // Record the row before the provider boundary is crossed, exactly like
+    // Python's coordinator accept: a refused or ambiguous submit leaves the
+    // composed picture's snapshot in a quarantined row, not a bare 502.
+    let (started, fresh) = match cineo_generation::begin_image_job(
+        &state.layout.home,
+        &cineo_generation::ImageJobStart {
+            owner_scope: &body.owner_scope,
+            idempotency_key: &body.operation_id,
+            request_snapshot: &snapshot,
+            target_id: TARGET_ID,
+            capability_manifest_sha256: capability_sha(),
+            api_graph_sha256: graph_sha,
+        },
+    ) {
+        Ok(pair) => pair,
+        Err(error) => {
+            return refuse(StatusCode::SERVICE_UNAVAILABLE, &error.code, &error.message);
+        }
+    };
+    if !fresh {
+        // A concurrent caller won the idempotency key; its row is the one to
+        // poll, so this request only waits for the passthrough it recorded.
+        let job = wait_for_terminal(&state, &client, started).await;
+        return match published_picture(&state, &job, &data, info.alpha_channel) {
+            Ok(()) => Json(compose_answer(&job, &answer_request)).into_response(),
+            Err(response) => response,
+        };
+    }
+    let job_id = started
+        .get("image_producer_job_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     let extra = json!({"studio": {
         "provider_id": "local-comfyui",
         "image_producer_job_id": job_id,
@@ -798,42 +862,35 @@ pub async fn submit(State(state): State<Arc<AppState>>, Json(body): Json<Compose
         .unwrap_or(Value::Null);
     let prompt_id = match client.submit_extra(&graph, &body.operation_id, extra).await {
         Ok(prompt_id) => prompt_id,
-        Err(error) if error.code == "unreachable" => return engine_unreachable(&state),
-        Err(error) => {
-            return refuse(
-                StatusCode::BAD_GATEWAY,
-                "compose_submit_failed",
-                &error.message,
-            )
+        Err(_) => {
+            let Some(job) =
+                cineo_generation::mark_image_job_submit_unresolved(&state.layout.home, &job_id)
+            else {
+                return refuse(
+                    StatusCode::BAD_GATEWAY,
+                    "compose_submit_failed",
+                    "The image engine did not take the prompt",
+                );
+            };
+            return Json(compose_answer(&job, &answer_request)).into_response();
         }
     };
-    let job = match cineo_generation::submit_image_compose_job(
-        &state.layout.home,
-        &cineo_generation::ImageComposeSubmit {
-            owner_scope: &body.owner_scope,
-            idempotency_key: &body.operation_id,
-            request_snapshot: &snapshot,
-            provider_prompt_id: &prompt_id,
-            target_id: TARGET_ID,
-            capability_manifest_sha256: capability_sha(),
-            api_graph_sha256: graph_sha,
-        },
-    ) {
-        Ok(job) => job,
-        Err(error) => {
-            let _ = client.cancel(&prompt_id).await;
-            return refuse(StatusCode::SERVICE_UNAVAILABLE, &error.code, &error.message);
-        }
-    };
-    // A concurrent submit that won the idempotency key owns the ledger row;
-    // its prompt is the one to poll, so stop the passthrough just submitted.
-    if job
-        .pointer("/provider/prompt_id")
-        .and_then(Value::as_str)
-        .is_some_and(|owned| owned != prompt_id)
+    let job = match cineo_generation::bind_image_job_prompt(&state.layout.home, &job_id, &prompt_id)
     {
-        let _ = client.cancel(&prompt_id).await;
-    }
+        Some(job) => job,
+        None => {
+            let Some(job) =
+                cineo_generation::mark_image_job_submit_unresolved(&state.layout.home, &job_id)
+            else {
+                return refuse(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "ledger_unavailable",
+                    "The image job could not be recorded",
+                );
+            };
+            return Json(compose_answer(&job, &answer_request)).into_response();
+        }
+    };
     let job = wait_for_terminal(&state, &client, job).await;
     match published_picture(&state, &job, &data, info.alpha_channel) {
         Ok(()) => Json(compose_answer(&job, &answer_request)).into_response(),

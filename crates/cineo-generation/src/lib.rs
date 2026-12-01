@@ -1776,6 +1776,19 @@ fn ensure_image_schema(home: &Path) -> Result<(), GenerationError> {
                 created_at REAL,
                 submitted_at REAL,
                 updated_at REAL
+            );
+            CREATE TABLE IF NOT EXISTS image_producer_quarantine (
+                record_id TEXT PRIMARY KEY,
+                image_producer_job_id TEXT NOT NULL REFERENCES image_producer_jobs(image_producer_job_id),
+                ordinal INTEGER NOT NULL DEFAULT 0 CHECK (ordinal >= 0),
+                reason TEXT NOT NULL,
+                original_state TEXT,
+                result_sha256 TEXT,
+                evidence_json TEXT,
+                payload BLOB,
+                recoverable INTEGER NOT NULL CHECK (recoverable = 1),
+                created_at REAL NOT NULL,
+                UNIQUE (image_producer_job_id, ordinal)
             );",
         )
         .map_err(|_| {
@@ -1968,6 +1981,58 @@ pub fn canonical_snapshot(value: &Value) -> String {
     canonical(value)
 }
 
+/// The engine memory markers Python's `comfy_failure` names `out_of_memory`
+/// (lane w24-rest / w28-fix): GPU torch OOM, the CPU allocator, and ComfyUI's
+/// dynamic-VRAM host buffer prefetch. Every other execution error stays
+/// `execution_failed`; the exception text itself never leaves this function.
+const MEMORY_MARKERS: [&str; 9] = [
+    "out of memory",
+    "outof memory",
+    "out ofmemory",
+    "outofmemory",
+    "not enough memory",
+    "failed to allocate",
+    "cannot allocate",
+    "defaultcpuallocator",
+    "hostbuf_file_reader",
+];
+
+fn failure_text(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// The finite cause of a failed ComfyUI run from its `/history` entry.
+pub fn comfy_failure_reason(entry: &Value) -> &'static str {
+    let messages = entry
+        .pointer("/status/messages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    for message in messages {
+        let Some(parts) = message.as_array() else {
+            continue;
+        };
+        if parts.len() < 2 || parts[0].as_str() != Some("execution_error") {
+            continue;
+        }
+        let payload = &parts[1];
+        let text = format!(
+            "{} {}",
+            failure_text(payload.get("exception_type")),
+            failure_text(payload.get("exception_message"))
+        )
+        .to_lowercase();
+        if MEMORY_MARKERS.iter().any(|marker| text.contains(marker)) {
+            return "out_of_memory";
+        }
+    }
+    "execution_failed"
+}
+
 pub struct ImageEditSubmit<'a> {
     pub owner_scope: &'a str,
     pub operation_id: &'a str,
@@ -2035,17 +2100,30 @@ pub fn image_job_id(
     )
 }
 
+/// A ledger row created before the provider boundary is crossed. The job is
+/// recorded in `submitting` with no prompt id, so a refused or ambiguous
+/// submit still leaves the snapshot on the ledger (Python's coordinator
+/// accepts the row before calling the adapter; quarantine keeps it).
+pub struct ImageJobStart<'a> {
+    pub owner_scope: &'a str,
+    pub idempotency_key: &'a str,
+    pub request_snapshot: &'a Value,
+    pub target_id: &'a str,
+    pub capability_manifest_sha256: &'a str,
+    pub api_graph_sha256: &'a str,
+}
+
 #[allow(clippy::too_many_arguments)]
-fn insert_image_snapshot_job(
+fn create_image_snapshot_job(
     home: &Path,
     owner_scope: &str,
     idempotency_key: &str,
     request_snapshot: &Value,
-    provider_prompt_id: &str,
+    provider_prompt_id: Option<&str>,
     target_id: &str,
     capability_manifest_sha256: &str,
     api_graph_sha256: &str,
-) -> Result<Value, GenerationError> {
+) -> Result<(Value, bool), GenerationError> {
     ensure_image_schema(home)?;
     let path = image_db(home, false)?;
     let connection = open_write(&path).ok_or_else(|| {
@@ -2056,7 +2134,7 @@ fn insert_image_snapshot_job(
     {
         if let Ok(raw) = statement.query_row([idempotency_key], |row| row.get::<_, String>(0)) {
             if let Ok(value) = serde_json::from_str::<Value>(&raw) {
-                return Ok(value);
+                return Ok((value, false));
             }
         }
     }
@@ -2068,7 +2146,7 @@ fn insert_image_snapshot_job(
         capability_manifest_sha256,
         api_graph_sha256,
     );
-    let job = json!({
+    let mut job = json!({
         "schema": "studio.image-producer-job/1",
         "image_producer_job_id": job_id,
         "idempotency_key": idempotency_key,
@@ -2090,14 +2168,7 @@ fn insert_image_snapshot_job(
             "client_request_id": idempotency_key,
             "request_snapshot_sha256": snapshot_hash
         },
-        "submit_reconciliation": {
-            "status": "bound",
-            "attempt": 1,
-            "client_request_id": idempotency_key,
-            "request_snapshot_sha256": snapshot_hash,
-            "provider_prompt_id": provider_prompt_id
-        },
-        "state": "queued",
+        "state": if provider_prompt_id.is_some() { "queued" } else { "submitting" },
         "attempt": 1,
         "submission_count": 1,
         "artifact": null,
@@ -2105,6 +2176,16 @@ fn insert_image_snapshot_job(
         "retry_keys": [],
         "quarantine_record_ids": []
     });
+    if let Some(provider_prompt_id) = provider_prompt_id {
+        job["submit_reconciliation"] = json!({
+            "status": "bound",
+            "attempt": 1,
+            "client_request_id": idempotency_key,
+            "request_snapshot_sha256": snapshot_hash,
+            "provider_prompt_id": provider_prompt_id
+        });
+    }
+    let state = job["state"].as_str().unwrap_or("submitting");
     let timestamp = now();
     connection
         .execute(
@@ -2112,7 +2193,7 @@ fn insert_image_snapshot_job(
                 image_producer_job_id, idempotency_key, client_request_id,
                 request_snapshot_json, request_snapshot_sha256, provider_prompt_id,
                 job_json, state, created_at, submitted_at, updated_at
-            ) VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?7, ?7)",
+            ) VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?8)",
             rusqlite::params![
                 job_id,
                 idempotency_key,
@@ -2120,6 +2201,7 @@ fn insert_image_snapshot_job(
                 snapshot_hash,
                 provider_prompt_id,
                 serde_json::to_string(&job).unwrap_or_default(),
+                state,
                 timestamp
             ],
         )
@@ -2134,7 +2216,49 @@ fn insert_image_snapshot_job(
             rusqlite::params![context, owner_scope],
         );
     }
-    Ok(job)
+    Ok((job, true))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_image_snapshot_job(
+    home: &Path,
+    owner_scope: &str,
+    idempotency_key: &str,
+    request_snapshot: &Value,
+    provider_prompt_id: &str,
+    target_id: &str,
+    capability_manifest_sha256: &str,
+    api_graph_sha256: &str,
+) -> Result<Value, GenerationError> {
+    create_image_snapshot_job(
+        home,
+        owner_scope,
+        idempotency_key,
+        request_snapshot,
+        Some(provider_prompt_id),
+        target_id,
+        capability_manifest_sha256,
+        api_graph_sha256,
+    )
+    .map(|(job, _)| job)
+}
+
+/// Record an attempt before the engine prompt is submitted. The returned
+/// `true` means this call created the row; `false` is the idempotent replay.
+pub fn begin_image_job(
+    home: &Path,
+    input: &ImageJobStart<'_>,
+) -> Result<(Value, bool), GenerationError> {
+    create_image_snapshot_job(
+        home,
+        input.owner_scope,
+        input.idempotency_key,
+        input.request_snapshot,
+        None,
+        input.target_id,
+        input.capability_manifest_sha256,
+        input.api_graph_sha256,
+    )
 }
 
 /// Record one edit variant in the image ledger. The snapshot is the caller's
@@ -2214,6 +2338,307 @@ pub fn read_image_job(home: &Path, job_id: &str) -> Option<Value> {
         )
         .ok()?;
     serde_json::from_str(&raw).ok()
+}
+
+/// Seconds since the row was last touched, read from the plain timestamp
+/// columns (Python's coordinator settles a submit stuck past 120 s).
+pub fn image_job_age_seconds(home: &Path, job_id: &str) -> Option<f64> {
+    let path = image_db(home, false).ok()?;
+    let connection = open(&path)?;
+    let stamp: Option<f64> = connection
+        .query_row(
+            "SELECT COALESCE(updated_at, created_at) FROM image_producer_jobs \
+             WHERE image_producer_job_id = ?1",
+            [job_id],
+            |row| row.get(0),
+        )
+        .ok()?;
+    let age = now() - stamp?;
+    age.is_finite().then_some(age.max(0.0))
+}
+
+/// The lifecycle the Python image ledger enforces (`LEGAL_TRANSITIONS`).
+const IMAGE_TRANSITIONS: [(&str, &[&str]); 10] = [
+    ("accepted", &["submitting", "failed", "cancelled"]),
+    (
+        "submitting",
+        &["queued", "failed", "cancelled", "quarantined"],
+    ),
+    ("queued", &["running", "failed", "cancelled", "quarantined"]),
+    ("running", &["ready", "failed", "cancelled", "quarantined"]),
+    ("ready", &["ingested", "failed", "quarantined", "cancelled"]),
+    ("ingested", &["published", "failed", "quarantined"]),
+    ("published", &[]),
+    ("failed", &[]),
+    ("cancelled", &[]),
+    ("quarantined", &[]),
+];
+
+fn image_transition_allowed(from: &str, to: &str) -> bool {
+    IMAGE_TRANSITIONS
+        .iter()
+        .find(|(state, _)| *state == from)
+        .is_some_and(|(_, next)| next.contains(&to))
+}
+
+fn write_image_job(
+    connection: &Connection,
+    job: &Value,
+    provider_prompt_id: Option<&str>,
+) -> Option<()> {
+    let job_id = job.get("image_producer_job_id")?.as_str()?;
+    let state = job.get("state")?.as_str()?;
+    let encoded = serde_json::to_string(job).ok()?;
+    let updated = connection
+        .execute(
+            "UPDATE image_producer_jobs SET job_json = ?2, state = ?3, updated_at = ?4 \
+             WHERE image_producer_job_id = ?1",
+            rusqlite::params![job_id, encoded, state, now()],
+        )
+        .ok()?;
+    if updated == 0 {
+        return None;
+    }
+    if let Some(prompt_id) = provider_prompt_id {
+        connection
+            .execute(
+                "UPDATE image_producer_jobs SET provider_prompt_id = ?2 \
+                 WHERE image_producer_job_id = ?1",
+                rusqlite::params![job_id, prompt_id],
+            )
+            .ok()?;
+    }
+    Some(())
+}
+
+/// Move one image job along the Python lifecycle. The stored snapshot is
+/// never rewritten: only `state` (and `failure_reason` for `failed`) changes.
+/// An illegal transition is refused instead of corrupting the row.
+pub fn transition_image_job(
+    home: &Path,
+    job_id: &str,
+    new_state: &str,
+    reason: Option<&str>,
+) -> Option<Value> {
+    if new_state == "quarantined" {
+        return quarantine_image_job(home, job_id, reason.unwrap_or("explicit-transition"));
+    }
+    let mut job = read_image_job(home, job_id)?;
+    let current = job.get("state")?.as_str()?.to_string();
+    if !image_transition_allowed(&current, new_state) {
+        return None;
+    }
+    if new_state == "failed" {
+        job["failure_reason"] = Value::String(reason.unwrap_or("provider-failed").to_string());
+    }
+    job["state"] = Value::String(new_state.to_string());
+    let path = image_db(home, false).ok()?;
+    let connection = open_write(&path)?;
+    write_image_job(&connection, &job, None)?;
+    Some(job)
+}
+
+pub fn mark_image_job_running(home: &Path, job_id: &str) -> Option<Value> {
+    transition_image_job(home, job_id, "running", None)
+}
+
+/// Bind the provider prompt the coordinator owns. Only a submitted or
+/// reconciliation-quarantined row may be bound, and the prompt id is
+/// write-once; a successful bind clears the quarantine reason exactly like
+/// Python's `bind_provider_prompt`.
+pub fn bind_image_job_prompt(home: &Path, job_id: &str, provider_prompt_id: &str) -> Option<Value> {
+    if provider_prompt_id.is_empty() || provider_prompt_id.len() > 256 {
+        return None;
+    }
+    ensure_image_schema(home).ok()?;
+    let path = image_db(home, false).ok()?;
+    let mut connection = open_write(&path)?;
+    let transaction = connection.transaction().ok()?;
+    let raw: String = transaction
+        .query_row(
+            "SELECT job_json FROM image_producer_jobs WHERE image_producer_job_id = ?1",
+            [job_id],
+            |row| row.get(0),
+        )
+        .ok()?;
+    let mut job: Value = serde_json::from_str(&raw).ok()?;
+    let state = job.get("state")?.as_str()?.to_string();
+    let current = job
+        .pointer("/provider/prompt_id")
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
+    if let Some(existing) = current.as_deref() {
+        if existing != provider_prompt_id {
+            return None;
+        }
+        transaction.commit().ok()?;
+        return Some(job);
+    }
+    let owned: Option<String> = transaction
+        .query_row(
+            "SELECT image_producer_job_id FROM image_producer_jobs \
+             WHERE provider_prompt_id = ?1 AND image_producer_job_id != ?2",
+            rusqlite::params![provider_prompt_id, job_id],
+            |row| row.get(0),
+        )
+        .ok();
+    if owned.is_some() {
+        return None;
+    }
+    let reconciling = state == "quarantined"
+        && job.get("quarantine_reason").and_then(Value::as_str)
+            == Some("submit-reconciliation-required")
+        && job
+            .pointer("/submit_reconciliation/status")
+            .and_then(Value::as_str)
+            == Some("unresolved");
+    if !matches!(
+        state.as_str(),
+        "submitting" | "queued" | "running" | "ready"
+    ) && !reconciling
+    {
+        return None;
+    }
+    let attempt = job.get("attempt").and_then(Value::as_u64).unwrap_or(1);
+    let submission_count = job
+        .get("submission_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    job["provider"]["prompt_id"] = Value::String(provider_prompt_id.to_string());
+    job["submission_count"] = Value::from(submission_count.max(attempt));
+    if matches!(state.as_str(), "submitting" | "quarantined") {
+        job["state"] = Value::String("queued".to_string());
+    }
+    if let Some(object) = job.as_object_mut() {
+        object.remove("quarantine_reason");
+        object.remove("last_quarantine_record_id");
+    }
+    job["submit_reconciliation"] = json!({
+        "status": "bound",
+        "attempt": attempt,
+        "client_request_id": job.pointer("/provider/client_request_id"),
+        "request_snapshot_sha256": job.get("request_snapshot_sha256"),
+        "provider_prompt_id": provider_prompt_id
+    });
+    write_image_job(&transaction, &job, Some(provider_prompt_id))?;
+    transaction.commit().ok()?;
+    Some(job)
+}
+
+/// Record durable quarantine evidence and move the row to `quarantined`
+/// (a published row keeps its state, like Python's `quarantine`). The
+/// snapshot and every other envelope field stay byte-for-byte in place.
+pub fn quarantine_image_job(home: &Path, job_id: &str, reason: &str) -> Option<Value> {
+    if reason.is_empty() || reason.len() > 160 {
+        return None;
+    }
+    ensure_image_schema(home).ok()?;
+    let path = image_db(home, false).ok()?;
+    let mut connection = open_write(&path)?;
+    let transaction = connection.transaction().ok()?;
+    let raw: String = transaction
+        .query_row(
+            "SELECT job_json FROM image_producer_jobs WHERE image_producer_job_id = ?1",
+            [job_id],
+            |row| row.get(0),
+        )
+        .ok()?;
+    let mut job: Value = serde_json::from_str(&raw).ok()?;
+    let original_state = job
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let ordinal: i64 = transaction
+        .query_row(
+            "SELECT COALESCE(MAX(ordinal), -1) + 1 FROM image_producer_quarantine \
+             WHERE image_producer_job_id = ?1",
+            [job_id],
+            |row| row.get(0),
+        )
+        .ok()?;
+    let record_id = format!(
+        "imgq_{}",
+        &hex::encode(Sha256::digest(
+            canonical(&json!({
+                "job_id": job_id,
+                "reason": reason,
+                "ordinal": ordinal
+            }))
+            .as_bytes()
+        ))[..32]
+    );
+    transaction
+        .execute(
+            "INSERT INTO image_producer_quarantine (
+                record_id, image_producer_job_id, ordinal, reason, original_state,
+                result_sha256, evidence_json, payload, recoverable, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, 1, ?6)",
+            rusqlite::params![record_id, job_id, ordinal, reason, original_state, now()],
+        )
+        .ok()?;
+    let record_ids = job
+        .get_mut("quarantine_record_ids")
+        .and_then(Value::as_array_mut);
+    if let Some(record_ids) = record_ids {
+        record_ids.push(Value::String(record_id.clone()));
+    } else {
+        job["quarantine_record_ids"] = json!([record_id.clone()]);
+    }
+    job["last_quarantine_record_id"] = Value::String(record_id);
+    job["quarantine_reason"] = Value::String(reason.to_string());
+    if original_state == "ingested" {
+        if let Some(object) = job.as_object_mut() {
+            object.remove("pending_output");
+            object.remove("pending_bytes_sha256");
+            object.remove("result_evidence");
+        }
+    }
+    if original_state != "published" {
+        job["state"] = Value::String("quarantined".to_string());
+    }
+    write_image_job(&transaction, &job, None)?;
+    transaction.commit().ok()?;
+    Some(job)
+}
+
+/// Settle a submit whose provider boundary became ambiguous. The row keeps
+/// its snapshot and gains Python's `submit_reconciliation` evidence before
+/// the durable `submit-reconciliation-required` quarantine record.
+pub fn mark_image_job_submit_unresolved(home: &Path, job_id: &str) -> Option<Value> {
+    let mut job = read_image_job(home, job_id)?;
+    if job.get("state").and_then(Value::as_str) != Some("submitting") {
+        return None;
+    }
+    if job
+        .pointer("/provider/prompt_id")
+        .is_some_and(|value| !value.is_null())
+    {
+        return None;
+    }
+    let intent = job.get("submit_intent")?.clone();
+    let attempt = intent.get("attempt")?.as_u64()?;
+    let submission_count = job.get("submission_count")?.as_u64()?;
+    if submission_count < attempt {
+        return None;
+    }
+    job["submit_reconciliation"] = json!({
+        "status": "unresolved",
+        "attempt": attempt,
+        "client_request_id": intent.get("client_request_id").cloned().unwrap_or(Value::Null),
+        "request_snapshot_sha256": intent
+            .get("request_snapshot_sha256")
+            .cloned()
+            .unwrap_or(Value::Null)
+    });
+    let path = image_db(home, false).ok()?;
+    let connection = open_write(&path)?;
+    write_image_job(&connection, &job, None)?;
+    quarantine_image_job(home, job_id, "submit-reconciliation-required")
+}
+
+pub fn mark_image_job_lost(home: &Path, job_id: &str) -> Option<Value> {
+    quarantine_image_job(home, job_id, "job_lost")
 }
 
 pub fn image_owner(home: &Path, job: &Value) -> Option<String> {
@@ -2348,4 +2773,225 @@ pub fn mark_image_job_failed(home: &Path, job_id: &str, reason: &str) -> Option<
         )
         .ok()?;
     Some(job)
+}
+
+#[cfg(test)]
+mod image_ledger_tests {
+    use super::*;
+
+    fn snapshot(operation: &str) -> Value {
+        json!({
+            "operation": operation,
+            "target_id": "filmsuite-seedvr2-upscale-v1",
+            "artist_input": {"prompt": "Upscale 2x", "seed": 42, "width": 64, "height": 64},
+            "effective_input": {
+                "upscale": {"source_job_id": "imgjob_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+                "graph": {"1": {"class_type": "LoadImage"}}
+            },
+            "context_basis": {
+                "context_id": "imgctx_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "work_id": "imgwork_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "basis_kind": "draft",
+                "revision_id": null,
+                "draft_generation": 0,
+                "basis_content_sha256": "a".repeat(64)
+            },
+            "attach_policy": {
+                "mode": "current",
+                "owner_token": format!("imgown_{}", "b".repeat(64)),
+                "expected_revision": 1
+            },
+            "capability_manifest_sha256": "c".repeat(64),
+            "api_graph_sha256": "d".repeat(64)
+        })
+    }
+
+    const CAPABILITY: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    const GRAPH: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+
+    fn start<'a>(key: &'a str, request_snapshot: &'a Value) -> ImageJobStart<'a> {
+        ImageJobStart {
+            owner_scope: "film_owner:scratch",
+            idempotency_key: key,
+            request_snapshot,
+            target_id: "filmsuite-seedvr2-upscale-v1",
+            capability_manifest_sha256: CAPABILITY,
+            api_graph_sha256: GRAPH,
+        }
+    }
+
+    #[test]
+    fn transitions_preserve_the_snapshot_and_refuse_illegal_steps() {
+        let home = tempfile::tempdir().unwrap();
+        let request = snapshot("upscale");
+        let key = format!("imgop_{}", "1".repeat(32));
+        let (job, fresh) = begin_image_job(home.path(), &start(&key, &request)).unwrap();
+        assert!(fresh);
+        assert_eq!(job["state"], "submitting");
+        assert_eq!(job["provider"]["prompt_id"], Value::Null);
+        assert_eq!(job["submission_count"], 1);
+        assert!(job.get("submit_reconciliation").is_none());
+        assert_eq!(job["request_snapshot"], request);
+
+        let (replay, fresh) = begin_image_job(home.path(), &start(&key, &request)).unwrap();
+        assert!(!fresh);
+        assert_eq!(
+            replay["image_producer_job_id"],
+            job["image_producer_job_id"]
+        );
+
+        let job_id = job["image_producer_job_id"].as_str().unwrap();
+        let bound = bind_image_job_prompt(home.path(), job_id, "prompt-1").unwrap();
+        assert_eq!(bound["state"], "queued");
+        assert_eq!(bound["provider"]["prompt_id"], "prompt-1");
+        assert_eq!(bound["submit_reconciliation"]["status"], "bound");
+        assert_eq!(
+            bound["submit_reconciliation"]["provider_prompt_id"],
+            "prompt-1"
+        );
+        assert_eq!(bound["request_snapshot"], request);
+
+        assert!(transition_image_job(home.path(), job_id, "published", None).is_none());
+        let running = mark_image_job_running(home.path(), job_id).unwrap();
+        assert_eq!(running["state"], "running");
+        assert_eq!(running["request_snapshot"], request);
+        assert!(transition_image_job(home.path(), job_id, "queued", None).is_none());
+
+        let failed =
+            transition_image_job(home.path(), job_id, "failed", Some("execution_failed")).unwrap();
+        assert_eq!(failed["state"], "failed");
+        assert_eq!(failed["failure_reason"], "execution_failed");
+        assert_eq!(failed["request_snapshot"], request);
+        assert!(mark_image_job_running(home.path(), job_id).is_none());
+    }
+
+    #[test]
+    fn an_unresolved_submit_records_python_quarantine_evidence() {
+        let home = tempfile::tempdir().unwrap();
+        let request = snapshot("compose");
+        let key = format!("imgop_{}", "2".repeat(32));
+        let (job, fresh) = begin_image_job(home.path(), &start(&key, &request)).unwrap();
+        assert!(fresh);
+        let job_id = job["image_producer_job_id"].as_str().unwrap().to_string();
+
+        let quarantined = mark_image_job_submit_unresolved(home.path(), &job_id).unwrap();
+        assert_eq!(quarantined["state"], "quarantined");
+        assert_eq!(
+            quarantined["quarantine_reason"],
+            "submit-reconciliation-required"
+        );
+        assert_eq!(quarantined["submit_reconciliation"]["status"], "unresolved");
+        assert_eq!(quarantined["submit_reconciliation"]["attempt"], 1);
+        assert_eq!(quarantined["request_snapshot"], request);
+        let record_ids = quarantined["quarantine_record_ids"].as_array().unwrap();
+        assert_eq!(record_ids.len(), 1);
+        let record_id = record_ids[0].as_str().unwrap();
+        assert!(record_id.starts_with("imgq_"));
+        assert_eq!(quarantined["last_quarantine_record_id"], record_id);
+        assert!(mark_image_job_submit_unresolved(home.path(), &job_id).is_none());
+        assert!(transition_image_job(home.path(), &job_id, "queued", None).is_none());
+
+        struct Evidence {
+            reason: String,
+            original_state: String,
+            recoverable: i64,
+            result_sha256: Option<String>,
+            evidence: Option<String>,
+            payload: Option<Vec<u8>>,
+        }
+        let path = image_db(home.path(), false).unwrap();
+        let connection = Connection::open(path).unwrap();
+        let evidence: Evidence = connection
+            .query_row(
+                "SELECT reason, original_state, recoverable, result_sha256, evidence_json, payload \
+                 FROM image_producer_quarantine WHERE record_id = ?1",
+                [record_id],
+                |row| {
+                    Ok(Evidence {
+                        reason: row.get(0)?,
+                        original_state: row.get(1)?,
+                        recoverable: row.get(2)?,
+                        result_sha256: row.get(3)?,
+                        evidence: row.get(4)?,
+                        payload: row.get(5)?,
+                    })
+                },
+            )
+            .unwrap();
+        assert_eq!(evidence.reason, "submit-reconciliation-required");
+        assert_eq!(evidence.original_state, "submitting");
+        assert_eq!(evidence.recoverable, 1);
+        assert!(evidence.result_sha256.is_none());
+        assert!(evidence.evidence.is_none());
+        assert!(evidence.payload.is_none());
+    }
+
+    #[test]
+    fn lost_jobs_keep_the_lifecycle_and_the_snapshot() {
+        let home = tempfile::tempdir().unwrap();
+        let request = snapshot("upscale");
+        let key = format!("imgop_{}", "3".repeat(32));
+        let (job, _) = begin_image_job(home.path(), &start(&key, &request)).unwrap();
+        let job_id = job["image_producer_job_id"].as_str().unwrap().to_string();
+        let bound = bind_image_job_prompt(home.path(), &job_id, "prompt-3").unwrap();
+        assert_eq!(bound["state"], "queued");
+        let lost = mark_image_job_lost(home.path(), &job_id).unwrap();
+        assert_eq!(lost["state"], "quarantined");
+        assert_eq!(lost["quarantine_reason"], "job_lost");
+        assert_eq!(lost["request_snapshot"], request);
+    }
+
+    #[test]
+    fn execution_memory_errors_are_named_out_of_memory() {
+        let entry = |status: &str, exception_type: &str, message: &str| {
+            json!({
+                "status": {
+                    "status_str": status,
+                    "completed": true,
+                    "messages": [["execution_error", {
+                        "exception_type": exception_type,
+                        "exception_message": message
+                    }]]
+                }
+            })
+        };
+        assert_eq!(
+            comfy_failure_reason(&entry(
+                "error",
+                "torch.OutOfMemoryError",
+                "CUDA out of memory: tried to allocate 2.00 GiB"
+            )),
+            "out_of_memory"
+        );
+        assert_eq!(
+            comfy_failure_reason(&entry(
+                "error",
+                "RuntimeError",
+                "Allocation on device 0 would exceed allowed memory. Not enough memory"
+            )),
+            "out_of_memory"
+        );
+        assert_eq!(
+            comfy_failure_reason(&entry(
+                "error",
+                "RuntimeError",
+                "hostbuf_file_reader_read failed"
+            )),
+            "out_of_memory"
+        );
+        assert_eq!(
+            comfy_failure_reason(&entry("error", "RuntimeError", "node exploded")),
+            "execution_failed"
+        );
+        assert_eq!(
+            comfy_failure_reason(&json!({"status": {"status_str": "error"}})),
+            "execution_failed"
+        );
+        assert_eq!(
+            comfy_failure_reason(&json!({
+                "status": {"messages": [["execution_error", {"exception_message": null}]]}
+            })),
+            "execution_failed"
+        );
+    }
 }

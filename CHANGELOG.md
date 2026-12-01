@@ -4,6 +4,17 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.73.0] - 2026-12-01
+
+### Added
+
+- Image-ledger transitions: rejected upscale/compose submissions record a
+  `quarantined` row with submit-reconciliation instead of a bare 502, stuck
+  submissions settle to `job_lost` like the Python coordinator, and ComfyUI
+  memory errors map to `out_of_memory`.
+- Tests cover rejection, stuck-submit settlement, execution memory errors and
+  terminal transition answers.
+
 ## [0.72.0] - 2026-12-01
 
 ### Added
