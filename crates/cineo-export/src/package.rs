@@ -425,6 +425,77 @@ fn relative_name(folder: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+fn verify_light(kind: &str, path: &Path, plan: &Plan) -> Value {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let storyline_clips = plan.storyline_clips().len();
+    let moving_media = plan
+        .storyline
+        .iter()
+        .chain(plan.overlays.iter())
+        .filter(|clip| clip.info.as_ref().is_some_and(|info| !info.is_still()))
+        .map(|clip| {
+            clip.source
+                .as_ref()
+                .and_then(|source| source.get("ref"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    let (count, expected, what) = match kind {
+        "fcpxml" => (
+            text.matches("<asset-clip").count(),
+            storyline_clips + plan.overlays.len(),
+            "asset-clip",
+        ),
+        "fcp7" => {
+            let audio = plan
+                .sound_tracks
+                .iter()
+                .flat_map(|track| track.clips.iter())
+                .count();
+            (
+                text.matches("<clipitem").count(),
+                storyline_clips + audio + usize::from(plan.music.is_some()),
+                "clipitem",
+            )
+        }
+        "otio" => (
+            text.matches("\"OTIO_SCHEMA\": \"Clip.2\"").count(),
+            storyline_clips + plan.overlays.len(),
+            "Clip.2",
+        ),
+        "edl" => (
+            text.lines()
+                .filter(|line| {
+                    let parts: Vec<&str> = line.split_whitespace().collect();
+                    parts.len() >= 8
+                        && parts[0].bytes().all(|byte| byte.is_ascii_digit())
+                        && parts.contains(&"V")
+                })
+                .count(),
+            plan.storyline.len(),
+            "event",
+        ),
+        _ => (0, 0, "file"),
+    };
+    let ok = expected == 0 || (count >= expected && !text.is_empty());
+    json!({
+        "ok": ok,
+        "summary": {
+            "ok": ok,
+            "storyline_clips": storyline_clips,
+            "music_clips": usize::from(plan.music.is_some()),
+            "moving_media_checked": moving_media
+        },
+        "count": count,
+        "expected": expected,
+        "unit": what,
+        "note": "Structural check by the Rust port; the Python reference's deep XML/EDL verifier is not ported."
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn export_package(
     plan: &Plan,
@@ -526,7 +597,7 @@ pub fn export_package(
             let edl_path = partial.join(format!("{base}.edl"));
             std::fs::write(&edl_path, edl.as_bytes())
                 .map_err(|_| ExportError::new("export_failed", "The EDL could not be written."))?;
-            files.push(("edl".to_string(), edl_path));
+            files.push(("edl".to_string(), edl_path.clone()));
             if !plan.overlays.is_empty() {
                 let v2 = crate::edl::build_edl(
                     &plan_for_writers,
@@ -558,6 +629,7 @@ pub fn export_package(
                 ExportError::new("export_failed", "The marker table could not be written.")
             })?;
             files.push(("markers_csv".to_string(), markers));
+            let mut primary: Option<(String, PathBuf)> = None;
             match kind {
                 "fcpxml" => {
                     let document = crate::fcpxml::build_fcpxml(
@@ -570,7 +642,8 @@ pub fn export_package(
                     std::fs::write(&path, document.as_bytes()).map_err(|_| {
                         ExportError::new("export_failed", "The FCPXML could not be written.")
                     })?;
-                    files.push(("fcpxml".to_string(), path));
+                    files.push(("fcpxml".to_string(), path.clone()));
+                    primary = Some(("fcpxml".to_string(), path));
                 }
                 "fcp7" => {
                     let document = crate::fcp7::build_fcp7(&plan_for_writers, &remuxes, &plan.name);
@@ -578,7 +651,8 @@ pub fn export_package(
                     std::fs::write(&path, document.as_bytes()).map_err(|_| {
                         ExportError::new("export_failed", "The FCP7 XML could not be written.")
                     })?;
-                    files.push(("fcp7".to_string(), path));
+                    files.push(("fcp7".to_string(), path.clone()));
+                    primary = Some(("fcp7".to_string(), path));
                 }
                 "otio" => {
                     let document = crate::otio::build_otio(&plan_for_writers, &remuxes, &plan.name);
@@ -586,9 +660,10 @@ pub fn export_package(
                     std::fs::write(&path, crate::otio::dumps(&document).as_bytes()).map_err(
                         |_| ExportError::new("export_failed", "The OTIO could not be written."),
                     )?;
-                    files.push(("otio".to_string(), path));
+                    files.push(("otio".to_string(), path.clone()));
+                    primary = Some(("otio".to_string(), path));
                 }
-                "edl" => {}
+                "edl" => primary = Some(("edl".to_string(), edl_path)),
                 _ => {}
             }
             let readme_path = partial.join("README.txt");
@@ -604,7 +679,10 @@ pub fn export_package(
             for (reference, path) in &stills {
                 files.push((format!("media:{reference}"), path.clone()));
             }
-            verification = json!({"ok": true, "summary": {"ok": true}, "note": "The Rust port writes the EDL/OTIO/FCPXML/FCP7 files without the Python reference's deep verifier."});
+            verification = primary
+                .as_ref()
+                .map(|(kind, path)| verify_light(kind, path, plan))
+                .unwrap_or(Value::Null);
         }
         let mut file_rows = serde_json::Map::new();
         for (key, path) in &files {
