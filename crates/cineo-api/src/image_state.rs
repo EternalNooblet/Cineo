@@ -117,14 +117,16 @@ pub fn owner_map(home: &Path) -> Result<HashMap<String, String>, StateError> {
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|_| StateError::new("image_state_unavailable", "Image state is unavailable"))?;
-    let mut statement = connection
-        .prepare("SELECT context_id, owner_scope FROM image_context_owners")
-        .map_err(|_| StateError::new("image_state_unavailable", "Image state is unavailable"))?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|_| StateError::new("image_state_unavailable", "Image state is unavailable"))?;
+    let Ok(mut statement) =
+        connection.prepare("SELECT context_id, owner_scope FROM image_context_owners")
+    else {
+        return Ok(out);
+    };
+    let Ok(rows) = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }) else {
+        return Ok(out);
+    };
     for row in rows.flatten() {
         out.insert(row.0, row.1);
     }
@@ -159,7 +161,11 @@ fn revision_file_name(name: &str) -> Option<u64> {
         return None;
     }
     let id = operation.strip_prefix("imgop_")?.strip_suffix(".json")?;
-    if id.len() != 32 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if id.len() != 32
+        || !id
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
         return None;
     }
     revision.parse::<u64>().ok()
@@ -204,7 +210,9 @@ pub fn contexts(home: &Path, owner_scope: &str) -> Result<Vec<Value>, StateError
         .filter(|name| {
             name.starts_with("imgctx_")
                 && name.len() == 39
-                && name[7..].bytes().all(|byte| byte.is_ascii_hexdigit())
+                && name[7..]
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
         })
         .collect();
     names.sort();

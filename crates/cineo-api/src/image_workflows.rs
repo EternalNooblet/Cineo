@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use serde_json::{json, Map, Value};
 
 pub const REQUEST_SCHEMA: &str = "studio.image-workflow-request/1";
-pub const PROVIDER_ID: &str = "comfyui-local";
+pub const PROVIDER_ID: &str = "local-comfyui";
 pub const LORA_MAX: usize = 32;
 
 #[derive(Debug, Clone)]

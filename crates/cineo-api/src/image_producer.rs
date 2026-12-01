@@ -49,31 +49,41 @@ fn keep_state_error(error: StateError) -> Response {
 fn valid_operation_id(value: &str) -> bool {
     value.len() == 38
         && value.starts_with("imgop_")
-        && value[6..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        && value[6..]
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn valid_context_id(value: &str) -> bool {
     value.len() == 39
         && value.starts_with("imgctx_")
-        && value[7..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        && value[7..]
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn valid_work_id(value: &str) -> bool {
     value.len() == 40
         && value.starts_with("imgwork_")
-        && value[8..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        && value[8..]
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn valid_job_id(value: &str) -> bool {
     value.len() == 39
         && value.starts_with("imgjob_")
-        && value[7..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        && value[7..]
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn valid_shot_id(value: &str) -> bool {
     value.len() == 11
         && value.starts_with("sh-")
-        && value[3..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        && value[3..]
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn valid_target_id(value: &str) -> bool {
@@ -489,7 +499,11 @@ fn regular_file_hash(path: &Path) -> Result<Option<String>, ()> {
 }
 
 fn stage_bytes(home: &Path, data: &[u8], sha: &str, mime_type: &str) -> Result<PathBuf, String> {
-    if sha.len() != 64 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if sha.len() != 64
+        || !sha
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
         return Err("The picture has no usable fingerprint.".to_string());
     }
     if sha256(data) != sha {
@@ -1021,7 +1035,9 @@ pub async fn workflow_submit(
         || body.bridge_action_id.as_deref().is_some_and(|action| {
             action.len() != 36
                 || !action.starts_with("act_")
-                || !action[4..].bytes().all(|byte| byte.is_ascii_hexdigit())
+                || !action[4..]
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
         })
     {
         return invalid_project();
@@ -1115,12 +1131,12 @@ pub async fn workflow_submit(
                 .into_response();
         }
     }
+    if !loras.is_empty() && !engine_reachable(&state).await {
+        return engine_unreachable(&state);
+    }
     if image_state::ensure_working_context(&state.layout.home, &owner_scope, &operation_id).is_err()
     {
         return image_error("image_state_unavailable", "Image state is unavailable");
-    }
-    if !loras.is_empty() && !engine_reachable(&state).await {
-        return engine_unreachable(&state);
     }
     if !engine_reachable(&state).await {
         return engine_unreachable(&state);

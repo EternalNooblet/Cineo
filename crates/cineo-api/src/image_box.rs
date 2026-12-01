@@ -539,6 +539,14 @@ fn where_phrase(mask_bbox: [i64; 4], crop: [i64; 4]) -> String {
     )
 }
 
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 fn instruction(operation: &str, prompt: &str, where_text: &str, target_id: &str) -> String {
     let at = if where_text.is_empty() {
         String::new()
@@ -633,6 +641,7 @@ struct TargetModel {
     target_id: String,
     native: bool,
     grid: i64,
+    intents: &'static [&'static str],
 }
 
 fn model_target(model: Option<&Value>) -> Result<TargetModel, BoxError> {
@@ -644,16 +653,45 @@ fn model_target(model: Option<&Value>) -> Result<TargetModel, BoxError> {
         .and_then(|value| value.get("variant"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    let (target_id, native, variant_default, grid) = match family {
-        "flux3-klein" => ("flux3-klein-box-edit-v1", true, "edit-distilled", 16),
-        "qwen-image-2.1" => ("qwen-image-2.1-edit-pe-v3-v2", false, "edit-pe-v3", 32),
-        "flux2-klein" => ("flux2-klein-9b-kv-edit-v1", false, "edit-9b-kv", 16),
-        "p-h3-image" => ("p-h3-image-lora-edit-v1", false, "lora-edit", 32),
-        "krea2" => ("krea2-general-edit-v2", false, "general-edit-v2", 16),
+    let (target_id, native, variant_default, grid, intents): (
+        &str,
+        bool,
+        &str,
+        i64,
+        &'static [&'static str],
+    ) = match family {
+        "flux3-klein" => (
+            "flux3-klein-box-edit-v1",
+            true,
+            "edit-distilled",
+            16,
+            &["add", "change", "move", "keep", "remove"],
+        ),
+        "flux2-klein" => (
+            "flux2-klein-9b-kv-edit-v1",
+            false,
+            "edit-9b-kv",
+            16,
+            &["add", "keep"],
+        ),
+        "p-h3-image" => (
+            "p-h3-image-lora-crop-edit-v1",
+            false,
+            "lora-edit",
+            32,
+            &["add", "keep"],
+        ),
+        "krea2" => (
+            "krea2-edit-kroma-v1",
+            false,
+            "general-edit-v2",
+            16,
+            &["add", "keep"],
+        ),
         _ => {
             return Err(BoxError::new(
                 "edit_not_available",
-                &format!("Box edits are not available for {family}"),
+                &format!("Box is not available for {family}"),
             ))
         }
     };
@@ -667,6 +705,7 @@ fn model_target(model: Option<&Value>) -> Result<TargetModel, BoxError> {
         target_id: target_id.to_string(),
         native,
         grid,
+        intents,
     })
 }
 
@@ -748,6 +787,49 @@ pub async fn prompt(Json(body): Json<BoxPromptBody>) -> Response {
             return (StatusCode::UNPROCESSABLE_ENTITY, Json(error.body())).into_response()
         }
     };
+    if !target.native && boxes.iter().any(|item| item.intent == "move") {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(
+                BoxError::new(
+                    "box_move_unavailable",
+                    &format!(
+                        "Move is not available for {} yet: it edits through a mask, which cannot carry a thing to a new place (FLUX.3 Klein can)",
+                        target.family
+                    ),
+                )
+                .body(),
+            ),
+        )
+            .into_response();
+    }
+    if let Some(item) = boxes
+        .iter()
+        .find(|item| !target.intents.contains(&item.intent.as_str()))
+    {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(
+                BoxError::new(
+                    "box_intent_unavailable",
+                    &format!(
+                        "{} in a box is not available for {}: it offers {} (and Keep); FLUX.3 Klein offers every intent",
+                        capitalize(&item.intent),
+                        target.family,
+                        target
+                            .intents
+                            .iter()
+                            .filter(|intent| **intent != "keep")
+                            .map(|intent| capitalize(intent))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                )
+                .body(),
+            ),
+        )
+            .into_response();
+    }
     let mut operation = "box".to_string();
     let mut final_prompt = prompt.clone();
     let instructions = if target.native {
@@ -882,13 +964,17 @@ fn find_error(code: &str, message: &str) -> Value {
 fn valid_job_id(value: &str) -> bool {
     value.len() == 39
         && value.starts_with("imgjob_")
-        && value[7..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        && value[7..]
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn valid_revision_id(value: &str) -> bool {
     value.len() == 39
         && value.starts_with("imgrev_")
-        && value[7..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        && value[7..]
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn source_job_id(state: &AppState, owner_scope: &str, source: &BoxSource) -> Option<String> {
@@ -1018,10 +1104,12 @@ pub async fn find(State(state): State<Arc<AppState>>, Json(body): Json<BoxFindBo
             .revision_id
             .as_deref()
             .is_some_and(|revision| !valid_revision_id(revision))
-        || source
-            ._sha256
-            .as_deref()
-            .is_some_and(|sha| sha.len() != 64 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        || source._sha256.as_deref().is_some_and(|sha| {
+            sha.len() != 64
+                || !sha
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
     {
         return invalid_project();
     }
