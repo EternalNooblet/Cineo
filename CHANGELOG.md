@@ -4,6 +4,27 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.58.0] - 2026-12-01
+
+### Added
+
+- Rust voice runtime: generation, import, take import/recut/sound/to-cut/words,
+  takes, targets and transcription.
+- Local voice take ledger rows, the dedicated FIFO take worker, pause re-cut,
+  target manifests, measured loudness and timeline Add to cut.
+- Six route tests and sixteen `cineo-voice` unit tests, including a generated
+  take through a stub local engine.
+
+### Notes
+
+- `take/to-cut` omits the `ducking` member because the Python re-duck/speech
+  detector is not ported.
+- `generate` has no live progress/preview percentages; `job_lost` settlement is
+  not ported; the 600 s ASR child timeout is not enforced; and the footage
+  index does not relink moved files.
+- ASR uses the external faster-whisper runtime; without it words are `null`, as
+  in Python.
+
 ## [0.57.0] - 2026-12-01
 
 ### Added

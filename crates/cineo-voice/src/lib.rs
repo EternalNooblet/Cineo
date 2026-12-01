@@ -14,6 +14,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 
+pub mod asr;
+pub mod runner;
+pub mod takecut;
+pub mod targets;
+
 pub const SCHEMA: &str = "studio.voice-project/1";
 pub const HISTORY_SCHEMA: &str = "studio.voice-history/1";
 pub const HISTORY_MAX: usize = 500;
