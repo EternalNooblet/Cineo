@@ -145,23 +145,6 @@ thumbnails, and HTTP Range streaming. FastAPI is pinned to 0.130.0 because
 newer releases wrap included routers and break the core's flat tool catalog;
 see `UPSTREAM.md`.
 
-## Versioning
-
-Cineo uses [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html):
-`MAJOR.MINOR.PATCH`.
-
-- `MAJOR` for incompatible changes.
-- `MINOR` for backward-compatible features.
-- `PATCH` for backward-compatible fixes.
-- Pre-1.0 releases still follow semver; `0.MINOR.PATCH` is current until the
-  standalone surface is stable.
-
-The version lives in `local/cineo/__init__.py`, is mirrored in
-`pyproject.toml`, and is recorded in `CHANGELOG.md`. Every commit that changes
-shipped behavior updates the version and changelog, and release commits are
-tagged `vX.Y.Z`. Commit subjects use `feat:`, `fix:`, `docs:`, `test:`,
-`refactor:`, `perf:`, `build:`, `ci:`, or `chore:`.
-
 ## Layout
 
 ```text
