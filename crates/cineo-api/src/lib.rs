@@ -30,6 +30,7 @@ use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
 use url::Url;
 
+mod folders;
 mod media_list;
 mod media_peaks;
 mod media_poster;
@@ -298,6 +299,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             "/projects/timeline/revisions",
             post(projects_timeline_revisions),
         )
+        .route("/projects/loose/folders", put(folders::loose))
+        .route("/projects/folder-grants", put(folders::grants))
         .route("/projects/review/start", post(review::start))
         .route("/projects/review/read", post(review::read))
         .route("/projects/review/note", post(review::note))

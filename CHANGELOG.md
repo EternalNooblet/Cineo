@@ -4,6 +4,20 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.36.0] - 2026-12-01
+
+### Added
+
+- Rust `/api/projects/loose/folders` and `/api/projects/folder-grants`: the
+  Loose-work list with revision conflicts, canonical folder checks and indent-2
+  bytes, plus the host's grant/revocation report.
+- Tests cover both writes, the conflict revision and the revoked folder.
+
+### Notes
+
+- Output-folder consent, project setting output and the remaining project
+  routes still proxy.
+
 ## [0.35.0] - 2026-12-01
 
 ### Added

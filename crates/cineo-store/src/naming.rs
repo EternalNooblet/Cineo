@@ -180,9 +180,9 @@ fn read_state(project_dir: &Path) -> Value {
     value
 }
 
-/// Python's `json.dumps(value, ensure_ascii=False, indent=1)`.
-pub fn python_indent_one(value: &Value) -> String {
-    fn write(value: &Value, depth: usize, out: &mut String) {
+/// Python's `json.dumps(value, ensure_ascii=False, indent=N)`.
+pub fn python_indent(value: &Value, spaces: usize) -> String {
+    fn write(value: &Value, depth: usize, spaces: usize, out: &mut String) {
         match value {
             Value::Object(object) => {
                 if object.is_empty() {
@@ -197,15 +197,15 @@ pub fn python_indent_one(value: &Value) -> String {
                     }
                     first = false;
                     out.push('\n');
-                    for _ in 0..=depth {
+                    for _ in 0..(depth + 1) * spaces {
                         out.push(' ');
                     }
                     out.push_str(&serde_json::to_string(key).expect("key"));
                     out.push_str(": ");
-                    write(item, depth + 1, out);
+                    write(item, depth + 1, spaces, out);
                 }
                 out.push('\n');
-                for _ in 0..depth {
+                for _ in 0..depth * spaces {
                     out.push(' ');
                 }
                 out.push('}');
@@ -221,13 +221,13 @@ pub fn python_indent_one(value: &Value) -> String {
                         out.push(',');
                     }
                     out.push('\n');
-                    for _ in 0..=depth {
+                    for _ in 0..(depth + 1) * spaces {
                         out.push(' ');
                     }
-                    write(item, depth + 1, out);
+                    write(item, depth + 1, spaces, out);
                 }
                 out.push('\n');
-                for _ in 0..depth {
+                for _ in 0..depth * spaces {
                     out.push(' ');
                 }
                 out.push(']');
@@ -236,8 +236,13 @@ pub fn python_indent_one(value: &Value) -> String {
         }
     }
     let mut out = String::new();
-    write(value, 0, &mut out);
+    write(value, 0, spaces, &mut out);
     out
+}
+
+/// Python's `json.dumps(value, ensure_ascii=False, indent=1)`.
+pub fn python_indent_one(value: &Value) -> String {
+    python_indent(value, 1)
 }
 
 fn write_state(project_dir: &Path, state: &Value) -> std::io::Result<()> {

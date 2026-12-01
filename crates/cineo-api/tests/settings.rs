@@ -211,6 +211,86 @@ async fn project_settings_rename_metadata_and_state_extras() {
 }
 
 #[tokio::test]
+async fn loose_folders_and_folder_grants_round_trip() {
+    let home = tempfile::tempdir().unwrap();
+    let loose = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let put = |uri: &str, body: serde_json::Value| {
+        request("PUT", uri)
+            .header(header::COOKIE, &cookie)
+            .header("x-cineo-csrf", "1")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+
+    let response = app
+        .clone()
+        .oneshot(put(
+            "/api/projects/loose/folders",
+            serde_json::json!({
+                "expected_revision": null,
+                "approved_roots": [loose.path().to_string_lossy()]
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json_body(response).await;
+    assert_eq!(value["revision"], 1);
+    assert_eq!(
+        value["approved_roots"][0],
+        loose.path().to_string_lossy().as_ref()
+    );
+    let raw = std::fs::read_to_string(
+        home.path()
+            .join("hermes/film-suite/loose-work-folders.json"),
+    )
+    .unwrap();
+    assert!(raw.starts_with("{\n  \"schema\": \"studio.loose-folders/1\",\n  \"revision\": 1,"));
+
+    let response = app
+        .clone()
+        .oneshot(put(
+            "/api/projects/loose/folders",
+            serde_json::json!({
+                "expected_revision": 0,
+                "approved_roots": []
+            }),
+        ))
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["error"]["code"], "project_conflict");
+    assert_eq!(value["revision"], 1);
+
+    let response = app
+        .clone()
+        .oneshot(put(
+            "/api/projects/folder-grants",
+            serde_json::json!({"granted": [loose.path().to_string_lossy()]}),
+        ))
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["granted"].as_array().unwrap().len(), 1);
+    assert_eq!(value["revoked"].as_array().unwrap().len(), 0);
+
+    let response = app
+        .oneshot(put(
+            "/api/projects/folder-grants",
+            serde_json::json!({"granted": []}),
+        ))
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["granted"].as_array().unwrap().len(), 0);
+    assert_eq!(value["revoked"][0], loose.path().to_string_lossy().as_ref());
+}
+
+#[tokio::test]
 async fn timeline_revisions_route_lists_and_reads() {
     let home = tempfile::tempdir().unwrap();
     let projects = tempfile::tempdir().unwrap();

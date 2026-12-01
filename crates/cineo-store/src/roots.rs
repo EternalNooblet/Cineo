@@ -346,6 +346,11 @@ fn read_json(path: &Path) -> Option<Value> {
 
 /// `state_root` from `legacy_plugin_migration.py`: per leaf, an existing legacy
 /// file wins over a missing current one; both existing is a conflict.
+/// The legacy/current plugin state directory that owns `leaf`.
+pub fn state_root(home: &Path, leaf: &str) -> Result<PathBuf, RootsError> {
+    plugin_state_root(home, leaf)
+}
+
 fn plugin_state_root(home: &Path, leaf: &str) -> Result<PathBuf, RootsError> {
     let parent = home.join("hermes");
     let legacy_root = parent.join(LEGACY_ID);

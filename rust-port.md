@@ -31,7 +31,7 @@ cargo test --workspace
 .venv/bin/python -m pytest tests -q
 ```
 
-Current baseline: 103 Rust tests (1 ignored ffmpeg integration) and 44 Python
+Current baseline: 104 Rust tests (1 ignored ffmpeg integration) and 44 Python
 tests pass. The Rust routes are registered before the Python proxy fallback;
 unported paths still proxy through `CINEO_PYTHON_URL`.
 
@@ -53,7 +53,7 @@ Implemented slices:
 - Suite bridge state/actions/ack; GPU and Wan catalog; generation catalog.
 - H3 take facts: freeze-check and lineage reads; static video-step manifests.
 - Approved-root resolver; media list/probe/frame/peaks/poster routes; take
-  review start/read/note/decide.
+  review start/read/note/decide; Loose-work folders and folder grants.
 - Tool contracts carry method/path/core/composite dispatch data; the static
   generation catalog is generated from Python and checked in.
 
