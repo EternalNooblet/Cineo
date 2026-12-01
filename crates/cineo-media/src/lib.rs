@@ -466,6 +466,17 @@ pub fn job(home: &Path, job_id: &str) -> Option<Value> {
     }))
 }
 
+/// Persist one terminal ledger state (Cancel). Imported pictures of the
+/// Rust index have no Python ledger row and are left unchanged.
+pub fn set_job_state(
+    home: &Path,
+    job_id: &str,
+    state: &str,
+    reason: Option<&str>,
+) -> Option<Value> {
+    ledger::set_job_state(home, job_id, state, reason)
+}
+
 pub fn job_owner(home: &Path, job: &Value) -> Option<String> {
     let job_id = job.get("image_producer_job_id").and_then(Value::as_str)?;
     if ledger::job(home, job_id).is_some() {

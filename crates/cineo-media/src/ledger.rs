@@ -246,6 +246,36 @@ pub(crate) fn job(home: &Path, job_id: &str) -> Option<Value> {
     serde_json::from_str::<Value>(&raw).ok()
 }
 
+pub(crate) fn set_job_state(
+    home: &Path,
+    job_id: &str,
+    state: &str,
+    reason: Option<&str>,
+) -> Option<Value> {
+    let path = first_file(home, "image-producer-jobs.sqlite3")?;
+    let connection = Connection::open(&path).ok()?;
+    let raw: String = connection
+        .query_row(
+            "SELECT job_json FROM image_producer_jobs WHERE image_producer_job_id = ?1",
+            [job_id],
+            |row| row.get(0),
+        )
+        .ok()?;
+    let mut job: Value = serde_json::from_str(&raw).ok()?;
+    job["state"] = Value::String(state.to_string());
+    if let Some(reason) = reason {
+        job["failure_reason"] = Value::String(reason.to_string());
+    }
+    let encoded = serde_json::to_string(&job).ok()?;
+    connection
+        .execute(
+            "UPDATE image_producer_jobs SET job_json = ?1, state = ?2 WHERE image_producer_job_id = ?3",
+            rusqlite::params![encoded, state, job_id],
+        )
+        .ok()?;
+    Some(job)
+}
+
 pub(crate) fn job_owner(home: &Path, job: &Value) -> String {
     let owners = owner_scopes(home);
     let context = job

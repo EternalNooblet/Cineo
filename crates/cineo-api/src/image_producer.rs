@@ -639,23 +639,41 @@ pub async fn cancel(State(state): State<Arc<AppState>>, Json(body): Json<CancelB
         Ok(job) => job,
         Err(response) => return response,
     };
-    let state_now = job.get("state").and_then(Value::as_str).unwrap_or("");
-    if !TERMINAL_STATES.contains(&state_now) {
-        // A non-terminal run whose ComfyUI does not answer keeps its state.
-        if let Some(prompt_id) = job
+    let mut job = job;
+    let state_now = job
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if !TERMINAL_STATES.contains(&state_now.as_str()) {
+        let prompt_id = job
             .pointer("/provider/prompt_id")
             .and_then(Value::as_str)
             .filter(|value| !value.is_empty())
-        {
-            let origin = state
-                .config
-                .comfy_url()
-                .unwrap_or_else(|| "http://127.0.0.1:8188".to_string());
-            if let Ok(client) = cineo_generation::ComfyClient::new(&origin) {
-                let _ = client.cancel(prompt_id).await;
+            .map(ToString::to_string);
+        // A non-terminal run whose ComfyUI does not answer keeps its state.
+        let can_cancel = prompt_id.is_none() || engine_reachable(&state).await;
+        if can_cancel {
+            if let Some(prompt_id) = prompt_id.as_deref() {
+                let origin = state
+                    .config
+                    .comfy_url()
+                    .unwrap_or_else(|| "http://127.0.0.1:8188".to_string());
+                if let Ok(client) = cineo_generation::ComfyClient::new(&origin) {
+                    let _ = client.cancel(prompt_id).await;
+                }
+            }
+            if let Some(updated) = cineo_media::set_job_state(
+                &state.layout.home,
+                &job_id,
+                "cancelled",
+                Some("cancelled"),
+            ) {
+                job = updated;
             }
         }
     }
+    let state_now = job.get("state").and_then(Value::as_str).unwrap_or("");
     let mut answer = json!({
         "schema": "studio.image-producer-operation/1",
         "kind": "image_producer_cancel_result",
