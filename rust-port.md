@@ -1,7 +1,7 @@
 # Rust port plan
 
 Status: Phase 0, Phase 1 and the project lifecycle slice are implemented in
-Cineo 0.74.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
+Cineo 0.75.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
 runtime, approved folders, project create/open/state, recent projects, timeline
 reads/writes/apply, script reads/writes/revisions and scene operations, sample
 project copy, picture import, the image/take media feed, media marks, media
@@ -77,7 +77,7 @@ Implemented slices:
   22-request manifest; image upscale
   SeedVR2 engine submission and publication; image compose passthrough
   submission and publication; timeline delivery two-pass loudnorm; image-ledger quarantine/settlement transitions and running/job_lost
-  polling.
+  polling; native edges/depth/pose/camera control extractors.
 - Music song IN-OUT marks (`music/range` read/write), music analysis/song
   map/evidence/bridge/generation and audio stems; engine settings, style
   browser, model catalog and scene analyse/camera/maps; recipe stamp/backfill;
@@ -91,7 +91,7 @@ Ordered next work:
 
 1. Close the remaining engine-up and conformance gaps: script derived shape
    and timeline summary detail, image-ledger transitions, edit box/LaMa,
-   preview hub, timeline stems/subtitles and control extractors.
+   preview hub and timeline stems/subtitles.
 2. Remove the Python proxy and the Python dependency once conformance passes.
 
 Route surface: 246 of 252 contract entries are registered natively. The
@@ -133,7 +133,8 @@ Known gaps in shipped slices:
   compose needs a shared published-image fixture.
 - Generation finish/upscale submission is tested against a mock engine, not a
   live ComfyUI; live inference and weights are unverified.
-- Timeline export lacks stems/music_dry, subtitle burn-in,
+- Camera control RANSAC tie-breaking can differ from numpy PCG64; timeline
+  export lacks stems/music_dry, subtitle burn-in,
   nested-cut flattening, speed curves and framing rendering; verification is
   structural and the queue is in-process.
 - Image upscale/compose engine submission and publication are not ported;

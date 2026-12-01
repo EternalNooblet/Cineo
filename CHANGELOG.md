@@ -4,6 +4,24 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.75.0] - 2026-12-01
+
+### Added
+
+- Native control extractors: edges (`CannyEdgePreprocessor` 100/200), depth
+  (`DepthAnythingV2Preprocessor` with Rust levelling), pose
+  (`SDPose/RT-DETR` keypoints) and camera (`subject-masked-solve/3`, pure-Rust
+  Shi-Tomasi/LK/RANSAC solve).
+- Shared control job service reuse: approved-root sources, per-layer cache,
+  queue/history/TEMP view, per-layer problems and stop-after-current-layer.
+- Ten mock-engine extractor tests plus the existing control tests.
+
+### Notes
+
+- Camera RANSAC uses a deterministic SplitMix64 stream seeded like the
+  reference, not numpy PCG64, so tie-breaking can differ from the Python
+  solver. The algorithm, subject mask, thresholds and sentence rules match.
+
 ## [0.74.0] - 2026-12-01
 
 ### Added

@@ -11,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 
 use crate::{valid_owner_scope, AppState};
 
@@ -70,7 +71,7 @@ fn store_root(state: &AppState, owner_scope: &str) -> Option<PathBuf> {
     Some(root.join("control-layers"))
 }
 
-fn own_file(root: &Path, value: &Value) -> Option<PathBuf> {
+pub(crate) fn own_file(root: &Path, value: &Value) -> Option<PathBuf> {
     let text = value.as_str()?;
     if text.trim().is_empty() {
         return None;
@@ -78,6 +79,13 @@ fn own_file(root: &Path, value: &Value) -> Option<PathBuf> {
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let target = std::fs::canonicalize(text).ok()?;
     target.starts_with(&root).then_some(target)
+}
+
+fn sha256_file(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut digest = Sha256::new();
+    std::io::copy(&mut file, &mut digest).ok()?;
+    Some(hex::encode(digest.finalize()))
 }
 
 pub(crate) fn read_items(root: &Path) -> Result<Vec<Map<String, Value>>, String> {
@@ -102,13 +110,34 @@ pub(crate) fn read_items(root: &Path) -> Result<Vec<Map<String, Value>>, String>
         if !item.contains_key("key") {
             item.insert("key".to_string(), Value::String(key.clone()));
         }
-        let path_ok = own_file(root, item.get("path").unwrap_or(&Value::Null)).is_some();
+        let path = own_file(root, item.get("path").unwrap_or(&Value::Null));
+        if path.is_none() {
+            continue;
+        }
         let keypoints_ok = item
             .get("keypoints")
             .filter(|value| !value.is_null())
             .is_none_or(|value| own_file(root, value).is_some());
-        if !path_ok || !keypoints_ok {
+        if !keypoints_ok {
             continue;
+        }
+        let has_sha = item
+            .get("sha256")
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.is_empty());
+        if !has_sha {
+            if let Some(path) = &path {
+                if path.is_file() {
+                    if let Some(sha) = sha256_file(path) {
+                        item.insert("sha256".to_string(), Value::String(sha));
+                    }
+                }
+            }
+        }
+        if !item.contains_key("item_id") {
+            if let Some(sha) = item.get("sha256").and_then(Value::as_str) {
+                item.insert("item_id".to_string(), Value::String(format!("file:{sha}")));
+            }
         }
         out.push(item);
     }
