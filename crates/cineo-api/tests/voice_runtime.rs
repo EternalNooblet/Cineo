@@ -768,3 +768,196 @@ async fn generate_checks_the_plan_and_replays_a_request_id() {
     assert!(state["revision"].as_u64().unwrap() >= 1);
     assert!(state_path(home.path(), &project_id).is_file());
 }
+
+fn flac(path: &Path, seconds: f64) -> bool {
+    std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("sine=frequency=300:duration={seconds}"),
+            "-ar",
+            "24000",
+            "-ac",
+            "1",
+            "-y",
+            path.to_str().unwrap(),
+        ])
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+async fn stub_engine(flac: Vec<u8>) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let flac = flac.clone();
+            tokio::spawn(async move {
+                let mut buffer = vec![0_u8; 64 * 1024];
+                let Ok(read) = socket.read(&mut buffer).await else {
+                    return;
+                };
+                let head = String::from_utf8_lossy(&buffer[..read]);
+                let path = head
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("/");
+                let (status, content_type, body): (&str, &str, Vec<u8>) = if path == "/queue" {
+                    (
+                        "200 OK",
+                        "application/json",
+                        br#"{"queue_running":[],"queue_pending":[]}"#.to_vec(),
+                    )
+                } else if path == "/prompt" {
+                    (
+                        "200 OK",
+                        "application/json",
+                        br#"{"prompt_id":"prompt-1"}"#.to_vec(),
+                    )
+                } else if path.starts_with("/history/") {
+                    (
+                        "200 OK",
+                        "application/json",
+                        br#"{"prompt-1":{"status":{"completed":true,"status_str":"success"},"outputs":{"2":{"audio":[{"filename":"take.flac","subfolder":"","type":"output"}]}}}}"#.to_vec(),
+                    )
+                } else if path.starts_with("/view") {
+                    ("200 OK", "audio/flac", flac)
+                } else {
+                    ("404 Not Found", "application/json", b"{}".to_vec())
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+            });
+        }
+    });
+    origin
+}
+
+fn write_config(home: &Path, comfy_url: &str) {
+    std::fs::create_dir_all(home).unwrap();
+    std::fs::write(
+        home.join("config.json"),
+        json!({
+            "server": {"host": "127.0.0.1", "port": 8765, "open_browser": false},
+            "auth": {"token_file": "runtime/token"},
+            "folders": [],
+            "plugins": {"entries": {"film-suite": {"settings": {
+                "comfy_url": comfy_url,
+                "comfy_root": "",
+                "comfy_models": "",
+                "unload_after_minutes": 10
+            }}}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn generate_runs_a_take_through_the_local_engine() {
+    use_repo_workflows();
+    let home = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let flac_path = media.path().join("take.flac");
+    if !flac(&flac_path, 1.0) {
+        return;
+    }
+    let flac_bytes = std::fs::read(&flac_path).unwrap();
+    let origin = stub_engine(flac_bytes).await;
+    write_config(home.path(), &origin);
+    let (app, cookie) = authenticated(home.path()).await;
+    let (project_id, directory) = seed_project(home.path(), true);
+    write_state(&app, &cookie, &project_id, &voice_document()).await;
+
+    let (status, planned) = post(
+        &app,
+        &cookie,
+        "/voice/generate",
+        &json!({
+            "project_ref": {"project_id": project_id},
+            "line_id": LINE,
+            "target_id": "omnivoice-design-v1",
+            "count": 1,
+            "values": {"seed": 11, "speed": 0.9},
+            "by": "artist"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{planned}");
+    assert_eq!(planned["replayed"], false);
+    assert_eq!(planned["planned"].as_array().unwrap().len(), 1);
+
+    let mut ready = Value::Null;
+    for _ in 0..200 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let (_, takes) = post(
+            &app,
+            &cookie,
+            "/voice/takes",
+            &json!({"project_ref": {"project_id": project_id}}),
+        )
+        .await;
+        let list = takes["takes"].as_array().cloned().unwrap_or_default();
+        if let Some(row) = list
+            .iter()
+            .find(|row| row["state"] == "ready" || row["state"] == "failed")
+        {
+            ready = row.clone();
+            break;
+        }
+    }
+    assert_eq!(ready["state"], "ready", "take did not finish: {ready}");
+    assert_eq!(ready["target_id"], "omnivoice-design-v1");
+    assert_eq!(ready["seed"], 11);
+    assert_eq!(ready["source"], "engine");
+    assert!(ready["seconds"].as_f64().unwrap() > 0.9);
+    assert!(ready["loudness"]["integrated_lufs"].as_f64().is_some());
+    let take_id = ready["studio_job_id"].as_str().unwrap().to_string();
+    assert!(directory.join("output/Voice/Alice-Hello").is_dir());
+    let output = std::fs::read_dir(directory.join("output/Voice/Alice-Hello"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().and_then(|value| value.to_str()) == Some("flac"))
+        .unwrap();
+    assert!(output.is_file());
+    assert!(output.with_extension("flux3.json").is_file());
+
+    let database = home
+        .path()
+        .join("plugin-data/film-suite/generation-jobs.sqlite3");
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    let (provider, state, publication) = connection
+        .query_row(
+            "SELECT provider_id, state, publication_state FROM studio_jobs WHERE studio_job_id = ?1",
+            [&take_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(provider, "comfyui-local");
+    assert_eq!(state, "ready");
+    assert_eq!(publication, "published");
+}
