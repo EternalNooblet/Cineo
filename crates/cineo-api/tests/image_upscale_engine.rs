@@ -1126,6 +1126,81 @@ async fn upscale_long_poll_keeps_a_pending_prompt_queued() {
 }
 
 #[tokio::test]
+async fn upscale_status_settles_a_stuck_submitting_row() {
+    let home = tempfile::tempdir().unwrap();
+    let (owner_scope, _, _) = setup(home.path());
+    let state = state(home.path(), "http://127.0.0.1:9");
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let capability = "c".repeat(64);
+    let graph = "d".repeat(64);
+    let snapshot = json!({
+        "operation": "upscale",
+        "target_id": "filmsuite-seedvr2-upscale-v1",
+        "artist_input": {"prompt": "Upscale 2x", "seed": 42, "width": 64, "height": 64},
+        "effective_input": {"upscale": {}, "graph": {}},
+        "context_basis": {
+            "context_id": format!("imgctx_{}", "a".repeat(32)),
+            "work_id": format!("imgwork_{}", "a".repeat(32)),
+            "basis_kind": "draft",
+            "revision_id": null,
+            "draft_generation": 0,
+            "basis_content_sha256": "a".repeat(64)
+        },
+        "attach_policy": {
+            "mode": "current",
+            "owner_token": format!("imgown_{}", "b".repeat(64)),
+            "expected_revision": 1
+        },
+        "capability_manifest_sha256": capability.clone(),
+        "api_graph_sha256": graph.clone()
+    });
+    let (job, fresh) = cineo_generation::begin_image_job(
+        home.path(),
+        &cineo_generation::ImageJobStart {
+            owner_scope: &owner_scope,
+            idempotency_key: "imgop_55555555555555555555555555555555",
+            request_snapshot: &snapshot,
+            target_id: "filmsuite-seedvr2-upscale-v1",
+            capability_manifest_sha256: &capability,
+            api_graph_sha256: &graph,
+        },
+    )
+    .unwrap();
+    assert!(fresh);
+    assert_eq!(job["state"], "submitting");
+    let job_id = job["image_producer_job_id"].as_str().unwrap();
+    let ledger = home
+        .path()
+        .join("plugin-data")
+        .join("film-suite")
+        .join("image-producer-jobs.sqlite3");
+    let connection = rusqlite::Connection::open(ledger).unwrap();
+    connection
+        .execute(
+            "UPDATE image_producer_jobs SET updated_at = 0, created_at = 0 \
+             WHERE image_producer_job_id = ?1",
+            [job_id],
+        )
+        .unwrap();
+    drop(connection);
+
+    let (status_code, answer) = status(&app, &cookie, &owner_scope, job_id).await;
+    assert_eq!(status_code, StatusCode::OK, "{answer}");
+    assert_eq!(answer["state"], "quarantined");
+    assert_eq!(
+        answer["quarantine_reason"],
+        "submit-reconciliation-required"
+    );
+    let row = cineo_generation::read_image_job(home.path(), job_id).unwrap();
+    assert_eq!(row["state"], "quarantined");
+    assert_eq!(row["quarantine_reason"], "submit-reconciliation-required");
+    assert_eq!(row["submit_reconciliation"]["status"], "unresolved");
+    assert_eq!(row["provider"]["prompt_id"], Value::Null);
+    assert_eq!(row["request_snapshot"], snapshot);
+}
+
+#[tokio::test]
 async fn upscale_long_poll_marks_a_missing_prompt_job_lost() {
     let engine = start(Scenario {
         history: HistoryMode::Missing,

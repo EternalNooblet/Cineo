@@ -2340,6 +2340,23 @@ pub fn read_image_job(home: &Path, job_id: &str) -> Option<Value> {
     serde_json::from_str(&raw).ok()
 }
 
+/// Seconds since the row was last touched, read from the plain timestamp
+/// columns (Python's coordinator settles a submit stuck past 120 s).
+pub fn image_job_age_seconds(home: &Path, job_id: &str) -> Option<f64> {
+    let path = image_db(home, false).ok()?;
+    let connection = open(&path)?;
+    let stamp: Option<f64> = connection
+        .query_row(
+            "SELECT COALESCE(updated_at, created_at) FROM image_producer_jobs \
+             WHERE image_producer_job_id = ?1",
+            [job_id],
+            |row| row.get(0),
+        )
+        .ok()?;
+    let age = now() - stamp?;
+    age.is_finite().then_some(age.max(0.0))
+}
+
 /// The lifecycle the Python image ledger enforces (`LEGAL_TRANSITIONS`).
 const IMAGE_TRANSITIONS: [(&str, &[&str]); 10] = [
     ("accepted", &["submitting", "failed", "cancelled"]),

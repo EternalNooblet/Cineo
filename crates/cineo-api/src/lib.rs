@@ -4337,6 +4337,8 @@ async fn projects_image_submit(
     }
 }
 
+const SUBMIT_STUCK_SECONDS: f64 = 120.0;
+
 #[derive(Debug)]
 pub(crate) enum ProviderPoll {
     History(Value),
@@ -4451,6 +4453,23 @@ async fn projects_image_status(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    // A submit that stayed "submitting" past the grace (its process died
+    // after recording the attempt) can never bind a prompt; settle it as
+    // submit-reconciliation-required instead of leaving the row forever.
+    if ledger_state == "submitting"
+        && job
+            .pointer("/provider/prompt_id")
+            .is_none_or(Value::is_null)
+        && cineo_generation::image_job_age_seconds(&state.layout.home, &body.image_producer_job_id)
+            .is_some_and(|age| age >= SUBMIT_STUCK_SECONDS)
+    {
+        if let Some(updated) = cineo_generation::mark_image_job_submit_unresolved(
+            &state.layout.home,
+            &body.image_producer_job_id,
+        ) {
+            job = updated;
+        }
+    }
     if matches!(ledger_state.as_str(), "queued" | "running") {
         if let Some(prompt_id) = job
             .get("provider")
