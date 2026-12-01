@@ -722,11 +722,12 @@ fn options(info: &Map<String, Value>, class_name: &str, field: &str) -> Vec<Stri
 }
 
 pub(crate) fn static_health(info: &Map<String, Value>) -> Value {
-    let missing_classes: Vec<&str> = CLASSES
+    let mut missing_classes: Vec<&str> = CLASSES
         .iter()
         .filter(|name| !info.get(**name).is_some_and(Value::is_object))
         .copied()
         .collect();
+    missing_classes.sort_unstable();
     let mut missing_files = Vec::new();
     if !missing_classes.contains(&"UNETLoader")
         && !options(info, "UNETLoader", "unet_name")
@@ -1173,5 +1174,70 @@ mod tests {
             (256, 512)
         );
         assert_eq!(output_size((33, 33), "factor", Some(4), None), (132, 132));
+    }
+
+    #[test]
+    fn health_names_missing_classes_and_both_files() {
+        let mut info = Map::new();
+        for class_name in CLASSES {
+            info.insert(class_name.to_string(), json!({"input": {"required": {}}}));
+        }
+        let health = static_health(&info);
+        assert_eq!(health["state"], "missing");
+        assert_eq!(health["missing_classes"], json!([]));
+        assert_eq!(health["missing_files"], json!([MODEL_FILE, VAE_FILE]));
+
+        let mut info = Map::new();
+        info.insert(
+            "UNETLoader".to_string(),
+            json!({"input": {"required": {"unet_name": [[MODEL_FILE]]}}}),
+        );
+        info.insert(
+            "VAELoader".to_string(),
+            json!({"input": {"required": {"vae_name": [[VAE_FILE]]}}}),
+        );
+        for class_name in CLASSES {
+            info.entry(class_name.to_string())
+                .or_insert_with(|| json!({"input": {"required": {}}}));
+        }
+        let health = static_health(&info);
+        assert_eq!(health["state"], "ready_static");
+        assert_eq!(health["missing_classes"], json!([]));
+        assert_eq!(health["missing_files"], json!([]));
+    }
+
+    #[test]
+    fn normalization_refuses_the_python_limits() {
+        let mut raw = Map::new();
+        raw.insert("factor".to_string(), json!(4));
+        let too_large = normalize_request(&raw, (4096, 4096)).unwrap_err();
+        assert_eq!(too_large.code, "upscale_too_large");
+        assert_eq!(
+            too_large.message,
+            "The upscaled picture would be 16384 x 16384; at most 8192 per side"
+        );
+
+        let mut raw = Map::new();
+        raw.insert("long_edge".to_string(), json!(512));
+        assert_eq!(
+            normalize_request(&raw, (1024, 512)).unwrap_err().message,
+            "The long edge must be larger than the picture's"
+        );
+
+        let mut raw = Map::new();
+        raw.insert("factor".to_string(), json!(2));
+        raw.insert("tile_size".to_string(), json!(1000));
+        assert_eq!(
+            normalize_request(&raw, (32, 32)).unwrap_err().message,
+            "Tile size must be one of 256, 512, 768, 1024"
+        );
+
+        let mut raw = Map::new();
+        raw.insert("factor".to_string(), json!(2));
+        raw.insert("seed".to_string(), json!(true));
+        assert_eq!(
+            normalize_request(&raw, (32, 32)).unwrap_err().message,
+            "The seed is invalid"
+        );
     }
 }
