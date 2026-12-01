@@ -4,6 +4,29 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.61.0] - 2026-12-01
+
+### Added
+
+- Rust image-producer control: workflow health, contexts, workflow submit,
+  stage opening frame, keep and cancel, with the persisted context/state
+  ledger.
+- Rust image box prompt/find, source catalog, steps and recipe reads, including
+  strict image identities and the checked-in image workflow catalog.
+- Six image-producer route tests covering contexts, keeps, cancels, boxes,
+  sources, steps and recipe reads.
+
+### Notes
+
+- `workflow-submit` validates ownership, LoRA admission and context claims, but
+  returns `image_workflow_unavailable` when ComfyUI answers because the pinned
+  per-target graph compilers and reference-image upload path are not ported.
+- `workflow-health` verifies the engine connection only; it does not yet check
+  the pinned classes/files.
+- `box/find` handles unknown, not-ready and engine-down cases; live SAM3
+  detection is not implemented.
+- `image/steps` reads the persisted step store, not the in-memory preview hub.
+
 ## [0.60.0] - 2026-12-01
 
 ### Added

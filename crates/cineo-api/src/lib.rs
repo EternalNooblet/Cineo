@@ -35,13 +35,19 @@ mod chain;
 mod comfy;
 mod film_image;
 mod folders;
+mod image_box;
 mod image_catalog;
 mod image_loras;
 mod image_mask_caps;
 mod image_mask_jobs;
 mod image_model_files;
 mod image_options;
+mod image_producer;
+mod image_recipe;
+mod image_sources;
+mod image_state;
 mod image_upscale_caps;
+mod image_workflows;
 mod lora_library;
 mod mcp;
 mod media_control;
@@ -400,6 +406,32 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/import", post(projects_script_import))
         .route("/projects/script/export", post(projects_script_export))
         .route("/image/export/options", get(image_options::export_options))
+        .route("/image/steps", get(image_producer::steps))
+        .route("/image/box/prompt", post(image_box::prompt))
+        .route("/image/box/find", post(image_box::find))
+        .route("/image/sources/catalog", post(image_sources::catalog))
+        .route("/image/recipe/read", post(image_recipe::read))
+        .route(
+            "/projects/image-producer/workflow-health",
+            post(image_producer::workflow_health),
+        )
+        .route(
+            "/projects/image-producer/workflow-submit",
+            post(image_producer::workflow_submit),
+        )
+        .route(
+            "/projects/image-producer/contexts",
+            post(image_producer::contexts),
+        )
+        .route(
+            "/projects/image-producer/stage-opening-frame",
+            post(image_producer::stage_opening_frame),
+        )
+        .route("/projects/image-producer/keep", post(image_producer::keep))
+        .route(
+            "/projects/image-producer/cancel",
+            post(image_producer::cancel),
+        )
         .route(
             "/image/upscale/capabilities",
             get(image_upscale_caps::capabilities),
@@ -1241,30 +1273,39 @@ async fn projects_image_import(
         &data,
         &file_name,
     ) {
-        Ok((job, replayed)) => Json(json!({
-            "schema": "studio.image-producer-operation/1",
-            "kind": "image_import_result",
-            "owner_scope": body.owner_scope,
-            "operation_id": body.operation_id,
-            "image_producer_job_id": job.image_producer_job_id,
-            "state": "published",
-            "replayed": replayed,
-            "width": job.width,
-            "height": job.height,
-            "imported": {
-                "schema": "studio.image-import/1",
-                "file_name": job.file_name,
-                "source_sha256": job.source_sha256,
-                "picture_sha256": job.picture_sha256,
-                "source_format": job.source_format,
-                "bit_depth": job.bit_depth,
-                "orientation": 1,
-                "icc": null,
-                "alpha": job.alpha
-            },
-            "render_spec": null
-        }))
-        .into_response(),
+        Ok((job, replayed)) => {
+            // The Python import opens the scope's working context before the
+            // ledger admission; Keep and Contexts build on that same work.
+            let _ = image_state::ensure_working_context(
+                &state.layout.home,
+                &body.owner_scope,
+                &body.operation_id,
+            );
+            Json(json!({
+                "schema": "studio.image-producer-operation/1",
+                "kind": "image_import_result",
+                "owner_scope": body.owner_scope,
+                "operation_id": body.operation_id,
+                "image_producer_job_id": job.image_producer_job_id,
+                "state": "published",
+                "replayed": replayed,
+                "width": job.width,
+                "height": job.height,
+                "imported": {
+                    "schema": "studio.image-import/1",
+                    "file_name": job.file_name,
+                    "source_sha256": job.source_sha256,
+                    "picture_sha256": job.picture_sha256,
+                    "source_format": job.source_format,
+                    "bit_depth": job.bit_depth,
+                    "orientation": 1,
+                    "icc": null,
+                    "alpha": job.alpha
+                },
+                "render_spec": null
+            }))
+            .into_response()
+        }
         Err(error) => image_import_error(error),
     }
 }

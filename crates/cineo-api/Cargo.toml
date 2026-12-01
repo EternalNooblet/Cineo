@@ -23,7 +23,7 @@ cineo-store = { path = "../cineo-store" }
 cineo-subtitles = { path = "../cineo-subtitles" }
 cineo-timeline = { path = "../cineo-timeline" }
 cineo-voice = { path = "../cineo-voice" }
-flate2 = { workspace = true }
+flate2.workspace = true
 fs2.workspace = true
 futures-util.workspace = true
 hex.workspace = true
@@ -35,6 +35,7 @@ rand.workspace = true
 percent-encoding = "2"
 regex.workspace = true
 reqwest.workspace = true
+rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

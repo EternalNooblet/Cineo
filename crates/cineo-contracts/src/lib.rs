@@ -74,6 +74,12 @@ pub fn model_evidence_v1() -> serde_json::Value {
     .expect("the model evidence contract is valid JSON")
 }
 
+/// The catalog Image workflow targets, generated from the Python model catalog.
+pub fn image_workflows() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../rust/contracts/image-workflows.json"))
+        .expect("the image workflow contract is valid JSON")
+}
+
 /// The 208 MCP tool contracts, embedded so the binary needs no checkout.
 pub fn tools() -> Vec<ToolContract> {
     serde_json::from_str(include_str!("../../../rust/contracts/tools.json"))
