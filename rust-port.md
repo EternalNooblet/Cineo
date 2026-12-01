@@ -32,7 +32,8 @@ cargo test --workspace
 ```
 
 Current baseline: 107 Rust tests (1 ignored ffmpeg integration) and 44 Python
-tests pass. The Rust routes are registered before the Python proxy fallback;
+tests pass. 108 route paths are registered before the proxy fallback; 145 of the
+252 contract entries still proxy or are handled by the static/login fallback. The Rust routes are registered before the Python proxy fallback;
 unported paths still proxy through `CINEO_PYTHON_URL`.
 
 Implemented slices:
@@ -56,6 +57,10 @@ Implemented slices:
   review start/read/note/decide; Loose-work folders and folder grants.
 - Native MCP transport and the 208-tool catalog; route tools dispatch through
   the HTTP API, with brief/wait/script_apply/media_import/help native.
+- Project references, naming/rename/metadata, Loose-work folders and grants;
+  timeline revision/refs reads; take review.
+- Voice document reads/writes, music song ranges, recipe reads.
+- Media list/probe/frame/peaks/poster/trim; image export options/session.
 - Music song IN-OUT marks (`music/range` read/write).
 - Timeline refs, image export options/session, core health, dependencies,
   the events ping and recipe reads.
@@ -64,17 +69,17 @@ Implemented slices:
 
 Ordered next work:
 
-1. Media prepare/control routes (list/probe/frame/peaks/poster/trim are now
-   in place).
-2. Remaining image-producer routes: edit job/status/result, compose, mask,
-   upscale, preview, bridge, recipe, sources catalog, steps and image export.
-3. MCP export/artifact_path composites (the rest of `/mcp` is native).
-4. Generation read routes: take freeze-check/lineage, video-steps/support,
-   upscale settings and sound check, then finish/upscale submission.
-5. Audio (6 routes), music (24) and the remaining voice runtime routes.
-6. Remaining project routes, full timeline algebra, styles, scene, recipe,
-   settings and host routes.
-7. Parity/browser conformance, then remove the proxy and the Python dependency.
+1. Media prepare, thumbnail and control-layer routes; the remaining image
+   producer routes (edit job/status/result, compose, mask, upscale, preview,
+   bridge, sources catalog, steps, export).
+2. Generation read routes: video-step support, upscale settings, sound check
+   and h3 controls, then finish/upscale submission and health.
+3. Audio stems, music evidence/interpretation/bridge/analysis and the
+   remaining voice runtime routes.
+4. Project subtitles, chain, film-image, timeline footage/audio/export/QC and
+   the remaining settings/styles/scene/models routes.
+5. MCP export/artifact_path composites, then remove those Python forwards.
+6. Parity/browser conformance, then remove the proxy and the Python dependency.
 
 Known gaps in shipped slices:
 
