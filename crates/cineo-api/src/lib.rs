@@ -51,6 +51,7 @@ mod media_trim;
 mod misc;
 mod music;
 mod music_cache;
+mod music_contracts;
 mod output_folder;
 mod recipe;
 mod review;
@@ -396,6 +397,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/music/analyse/start", post(music::analyse_start))
         .route("/music/analyse/status", post(music::analyse_status))
         .route("/music/analyse/stop", post(music::analyse_stop))
+        .route("/music/interpretation/read", post(music::interpretation_read))
+        .route("/music/interpretation", put(music::interpretation_write))
         .route("/generation/catalog", get(generation_catalog))
         .route("/generation/video-steps", get(generation_video_steps))
         .route(

@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::music_cache;
+use crate::music_contracts;
 use crate::{valid_project_id, AppState, ProjectReferenceBody};
 
 const SCHEMA: &str = "studio.music-ranges/1";
@@ -132,6 +133,344 @@ fn python_json(value: &Value) -> String {
 
 fn round6(value: f64) -> f64 {
     format!("{value:.6}").parse::<f64>().unwrap_or(value)
+}
+
+// --- Interpretation read/write ---------------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicInterpretationReadBody {
+    track_sha256: String,
+    #[serde(default)]
+    project_ref: Option<ProjectReferenceBody>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicInterpretationWriteBody {
+    track_sha256: String,
+    #[serde(default = "missing_evidence")]
+    evidence_id: Value,
+    #[serde(default)]
+    project_ref: Option<ProjectReferenceBody>,
+    expected_revision: i64,
+    value: Value,
+}
+
+fn missing_evidence() -> Value {
+    Value::String("__missing__".to_string())
+}
+
+const MUSIC_NEUTRAL_MESSAGES: [(&str, &str); 8] = [
+    ("invalid_music_request", "Music request is invalid."),
+    (
+        "music_evidence_missing",
+        "Music evidence is unavailable. Song not analysed.",
+    ),
+    ("invalid_music_evidence", "Music evidence is invalid."),
+    (
+        "invalid_music_interpretation",
+        "Music interpretation is invalid.",
+    ),
+    (
+        "music_candidate_missing",
+        "Selected music candidate is unavailable in the current evidence.",
+    ),
+    (
+        "music_conflict",
+        "Music interpretation changed elsewhere.",
+    ),
+    (
+        "music_scope_mismatch",
+        "Music interpretation belongs to another context.",
+    ),
+    ("music_state_unavailable", "Music state is unavailable."),
+];
+
+fn neutral_error(code: &str) -> Response {
+    let code = if MUSIC_NEUTRAL_MESSAGES
+        .iter()
+        .any(|(known, _)| *known == code)
+    {
+        code
+    } else {
+        "music_state_unavailable"
+    };
+    let message = MUSIC_NEUTRAL_MESSAGES
+        .iter()
+        .find(|(known, _)| *known == code)
+        .map(|(_, message)| *message)
+        .unwrap_or("Music state is unavailable.");
+    Json(json!({"ok": false, "reason_code": code, "message": message})).into_response()
+}
+
+fn music_project_directory(
+    state: &AppState,
+    reference: &ProjectReferenceBody,
+) -> Option<PathBuf> {
+    project_directory(state, reference)
+}
+
+fn project_music_path(directory: &Path, track_sha256: &str) -> PathBuf {
+    directory
+        .join("state/music")
+        .join(format!("{track_sha256}.json"))
+}
+
+fn scratch_music_path(state: &AppState, track_sha256: &str) -> Option<PathBuf> {
+    Some(
+        music_cache::music_root(&state.layout.home)?
+            .join("scratch")
+            .join(format!("{track_sha256}.json")),
+    )
+}
+
+fn empty_interpretation() -> Value {
+    json!({"exists": false, "revision": 0, "interpretation": null})
+}
+
+fn interpretation_result(interpretation: Value) -> Value {
+    let revision = interpretation
+        .get("revision")
+        .cloned()
+        .unwrap_or_else(|| json!(0));
+    json!({"exists": true, "revision": revision, "interpretation": interpretation})
+}
+
+fn read_interpretation_file(
+    path: &Path,
+    track_sha256: &str,
+    scope: &Value,
+) -> Result<Option<Value>, &'static str> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("music_state_unavailable"),
+    };
+    if bytes.len() > 4 * 1024 * 1024 {
+        return Err("invalid_music_interpretation");
+    }
+    let Ok(text) = String::from_utf8(bytes.clone()) else {
+        return Err("invalid_music_interpretation");
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return Err("invalid_music_interpretation");
+    };
+    let Ok(validated) = music_contracts::validate_interpretation(&value, None) else {
+        return Err("invalid_music_interpretation");
+    };
+    if validated.get("track_sha256").and_then(Value::as_str) != Some(track_sha256)
+        || validated.get("scope") != Some(scope)
+        || music_contracts::canonical_json(&validated).as_bytes() != bytes.as_slice()
+    {
+        return Err("invalid_music_interpretation");
+    }
+    Ok(Some(validated))
+}
+
+fn write_interpretation_file(
+    path: &Path,
+    interpretation: &Value,
+) -> Result<(), &'static str> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|_| "music_state_unavailable")?;
+    }
+    let bytes = music_contracts::canonical_json(interpretation).into_bytes();
+    if bytes.len() > 4 * 1024 * 1024 {
+        return Err("invalid_music_interpretation");
+    }
+    cineo_store::atomic_write(path, &bytes, 0o600).map_err(|_| "music_state_unavailable")
+}
+
+fn read_interpretation(
+    state: &AppState,
+    track_sha256: &str,
+    project_ref: Option<&ProjectReferenceBody>,
+) -> Result<Value, &'static str> {
+    match project_ref {
+        None => {
+            let Some(path) = scratch_music_path(state, track_sha256) else {
+                return Err("music_state_unavailable");
+            };
+            let scope = json!({"kind": "scratch"});
+            Ok(read_interpretation_file(&path, track_sha256, &scope)?
+                .map(interpretation_result)
+                .unwrap_or_else(empty_interpretation))
+        }
+        Some(reference) => {
+            let directory = music_project_directory(state, reference)
+                .ok_or("music_state_unavailable")?;
+            let scope = json!({"kind": "project", "project_id": &reference.project_id});
+            Ok(
+                read_interpretation_file(&project_music_path(&directory, track_sha256), track_sha256, &scope)?
+                    .map(interpretation_result)
+                    .unwrap_or_else(empty_interpretation),
+            )
+        }
+    }
+}
+
+fn interpretation_failure_code(code: &str) -> &'static str {
+    match code {
+        "music_evidence_missing" | "invalid_music_evidence" | "music_candidate_missing" => {
+            if code == "music_evidence_missing" {
+                "music_evidence_missing"
+            } else if code == "music_candidate_missing" {
+                "music_candidate_missing"
+            } else {
+                "invalid_music_evidence"
+            }
+        }
+        "invalid_music_interpretation" | "invalid_body" | "scratch_corrupt" => {
+            "invalid_music_interpretation"
+        }
+        "music_conflict" | "scratch_conflict" => "music_conflict",
+        "music_scope_mismatch" => "music_scope_mismatch",
+        "invalid_music_request" => "invalid_music_request",
+        _ => "music_state_unavailable",
+    }
+}
+
+pub async fn interpretation_read(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MusicInterpretationReadBody>,
+) -> Response {
+    if !music_contracts::valid_sha(&body.track_sha256) {
+        return neutral_error("invalid_music_request");
+    }
+    match read_interpretation(&state, &body.track_sha256, body.project_ref.as_ref()) {
+        Ok(result) => {
+            let mut out = json!({"ok": true});
+            if let (Some(target), Some(source)) = (out.as_object_mut(), result.as_object()) {
+                for (key, value) in source {
+                    target.insert(key.clone(), value.clone());
+                }
+            }
+            Json(out).into_response()
+        }
+        Err(code) => neutral_error(interpretation_failure_code(code)),
+    }
+}
+
+fn invalid_interpretation_message(answer: &mut Value, value: &Value) {
+    const KEYS: [&str; 5] = ["tempo", "meter", "downbeat", "sections", "lyrics"];
+    if answer.get("reason_code").and_then(Value::as_str) != Some("invalid_music_interpretation") {
+        return;
+    }
+    let Some(object) = value.as_object() else {
+        return;
+    };
+    let unknown: Vec<&str> = object
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !KEYS.contains(key))
+        .collect();
+    let missing: Vec<&str> = KEYS
+        .iter()
+        .copied()
+        .filter(|key| !object.contains_key(*key))
+        .collect();
+    if unknown.is_empty() && missing.is_empty() {
+        return;
+    }
+    let mut parts = Vec::new();
+    if !unknown.is_empty() {
+        let mut unknown = unknown;
+        unknown.sort_unstable();
+        parts.push(format!("unknown: {}", unknown.join(", ")));
+    }
+    if !missing.is_empty() {
+        parts.push(format!("missing: {}", missing.join(", ")));
+    }
+    answer["message"] = Value::String(format!(
+        "Music interpretation is invalid ({}); value is the body only: {}.",
+        parts.join("; "),
+        KEYS.join(", ")
+    ));
+}
+
+pub async fn interpretation_write(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MusicInterpretationWriteBody>,
+) -> Response {
+    if !music_contracts::valid_sha(&body.track_sha256) || body.expected_revision < 0 {
+        return neutral_error("invalid_music_request");
+    }
+    match &body.evidence_id {
+        Value::String(value) if value == "__missing__" => {}
+        Value::Null => return neutral_error("invalid_music_request"),
+        Value::String(value) if music_contracts::valid_sha(value) => {
+            return neutral_error("music_evidence_missing");
+        }
+        _ => return neutral_error("invalid_music_request"),
+    }
+    let body_value = body.value.clone();
+    let validated = match music_contracts::validate_interpretation_body(&body.value, None) {
+        Ok(value) => value,
+        Err(_) => {
+            let mut rendered = json!({
+                "ok": false,
+                "reason_code": "invalid_music_interpretation",
+                "message": "Music interpretation is invalid."
+            });
+            invalid_interpretation_message(&mut rendered, &body_value);
+            return Json(rendered).into_response();
+        }
+    };
+    let updated_at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let scope = match body.project_ref.as_ref() {
+        None => json!({"kind": "scratch"}),
+        Some(reference) => json!({"kind": "project", "project_id": &reference.project_id}),
+    };
+    let directory = match body.project_ref.as_ref() {
+        None => None,
+        Some(reference) => match music_project_directory(&state, reference) {
+            Some(directory) => Some(directory),
+            None => return neutral_error("music_state_unavailable"),
+        },
+    };
+    let path = match (&directory, &body.project_ref) {
+        (Some(directory), _) => project_music_path(directory, &body.track_sha256),
+        (None, _) => match scratch_music_path(&state, &body.track_sha256) {
+            Some(path) => path,
+            None => return neutral_error("music_state_unavailable"),
+        },
+    };
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().expect("music interpretation lock");
+    let current = match read_interpretation_file(&path, &body.track_sha256, &scope) {
+        Ok(value) => value,
+        Err(code) => return neutral_error(interpretation_failure_code(code)),
+    };
+    let current_revision = current
+        .as_ref()
+        .and_then(|value| value.get("revision"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if body.expected_revision != current_revision {
+        return neutral_error("music_conflict");
+    }
+    let interpretation = match music_contracts::build_interpretation(
+        &body.track_sha256,
+        &scope,
+        current_revision + 1,
+        &updated_at,
+        &validated,
+    ) {
+        Ok(value) => value,
+        Err(_) => return neutral_error("invalid_music_interpretation"),
+    };
+    if let Err(code) = write_interpretation_file(&path, &interpretation) {
+        return neutral_error(interpretation_failure_code(code));
+    }
+    let result = interpretation_result(interpretation);
+    let mut out = json!({"ok": true});
+    if let (Some(target), Some(source)) = (out.as_object_mut(), result.as_object()) {
+        for (key, value) in source {
+            target.insert(key.clone(), value.clone());
+        }
+    }
+    Json(out).into_response()
 }
 
 // --- Song opening, waveform peaks and analysis jobs -------------------------

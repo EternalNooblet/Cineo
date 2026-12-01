@@ -195,3 +195,188 @@ async fn music_paths_outside_the_approved_roots_are_refused() {
     assert_eq!(value["ok"], false);
     assert_eq!(value["reason_code"], "folder_not_approved");
 }
+
+
+#[tokio::test]
+async fn interpretation_scratch_round_trip_and_revision_conflict() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let sha = "b".repeat(64);
+    let body = json!({
+        "track_sha256": sha,
+        "expected_revision": 0,
+        "value": {
+            "tempo": {"mode": "inherit", "selected_candidate_id": null, "bpm": null, "beat_unit": "quarter", "grid_source": "inherit", "confirmed_by_artist": false},
+            "meter": {"mode": "inherit", "numerator": null, "denominator": null, "regions": [], "confirmed_by_artist": false},
+            "downbeat": {"mode": "inherit", "anchor_seconds": null, "confirmed_by_artist": false},
+            "sections": [],
+            "lyrics": null
+        }
+    });
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/api/music/interpretation")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["exists"], true);
+    assert_eq!(value["revision"], 1);
+    assert_eq!(value["interpretation"]["scope"], json!({"kind": "scratch"}));
+    let stored = home
+        .path()
+        .join("hermes/film-suite/music/scratch")
+        .join(format!("{sha}.json"));
+    let raw = std::fs::read_to_string(stored).unwrap();
+    assert!(raw.starts_with(&format!(
+        "{{\"downbeat\":{{\"anchor_seconds\":null,\"confirmed_by_artist\":false,\"mode\":\"inherit\"}},\"lyrics\":null,\"meter\":{{\"confirmed_by_artist\":false,\"denominator\":null,\"mode\":\"inherit\",\"numerator\":null,\"regions\":[]}},\"revision\":1,\"schema\":\"studio.music-interpretation/1\",\"scope\":{{\"kind\":\"scratch\"}},\"sections\":[],\"tempo\":{{\"beat_unit\":\"quarter\",\"bpm\":null,\"confirmed_by_artist\":false,\"grid_source\":\"inherit\",\"mode\":\"inherit\",\"selected_candidate_id\":null}},\"track_sha256\":\"{sha}\",\"updated_at\":\""
+    )));
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/interpretation/read",
+        json!({"track_sha256": sha}),
+    )
+    .await;
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["exists"], true);
+    assert_eq!(value["revision"], 1);
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/api/music/interpretation")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["reason_code"], "music_conflict");
+}
+
+#[tokio::test]
+async fn interpretation_write_names_unknown_body_keys() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+
+    let (status, value) = {
+        let request = Request::builder()
+            .method("PUT")
+            .uri("/api/music/interpretation")
+            .header(header::HOST, "127.0.0.1:8765")
+            .header(header::COOKIE, &cookie)
+            .header("x-cineo-csrf", "1")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({
+                    "track_sha256": "c".repeat(64),
+                    "expected_revision": 0,
+                    "value": {"schema": "studio.music-interpretation/1"}
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+    };
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["reason_code"], "invalid_music_interpretation");
+    let message = value["message"].as_str().unwrap();
+    assert!(message.contains("unknown: schema"));
+    assert!(message.contains("missing: tempo, meter, downbeat, sections, lyrics"));
+}
+
+#[tokio::test]
+async fn interpretation_project_scope_stores_under_state_music() {
+    let home = tempfile::tempdir().unwrap();
+    let (_projects, project_id, folder) = project(home.path(), "Music interpretation film");
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let sha = "d".repeat(64);
+    let body = json!({
+        "track_sha256": sha,
+        "project_ref": {"project_id": project_id},
+        "expected_revision": 0,
+        "value": {
+            "tempo": {"mode": "fixed", "selected_candidate_id": null, "bpm": 120.0, "beat_unit": "quarter", "grid_source": "regular_grid", "confirmed_by_artist": true},
+            "meter": {"mode": "fixed", "numerator": 4, "denominator": 4, "regions": [], "confirmed_by_artist": true},
+            "downbeat": {"mode": "anchor", "anchor_seconds": 0.5, "confirmed_by_artist": true},
+            "sections": [],
+            "lyrics": null
+        }
+    });
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/api/music/interpretation")
+                .header(header::HOST, "127.0.0.1:8765")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["interpretation"]["scope"]["kind"], "project");
+    assert_eq!(value["interpretation"]["tempo"]["bpm"], 120.0);
+    assert!(folder
+        .join("state/music")
+        .join(format!("{sha}.json"))
+        .is_file());
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/interpretation/read",
+        json!({"track_sha256": sha, "project_ref": {"project_id": project_id}}),
+    )
+    .await;
+    assert_eq!(value["exists"], true);
+    assert_eq!(value["revision"], 1);
+    assert_eq!(value["interpretation"]["meter"]["numerator"], 4);
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/interpretation/read",
+        json!({"track_sha256": sha}),
+    )
+    .await;
+    assert_eq!(value["exists"], false);
+}

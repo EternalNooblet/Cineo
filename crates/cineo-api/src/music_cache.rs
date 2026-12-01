@@ -46,32 +46,60 @@ const REQUIRED_KEYS: [&str; 24] = [
     "identified_recording",
 ];
 
+fn cache_only(root: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return false;
+    };
+    entries.flatten().all(|entry| {
+        matches!(
+            entry.file_name().to_str(),
+            Some("lora-library" | "style-thumbs" | "engines")
+        ) && entry.path().is_dir()
+    })
+}
+
+/// `state_root(parent)` from `legacy_plugin_migration.py` for one parent
+/// (the Hermes home or its `plugins` folder): the existing legacy or current
+/// id root, never a second one beside it.
+pub fn id_root_at(parent: &Path) -> PathBuf {
+    let legacy = parent.join(cineo_store::LEGACY_ID);
+    let current = parent.join(cineo_store::PLUGIN_ID);
+    match (legacy.is_dir(), current.is_dir()) {
+        (true, false) => legacy,
+        (false, true) => current,
+        (true, true) => legacy,
+        (false, false) => {
+            if legacy.is_dir() && (!current.is_dir() || cache_only(&current)) {
+                legacy
+            } else {
+                current
+            }
+        }
+    }
+}
+
 pub fn analysis_dir(home: &Path) -> Option<PathBuf> {
-    cineo_store::roots::state_root(&home.join("hermes"), "analysis")
-        .ok()
-        .map(|root| root.join("analysis"))
+    Some(id_root_at(&home.join("hermes")).join("analysis"))
 }
 
 pub fn music_root(home: &Path) -> Option<PathBuf> {
-    cineo_store::roots::state_root(&home.join("hermes"), "music").ok()
+    Some(id_root_at(&home.join("hermes")).join("music"))
 }
 
 pub fn stems_root(home: &Path) -> Option<PathBuf> {
-    cineo_store::roots::state_root(&home.join("hermes"), "stems")
-        .ok()
-        .map(|root| root.join("stems"))
+    Some(id_root_at(&home.join("hermes")).join("stems"))
 }
 
 pub fn song_map_dir(home: &Path) -> Option<PathBuf> {
-    cineo_store::roots::state_root(&home.join("hermes"), "song-map")
-        .ok()
-        .map(|root| root.join("song-map"))
+    Some(id_root_at(&home.join("hermes")).join("song-map"))
 }
 
 pub fn music_gen_dir(home: &Path) -> Option<PathBuf> {
-    cineo_store::roots::state_root(&home.join("hermes"), "music-gen")
-        .ok()
-        .map(|root| root.join("music-gen"))
+    Some(id_root_at(&home.join("hermes")).join("music-gen"))
+}
+
+pub fn bridge_dir(home: &Path) -> Option<PathBuf> {
+    Some(id_root_at(&home.join("hermes/plugins")).join("music-bridge"))
 }
 
 pub fn sha256_file(path: &Path) -> Result<String, String> {
