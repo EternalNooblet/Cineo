@@ -1,13 +1,13 @@
 //! `/api/media/control/extract|status|stop`: the extraction job orchestration
-//! around the control-layer store. Line art runs locally through ffmpeg; the
-//! engine-backed pose/depth/edges/camera extractors are reported as problems
-//! until their pipeline is ported.
+//! around the control-layer store. Pose, depth and edges run on ComfyUI through
+//! the graphs of `core/dashboard/control/extract.py`; line art runs locally
+//! through ffmpeg; the camera solve is still reported as unavailable.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -17,7 +17,12 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::media_control::{alive, public_item};
+use crate::media_control::{alive, own_file, public_item};
+use crate::media_control_depth::{level_and_write, probe_media};
+use crate::media_control_engine::{
+    check_comfy, comfy_graph, outputs, people_from_keypoints, run_comfy, ControlError, GraphSource,
+    PeopleFrames,
+};
 use crate::{valid_owner_scope, AppState, ProjectReferenceBody};
 
 const SCHEMA: &str = "studio.control-layers/1";
@@ -32,7 +37,7 @@ const EXTRACTORS: [(&str, &str); 5] = [
 const MAX_SECONDS: f64 = 60.0;
 const LINEART_CHAIN: &str = "[0:v]bilateral=sigmaS=6:sigmaR=0.12,format=gray,gblur=sigma=0.8,split[a][b];[a]dilation[d];[d][b]blend=all_mode=difference,lutyuv=y='clip((val-16-5)*9,0,255)':u=128:v=128,format=yuv420p[v]";
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Source {
     id: String,
     kind: String,
@@ -166,22 +171,55 @@ impl Store {
         if value.get("schema").and_then(Value::as_str) != Some(SCHEMA) {
             return Map::new();
         }
-        value
+        let mut items = value
             .get("items")
             .and_then(Value::as_object)
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // An index written before layers had file ids (ctrl_ keys, no key): the
+        // cache key is the index key and the Media id is file:<sha256>.
+        for (key, value) in items.iter_mut() {
+            let Some(item) = value.as_object_mut() else {
+                continue;
+            };
+            if !item.contains_key("key") {
+                item.insert("key".to_string(), Value::String(key.clone()));
+            }
+            let has_sha = item
+                .get("sha256")
+                .and_then(Value::as_str)
+                .is_some_and(|value| !value.is_empty());
+            if !has_sha {
+                if let Some(path) = own_file(&self.root, item.get("path").unwrap_or(&Value::Null)) {
+                    if path.is_file() {
+                        if let Some(sha) = sha256_file(&path) {
+                            item.insert("sha256".to_string(), Value::String(sha));
+                        }
+                    }
+                }
+            }
+            if !item.contains_key("item_id") {
+                if let Some(sha) = item.get("sha256").and_then(Value::as_str) {
+                    item.insert("item_id".to_string(), Value::String(format!("file:{sha}")));
+                }
+            }
+        }
+        items
     }
 
     fn get(&self, item_id: &str) -> Option<Map<String, Value>> {
-        self.raw()
-            .into_values()
-            .filter_map(|value| value.as_object().cloned())
-            .find(|item| {
-                item.get("key").and_then(Value::as_str) == Some(item_id)
-                    || item.get("item_id").and_then(Value::as_str) == Some(item_id)
-            })
-            .filter(|item| alive(&self.root, item))
+        for (key, value) in self.raw() {
+            let Some(item) = value.as_object().cloned() else {
+                continue;
+            };
+            let matches = key == item_id
+                || item.get("key").and_then(Value::as_str) == Some(item_id)
+                || item.get("item_id").and_then(Value::as_str) == Some(item_id);
+            if matches && alive(&self.root, &item) {
+                return Some(item);
+            }
+        }
+        None
     }
 
     fn put(&self, item: Map<String, Value>) -> Result<(), String> {
@@ -225,6 +263,7 @@ impl Service {
         self.jobs.lock().expect("control jobs").get(id).cloned()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn start(
         self: &Arc<Self>,
         store_root: PathBuf,
@@ -233,6 +272,7 @@ impl Service {
         layers: Vec<String>,
         range_in: Option<f64>,
         range_out: Option<f64>,
+        origin: String,
     ) -> Arc<Mutex<Job>> {
         let mut problems = Vec::new();
         let mut wanted: Vec<String> = LAYERS
@@ -252,7 +292,13 @@ impl Service {
         let rkey = range_key(range_in, range_out);
         let cached: Vec<Option<Map<String, Value>>> = wanted
             .iter()
-            .map(|layer| store.get(&item_id_for(&source.sha256, layer, &rkey)))
+            .map(|layer| {
+                placed(
+                    &store,
+                    store.get(&item_id_for(&source.sha256, layer, &rkey)),
+                    &source,
+                )
+            })
             .collect();
         let job = Job {
             id: format!("ctrljob_{}", uuid::Uuid::new_v4().simple()),
@@ -293,7 +339,7 @@ impl Service {
         tokio::spawn(async move {
             let _guard = service.lock.lock().await;
             run(
-                &service, job_clone, store, source, range_in, range_out, rkey,
+                &service, job_clone, store, source, range_in, range_out, rkey, origin,
             )
             .await;
         });
@@ -329,6 +375,7 @@ impl Service {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run(
     _service: &Service,
     job: Arc<Mutex<Job>>,
@@ -337,12 +384,23 @@ async fn run(
     range_in: Option<f64>,
     range_out: Option<f64>,
     rkey: String,
+    origin: String,
 ) {
     {
         let mut job = job.lock().expect("control job");
         job.state = "running".to_string();
     }
     let layers = job.lock().expect("control job").layers.clone();
+    let mut people: Option<PeopleFrames> = None;
+    if let Some(pose_item) = placed(
+        &store,
+        store.get(&item_id_for(&source.sha256, "pose", &rkey)),
+        &source,
+    ) {
+        if let Some(path) = pose_item.get("keypoints").and_then(Value::as_str) {
+            people = people_from_keypoints(Path::new(path));
+        }
+    }
     for layer in layers {
         if job.lock().expect("control job").stop {
             let mut job = job.lock().expect("control job");
@@ -356,29 +414,34 @@ async fn run(
             job.current = Some(layer.clone());
         }
         let item_id = item_id_for(&source.sha256, &layer, &rkey);
-        if let Some(cached) = store.get(&item_id) {
+        if let Some(cached) = placed(&store, store.get(&item_id), &source) {
             let mut job = job.lock().expect("control job");
             job.items.push(cached);
             job.done.push(layer);
             continue;
         }
         match make_layer(
-            &store, &source, &layer, range_in, range_out, &item_id, &rkey,
+            &store, &source, &layer, range_in, range_out, &item_id, &rkey, &origin, &people,
         )
         .await
         {
             Ok(item) => {
+                if layer == "pose" {
+                    if let Some(path) = item.get("keypoints").and_then(Value::as_str) {
+                        people = people_from_keypoints(Path::new(path));
+                    }
+                }
                 let _ = store.put(item.clone());
                 let mut job = job.lock().expect("control job");
                 job.items.push(item);
                 job.done.push(layer);
             }
-            Err((code, message)) => {
+            Err(error) => {
                 let mut job = job.lock().expect("control job");
                 job.problems.push(json!({
                     "layer": layer,
-                    "code": code,
-                    "message": message
+                    "code": error.code,
+                    "message": error.message
                 }));
             }
         }
@@ -393,6 +456,31 @@ async fn run(
     job.finished_at = Some(now());
 }
 
+/// A cached layer of a file made before layers carried `source_path`: asked
+/// again from that file, it learns the path, so Media groups it under the file.
+fn placed(
+    store: &Store,
+    item: Option<Map<String, Value>>,
+    source: &Source,
+) -> Option<Map<String, Value>> {
+    let mut item = item?;
+    if source.id.starts_with("file:") {
+        let path = source.path.to_string_lossy().to_string();
+        if item.get("source_path").and_then(Value::as_str) != Some(path.as_str()) {
+            item.insert("source_path".to_string(), Value::String(path));
+            let _ = store.put(item.clone());
+        }
+    }
+    Some(item)
+}
+
+struct Made {
+    kind: String,
+    path: PathBuf,
+    fields: Map<String, Value>,
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn make_layer(
     store: &Store,
     source: &Source,
@@ -401,75 +489,15 @@ async fn make_layer(
     range_out: Option<f64>,
     item_id: &str,
     rkey: &str,
-) -> Result<Map<String, Value>, (String, String)> {
-    if layer != "lineart" {
-        return Err((
-            "extractor_unavailable".to_string(),
-            format!(
-                "The {} extractor still runs in the Python control service.",
-                layer_label(layer).to_lowercase()
-            ),
-        ));
-    }
+    origin: &str,
+    people: &Option<PeopleFrames>,
+) -> Result<Map<String, Value>, ControlError> {
     let folder = store.folder();
     let base = format!("{}-{}-{}", &source.sha256[..16], layer, rkey);
-    let suffix = if source.kind == "video" {
-        ".mp4"
-    } else {
-        ".png"
-    };
-    let target = folder.join(format!("{base}{suffix}"));
-    let part = folder.join(format!("{base}.part{suffix}"));
-    let mut command = Command::new(cineo_media::probe::locate("ffmpeg"));
-    command.args(["-v", "error", "-y"]);
-    if let Some(start) = range_in {
-        command.args(["-ss", &format!("{start:.3}")]);
-    }
-    if let Some(end) = range_out {
-        command.args(["-to", &format!("{end:.3}")]);
-    }
-    command.args(["-i", &source.path.to_string_lossy()]);
-    let chain = if source.kind == "video" {
-        LINEART_CHAIN.to_string()
-    } else {
-        LINEART_CHAIN.replace(",format=yuv420p[v]", ",format=gray[v]")
-    };
-    command.args(["-filter_complex", &chain, "-map", "[v]", "-an"]);
-    if source.kind == "video" {
-        command.args(["-c:v", "libx264", "-crf", "14", "-pix_fmt", "yuv420p"]);
-    } else {
-        command.args(["-frames:v", "1"]);
-    }
-    command.arg(&part);
-    let output = command.output().map_err(|_| {
-        (
-            "no_frames".to_string(),
-            "ffmpeg is not available.".to_string(),
-        )
-    })?;
-    if !output.status.success() {
-        let _ = std::fs::remove_file(&part);
-        return Err((
-            "no_frames".to_string(),
-            format!("No frames could be read from this {}.", source.kind),
-        ));
-    }
-    std::fs::rename(&part, &target).map_err(|_| {
-        (
-            "unreadable".to_string(),
-            "The layer could not be written.".to_string(),
-        )
-    })?;
-    let sha = sha256_file(&target).ok_or_else(|| {
-        (
-            "unreadable".to_string(),
-            "The layer could not be read.".to_string(),
-        )
-    })?;
+    let started = Instant::now();
     let mut item = Map::new();
     item.insert("key".to_string(), Value::String(item_id.to_string()));
-    item.insert("item_id".to_string(), Value::String(format!("file:{sha}")));
-    item.insert("sha256".to_string(), Value::String(sha));
+    item.insert("item_id".to_string(), Value::String(String::new()));
     item.insert("layer".to_string(), Value::String(layer.to_string()));
     item.insert(
         "label".to_string(),
@@ -499,12 +527,255 @@ async fn make_layer(
     item.insert("created_at".to_string(), Value::from(now()));
     item.insert("width".to_string(), Value::from(source.width));
     item.insert("height".to_string(), Value::from(source.height));
-    item.insert("kind".to_string(), Value::String(source.kind.clone()));
+    if source.id.starts_with("file:") {
+        item.insert(
+            "source_path".to_string(),
+            Value::String(source.path.to_string_lossy().to_string()),
+        );
+    }
+    let made = if layer == "lineart" {
+        make_lineart(source, range_in, range_out, &folder, &base)?
+    } else {
+        make_engine_layer(
+            source, layer, range_in, range_out, &folder, &base, origin, people,
+        )
+        .await?
+    };
+    item.insert("kind".to_string(), Value::String(made.kind.clone()));
     item.insert(
         "path".to_string(),
-        Value::String(target.to_string_lossy().to_string()),
+        Value::String(made.path.to_string_lossy().to_string()),
     );
+    for (key, value) in made.fields {
+        item.insert(key, value);
+    }
+    item.insert(
+        "seconds_to_make".to_string(),
+        Value::from((started.elapsed().as_secs_f64() * 100.0).round() / 100.0),
+    );
+    if made.kind != "text" {
+        enrich(source, &made.path, &mut item);
+    }
+    let sha = sha256_file(&made.path)
+        .ok_or_else(|| ControlError::new("unreadable", "The layer could not be read."))?;
+    item.insert("sha256".to_string(), Value::String(sha.clone()));
+    item.insert("item_id".to_string(), Value::String(format!("file:{sha}")));
     Ok(item)
+}
+
+fn make_lineart(
+    source: &Source,
+    range_in: Option<f64>,
+    range_out: Option<f64>,
+    folder: &Path,
+    base: &str,
+) -> Result<Made, ControlError> {
+    let suffix = if source.kind == "video" {
+        ".mp4"
+    } else {
+        ".png"
+    };
+    let target = folder.join(format!("{base}{suffix}"));
+    let part = folder.join(format!("{base}.part{suffix}"));
+    let mut command = Command::new(cineo_media::probe::locate("ffmpeg"));
+    command.args(["-v", "error", "-y"]);
+    if let Some(start) = range_in {
+        command.args(["-ss", &format!("{start:.3}")]);
+    }
+    if let Some(end) = range_out {
+        command.args(["-to", &format!("{end:.3}")]);
+    }
+    command.args(["-i", &source.path.to_string_lossy()]);
+    let chain = if source.kind == "video" {
+        LINEART_CHAIN.to_string()
+    } else {
+        LINEART_CHAIN.replace(",format=yuv420p[v]", ",format=gray[v]")
+    };
+    command.args(["-filter_complex", &chain, "-map", "[v]", "-an"]);
+    if source.kind == "video" {
+        command.args(["-c:v", "libx264", "-crf", "14", "-pix_fmt", "yuv420p"]);
+    } else {
+        command.args(["-frames:v", "1"]);
+    }
+    command.arg(&part);
+    let output = command
+        .output()
+        .map_err(|_| ControlError::new("no_frames", "ffmpeg is not available."))?;
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&part);
+        return Err(ControlError::new(
+            "no_frames",
+            format!("No frames could be read from this {}.", source.kind),
+        ));
+    }
+    std::fs::rename(&part, &target)
+        .map_err(|_| ControlError::new("unreadable", "The layer could not be written."))?;
+    Ok(Made {
+        kind: source.kind.clone(),
+        path: target,
+        fields: Map::new(),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn make_engine_layer(
+    source: &Source,
+    layer: &str,
+    range_in: Option<f64>,
+    range_out: Option<f64>,
+    folder: &Path,
+    base: &str,
+    origin: &str,
+    people: &Option<PeopleFrames>,
+) -> Result<Made, ControlError> {
+    let client =
+        cineo_generation::ComfyClient::new(origin).map_err(|_| ControlError::comfy_down())?;
+    check_comfy(&client, layer).await?;
+    let graph_source = GraphSource {
+        kind: &source.kind,
+        path: &source.path,
+        fps: source.fps,
+        seconds: source.seconds,
+    };
+    let graph = comfy_graph(layer, &graph_source, range_in, range_out);
+    if graph.is_null() {
+        return Err(ControlError::new(
+            "extractor_unavailable",
+            format!(
+                "The {} extractor still runs in the Python control service.",
+                layer_label(layer).to_lowercase()
+            ),
+        ));
+    }
+    let entry = run_comfy(&client, &graph).await?;
+    let (files, texts) = outputs(&entry);
+    let Some(file) = files.first() else {
+        return Err(ControlError::job_failed(
+            &layer_label(layer).to_lowercase(),
+            "it returned no file",
+        ));
+    };
+    let suffix = if source.kind == "video" {
+        ".mp4"
+    } else {
+        ".png"
+    };
+    let target = folder.join(format!("{base}{suffix}"));
+    let data = client.view(&file.reference()).await.map_err(|error| {
+        if error.code == "unreachable" {
+            ControlError::comfy_down()
+        } else {
+            ControlError::job_failed("control", &short(&error.message))
+        }
+    })?;
+    let mut fields = Map::new();
+    if layer == "pose" {
+        let keypoints: Value = texts
+            .first()
+            .map(|text| serde_json::from_str(text))
+            .transpose()
+            .map_err(|_| ControlError::job_failed("pose", "it returned unreadable keypoints"))?
+            .unwrap_or_else(|| Value::Array(Vec::new()));
+        let has_people = keypoints.as_array().into_iter().flatten().any(|frame| {
+            frame
+                .get("people")
+                .and_then(Value::as_array)
+                .is_some_and(|people| !people.is_empty())
+        });
+        if !has_people {
+            return Err(ControlError::new(
+                "no_person",
+                format!(
+                    "No person was found in this {}.",
+                    if source.kind == "video" {
+                        "clip"
+                    } else {
+                        "picture"
+                    }
+                ),
+            ));
+        }
+        let keypoints_path = folder.join(format!("{base}.keypoints.json"));
+        std::fs::write(
+            &keypoints_path,
+            serde_json::to_string(&keypoints).unwrap_or_else(|_| "[]".to_string()),
+        )
+        .map_err(|_| ControlError::new("unreadable", "The layer could not be written."))?;
+        fields.insert(
+            "keypoints".to_string(),
+            Value::String(keypoints_path.to_string_lossy().to_string()),
+        );
+        fields.insert(
+            "people_frames".to_string(),
+            Value::from(
+                keypoints
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|frame| {
+                        frame
+                            .get("people")
+                            .and_then(Value::as_array)
+                            .is_some_and(|people| !people.is_empty())
+                    })
+                    .count() as i64,
+            ),
+        );
+    }
+    if layer == "depth" && source.kind == "video" {
+        let source_path = source.path.clone();
+        let data = data.clone();
+        let target_clone = target.clone();
+        let people = people.clone();
+        let fps = source.fps;
+        tokio::task::spawn_blocking(move || {
+            level_and_write(
+                &data,
+                &target_clone,
+                &source_path,
+                range_in,
+                range_out,
+                people.as_ref(),
+                fps,
+            )
+        })
+        .await
+        .map_err(|_| ControlError::new("unexpected", "Extraction stopped."))??;
+        fields.insert("levelled".to_string(), Value::Bool(true));
+    } else {
+        let part = folder.join(format!("{base}.part{suffix}"));
+        std::fs::write(&part, &data)
+            .map_err(|_| ControlError::new("unreadable", "The layer could not be written."))?;
+        std::fs::rename(&part, &target)
+            .map_err(|_| ControlError::new("unreadable", "The layer could not be written."))?;
+    }
+    Ok(Made {
+        kind: source.kind.clone(),
+        path: target,
+        fields,
+    })
+}
+
+fn enrich(source: &Source, path: &Path, item: &mut Map<String, Value>) {
+    if source.kind == "video" {
+        if let Ok(facts) = probe_media(path) {
+            item.insert("width".to_string(), Value::from(facts.width));
+            item.insert("height".to_string(), Value::from(facts.height));
+            item.insert("fps".to_string(), Value::from(facts.fps));
+            item.insert("frames".to_string(), Value::from(facts.frames));
+            item.insert(
+                "duration_seconds".to_string(),
+                Value::from((facts.seconds * 1000.0).round() / 1000.0),
+            );
+        }
+    } else if let Ok((width, height)) = image::image_dimensions(path) {
+        item.insert("width".to_string(), Value::from(width));
+        item.insert("height".to_string(), Value::from(height));
+    }
+}
+
+fn short(value: &str) -> String {
+    value.chars().take(200).collect()
 }
 
 fn service() -> &'static Arc<Service> {
@@ -723,21 +994,18 @@ fn describe(mut source: Source) -> Result<Source, Response> {
         })?;
     }
     if source.kind == "video" {
-        let facts = cineo_media::probe::probe_video(&source.path).map_err(|error| {
+        let facts = probe_media(&source.path).map_err(|_| {
             failure(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "no_frames",
-                &error.message,
+                "unreadable",
+                "The source could not be read.",
             )
         })?;
-        source.fps = facts.get("fps").and_then(Value::as_f64).unwrap_or(0.0);
-        source.frames = facts
-            .get("frame_count")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        source.seconds = facts.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
-        source.width = 0;
-        source.height = 0;
+        source.fps = facts.fps;
+        source.frames = facts.frames;
+        source.seconds = facts.seconds;
+        source.width = facts.width;
+        source.height = facts.height;
         if source.frames == 0 || source.fps <= 0.0 {
             return Err(failure(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -746,15 +1014,15 @@ fn describe(mut source: Source) -> Result<Source, Response> {
             ));
         }
     } else {
-        let facts = cineo_media::probe::probe_image(&source.path).map_err(|error| {
+        let (width, height) = image::image_dimensions(&source.path).map_err(|_| {
             failure(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "unreadable",
-                &error.message,
+                "The source could not be read.",
             )
         })?;
-        source.width = facts.get("width").and_then(Value::as_i64).unwrap_or(0);
-        source.height = facts.get("height").and_then(Value::as_i64).unwrap_or(0);
+        source.width = i64::from(width);
+        source.height = i64::from(height);
     }
     Ok(source)
 }
@@ -844,6 +1112,17 @@ pub async fn extract(
         Ok(range) => range,
         Err(response) => return response,
     };
+    let uses_engine = body
+        .layers
+        .iter()
+        .any(|layer| matches!(layer.as_str(), "pose" | "depth" | "edges"));
+    let origin = if uses_engine {
+        crate::comfy::comfy_origin(&state.config)
+            .await
+            .unwrap_or_else(|_| crate::comfy::DEFAULT_ORIGIN.to_string())
+    } else {
+        String::new()
+    };
     let job = service().start(
         store,
         &body.owner_scope,
@@ -851,6 +1130,7 @@ pub async fn extract(
         body.layers,
         range_in,
         range_out,
+        origin,
     );
     let job_id = job.lock().expect("control job").id.clone();
     let job = if body.wait_ms > 0 {
@@ -929,4 +1209,67 @@ pub async fn stop(
         );
     }
     Json(job.public()).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn range_keys_match_the_python_cache_key() {
+        assert_eq!(range_key(None, None), "all");
+        assert_eq!(range_key(Some(1.0), None), "1.000-end");
+        assert_eq!(range_key(Some(0.0), Some(2.5)), "0.000-2.500");
+        assert_eq!(range_key(Some(0.1), Some(0.4)), "0.100-0.400");
+    }
+
+    #[test]
+    fn the_item_id_is_the_source_layer_extractor_and_range() {
+        let first = item_id_for("abc", "edges", "all");
+        assert!(first.starts_with("ctrl_"));
+        assert_eq!(first, item_id_for("abc", "edges", "all"));
+        assert_ne!(first, item_id_for("abc", "depth", "all"));
+        assert_ne!(first, item_id_for("abc", "edges", "0.100-0.400"));
+        assert_ne!(first, item_id_for("abd", "edges", "all"));
+    }
+}
+
+#[cfg(test)]
+mod legacy_tests {
+    use super::*;
+
+    #[test]
+    fn a_legacy_index_item_is_found_by_its_key_and_gains_a_file_id() {
+        let root = tempfile::tempdir().unwrap();
+        let layer = root.path().join("layer.png");
+        std::fs::write(&layer, b"layer bytes").unwrap();
+        let sha = sha256_file(&layer).unwrap();
+        let index = json!({
+            "schema": SCHEMA,
+            "items": {
+                "ctrl_legacy": {
+                    "layer": "edges",
+                    "kind": "image",
+                    "path": layer.to_string_lossy(),
+                    "derived_from": "file:source",
+                    "created_at": 1.0
+                }
+            }
+        });
+        std::fs::write(root.path().join("index.json"), index.to_string()).unwrap();
+        let store = Store {
+            root: root.path().to_path_buf(),
+        };
+        let item = store.get("ctrl_legacy").expect("legacy key");
+        assert_eq!(item.get("key").and_then(Value::as_str), Some("ctrl_legacy"));
+        assert_eq!(
+            item.get("sha256").and_then(Value::as_str),
+            Some(sha.as_str())
+        );
+        assert_eq!(
+            item.get("item_id").and_then(Value::as_str),
+            Some(format!("file:{sha}").as_str())
+        );
+        assert!(store.get(&format!("file:{sha}")).is_some());
+    }
 }

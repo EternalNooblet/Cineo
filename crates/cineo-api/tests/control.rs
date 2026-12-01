@@ -9,8 +9,10 @@ use serde_json::json;
 use tower::ServiceExt;
 
 fn state(home: &std::path::Path) -> Arc<AppState> {
-    let config = Config::load(Some(home.to_path_buf()));
-    config.ensure_file().unwrap();
+    let mut config = Config::load(Some(home.to_path_buf()));
+    config
+        .set_setting("comfy_url", serde_json::json!("http://127.0.0.1:1"))
+        .unwrap();
     let layout = Layout::new(home);
     layout.create().unwrap();
     let mut state = AppState::new(config, layout);
@@ -169,7 +171,7 @@ async fn control_extract_makes_lineart_and_reports_status() {
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(value["state"], "failed");
-    assert_eq!(value["problems"][0]["code"], "extractor_unavailable");
+    assert_eq!(value["problems"][0]["code"], "comfy_down");
 
     let response = app
         .oneshot(post(
