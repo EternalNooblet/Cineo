@@ -30,15 +30,6 @@ here are Cineo's; the good ideas are Continuo's.
 - [Upstream provenance and pinned commit](UPSTREAM.md)
 - [Upstream MIT license](core/LICENSE)
 
-<p align="center">
-  <a href="previews/lighthouse-dusk.mp4">
-    <img src="previews/lighthouse-dusk.png" width="640" alt="A lighthouse on a rocky shore at dusk under an orange sky" />
-  </a>
-</p>
-<p align="center">
-  <a href="previews/lighthouse-dusk.mp4">Lighthouse at dusk — Wan 2.2 test clip (MP4, silent)</a>
-</p>
-
 ## Phase 4 status
 
 Done and verified:
