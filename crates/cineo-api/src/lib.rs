@@ -52,6 +52,8 @@ mod misc;
 mod music;
 mod music_cache;
 mod music_contracts;
+mod music_evidence;
+mod music_resolver;
 mod output_folder;
 mod recipe;
 mod review;
@@ -399,6 +401,11 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/music/analyse/stop", post(music::analyse_stop))
         .route("/music/interpretation/read", post(music::interpretation_read))
         .route("/music/interpretation", put(music::interpretation_write))
+        .route("/music/evidence/import-v6", post(music::evidence_import))
+        .route("/music/evidence/read", post(music::evidence_read))
+        .route("/music/waveform", post(music::waveform))
+        .route("/music/map/resolve", post(music::map_resolve))
+        .route("/music/map/preview", post(music::map_preview))
         .route("/generation/catalog", get(generation_catalog))
         .route("/generation/video-steps", get(generation_video_steps))
         .route(

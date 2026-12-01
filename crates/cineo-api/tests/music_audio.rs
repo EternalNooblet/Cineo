@@ -380,3 +380,211 @@ async fn interpretation_project_scope_stores_under_state_music() {
     .await;
     assert_eq!(value["exists"], false);
 }
+
+fn v6_payload(sha: &str) -> Value {
+    json!({
+        "schema": "flux3.music/6",
+        "source_path": "/tmp/song.wav",
+        "source_sha256": sha,
+        "duration": 2.0,
+        "sample_rate": 44100,
+        "analyzed_at": "2026-01-01T00:00:00Z",
+        "tempo_curve": [],
+        "tempo_curve_raw": [],
+        "tempo_curve_status": "normalized",
+        "tempo_global": {
+            "bpm": 120.0,
+            "candidates": [
+                {"bpm": 120.0, "relation": "primary", "source": "signal", "confidence": 0.9, "selected_for_grid": true}
+            ],
+            "confidence": 0.9,
+            "status": "fixed",
+            "source": "signal"
+        },
+        "beats": [0.5, 1.0, 1.5],
+        "meter": {
+            "value": 4,
+            "confidence": 0.8,
+            "assumed": false,
+            "status": "fixed",
+            "source": "signal",
+            "candidates": [{"value": 4, "label": "4/4"}],
+            "regions": []
+        },
+        "downbeats": [0.5],
+        "downbeat_confidence": 0.8,
+        "sections": [],
+        "accents": [],
+        "energy": [],
+        "key": "C",
+        "mode": "major",
+        "key_confidence": 0.7,
+        "brightness": {"hz": 2000.0, "normalized": 0.5},
+        "peaks": [[-0.5, 0.5]],
+        "integer_spans": [],
+        "identified_recording": null
+    })
+}
+
+#[tokio::test]
+async fn evidence_import_reads_the_stored_v6_cache() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let sha = "e".repeat(64);
+    let cache_dir = home.path().join("hermes/film-suite/analysis");
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    std::fs::write(
+        cache_dir.join(format!("{sha}.json")),
+        serde_json::to_vec(&v6_payload(&sha)).unwrap(),
+    )
+    .unwrap();
+
+    let (status, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/evidence/import-v6",
+        json!({"track_sha256": sha}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["ok"], true);
+    let evidence_id = value["evidence_id"].as_str().unwrap().to_string();
+    let waveform_id = value["waveform_id"].as_str().unwrap().to_string();
+    assert_eq!(
+        evidence_id,
+        "1d7e9049d70e7d96af2673f6f9e370597ec84418d475ab1343c6a57bdac269f2"
+    );
+    assert_eq!(
+        waveform_id,
+        "eed76be23e7dddf115bfc8aac93404e883da0d5e9b96bf95eb9710d29b55a45f"
+    );
+    assert_eq!(value["published"], json!({"evidence": true, "waveform": true}));
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/evidence/read",
+        json!({"track_sha256": sha, "evidence_id": evidence_id}),
+    )
+    .await;
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["evidence"]["track_sha256"], sha);
+    assert_eq!(value["evidence"]["families"]["tempo"]["status"], "available");
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/waveform",
+        json!({"track_sha256": sha, "evidence_id": evidence_id}),
+    )
+    .await;
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["waveform"]["waveform_id"], waveform_id);
+    assert_eq!(value["waveform"]["bucket_count"], 1);
+    assert_eq!(value["waveform"]["buckets"], json!([[-0.5, 0.5]]));
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/evidence/read",
+        json!({"track_sha256": "f".repeat(64), "evidence_id": evidence_id}),
+    )
+    .await;
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["reason_code"], "invalid_music_evidence");
+}
+
+#[tokio::test]
+async fn evidence_import_without_a_cache_is_missing() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/evidence/import-v6",
+        json!({"track_sha256": "1".repeat(64)}),
+    )
+    .await;
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["reason_code"], "music_evidence_missing");
+}
+
+#[tokio::test]
+async fn map_preview_and_resolve_use_imported_evidence() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let sha = "2".repeat(64);
+    let cache_dir = home.path().join("hermes/film-suite/analysis");
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    std::fs::write(
+        cache_dir.join(format!("{sha}.json")),
+        serde_json::to_vec(&v6_payload(&sha)).unwrap(),
+    )
+    .unwrap();
+    let (_, imported) = post_json(
+        &app,
+        &cookie,
+        "/api/music/evidence/import-v6",
+        json!({"track_sha256": sha}),
+    )
+    .await;
+    let evidence_id = imported["evidence_id"].as_str().unwrap().to_string();
+    let body = json!({
+        "tempo": {"mode": "inherit", "selected_candidate_id": null, "bpm": null, "beat_unit": "quarter", "grid_source": "inherit", "confirmed_by_artist": false},
+        "meter": {"mode": "inherit", "numerator": null, "denominator": null, "regions": [], "confirmed_by_artist": false},
+        "downbeat": {"mode": "inherit", "anchor_seconds": null, "confirmed_by_artist": false},
+        "sections": [],
+        "lyrics": null
+    });
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/map/preview",
+        json!({"track_sha256": sha, "evidence_id": evidence_id, "value": body}),
+    )
+    .await;
+    assert_eq!(value["ok"], true);
+    let preview = &value["preview"];
+    assert_eq!(preview["schema"], "studio.music-map-preview/1");
+    assert_eq!(preview["tempo"]["status"], "fixed");
+    assert_eq!(preview["tempo"]["bpm"], 120.0);
+    assert_eq!(preview["tempo"]["grid_source"], "detected_beats");
+    assert_eq!(preview["meter"]["status"], "beats_per_bar_only");
+    assert_eq!(preview["beats"].as_array().unwrap().len(), 3);
+    assert_eq!(preview["bars"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["bars"][0]["end_seconds"], 2.0);
+
+    let (_, value) = post_json(
+        &app,
+        &cookie,
+        "/api/music/map/resolve",
+        json!({"track_sha256": sha, "evidence_id": evidence_id}),
+    )
+    .await;
+    assert_eq!(value["ok"], true);
+    let map = &value["map"];
+    assert_eq!(map["schema"], "studio.music-map/1");
+    assert_eq!(map["interpretation"]["scope"]["kind"], "default");
+    assert_eq!(map["tempo"]["bpm"], 120.0);
+    assert_eq!(
+        map["map_id"],
+        "3237931566789e57e1f2e155d22f8c1ef9973f3557ff0fa696ad56f96cc6da7c"
+    );
+    let warnings: Vec<&str> = map["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        warnings,
+        vec!["legacy_evidence_loss", "catalog_snapshot_absent"]
+    );
+}

@@ -14,6 +14,8 @@ use serde_json::{json, Map, Value};
 
 use crate::music_cache;
 use crate::music_contracts;
+use crate::music_evidence;
+use crate::music_resolver;
 use crate::{valid_project_id, AppState, ProjectReferenceBody};
 
 const SCHEMA: &str = "studio.music-ranges/1";
@@ -396,25 +398,76 @@ pub async fn interpretation_write(
     if !music_contracts::valid_sha(&body.track_sha256) || body.expected_revision < 0 {
         return neutral_error("invalid_music_request");
     }
-    match &body.evidence_id {
-        Value::String(value) if value == "__missing__" => {}
+    let evidence_id = match &body.evidence_id {
+        Value::String(value) if value == "__missing__" => None,
         Value::Null => return neutral_error("invalid_music_request"),
-        Value::String(value) if music_contracts::valid_sha(value) => {
-            return neutral_error("music_evidence_missing");
-        }
+        Value::String(value) if music_contracts::valid_sha(value) => Some(value.clone()),
         _ => return neutral_error("invalid_music_request"),
-    }
+    };
     let body_value = body.value.clone();
-    let validated = match music_contracts::validate_interpretation_body(&body.value, None) {
-        Ok(value) => value,
-        Err(_) => {
-            let mut rendered = json!({
-                "ok": false,
-                "reason_code": "invalid_music_interpretation",
-                "message": "Music interpretation is invalid."
-            });
-            invalid_interpretation_message(&mut rendered, &body_value);
-            return Json(rendered).into_response();
+    let validated = if let Some(evidence_id) = &evidence_id {
+        let home = state.layout.home.clone();
+        let track = body.track_sha256.clone();
+        let evidence_id = evidence_id.clone();
+        let value = body.value.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let store = music_evidence::EvidenceStore::new(&home)
+                .ok_or_else(|| music_evidence::EvidenceError("private_store_unavailable"))?;
+            let evidence = store.read_evidence(&evidence_id)?;
+            if evidence.get("track_sha256").and_then(Value::as_str) != Some(track.as_str()) {
+                return Err(music_evidence::EvidenceError("invalid_artifact"));
+            }
+            let body = music_contracts::validate_interpretation_against_evidence(
+                &value,
+                &evidence,
+                &track,
+            )
+            .map_err(|error| {
+                if error
+                    .0
+                    .contains("absent from Evidence.families.tempo.candidates")
+                {
+                    music_evidence::EvidenceError("music_candidate_missing")
+                } else {
+                    music_evidence::EvidenceError("invalid_artifact")
+                }
+            })?;
+            music_resolver::preview_music_map(&evidence, &body).map_err(|error| {
+                if error
+                    .0
+                    .contains("absent from Evidence.families.tempo.candidates")
+                {
+                    music_evidence::EvidenceError("music_candidate_missing")
+                } else {
+                    music_evidence::EvidenceError("invalid_artifact")
+                }
+            })?;
+            Ok::<_, music_evidence::EvidenceError>(body)
+        })
+        .await;
+        match result {
+            Ok(Ok(body)) => body,
+            Ok(Err(error)) => {
+                return neutral_error(if error.0 == "music_candidate_missing" {
+                    "music_candidate_missing"
+                } else {
+                    evidence_failure_code(&error)
+                })
+            }
+            Err(_) => return neutral_error("music_state_unavailable"),
+        }
+    } else {
+        match music_contracts::validate_interpretation_body(&body.value, None) {
+            Ok(value) => value,
+            Err(_) => {
+                let mut rendered = json!({
+                    "ok": false,
+                    "reason_code": "invalid_music_interpretation",
+                    "message": "Music interpretation is invalid."
+                });
+                invalid_interpretation_message(&mut rendered, &body_value);
+                return Json(rendered).into_response();
+            }
         }
     };
     let updated_at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
@@ -471,6 +524,276 @@ pub async fn interpretation_write(
         }
     }
     Json(out).into_response()
+}
+
+// --- Map preview and resolve ------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicProjectRef {
+    project_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicMapResolveBody {
+    track_sha256: String,
+    evidence_id: String,
+    #[serde(default)]
+    project_ref: Option<MusicProjectRef>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicMapPreviewBody {
+    track_sha256: String,
+    evidence_id: String,
+    value: Value,
+}
+
+fn map_contract_error(error: &music_contracts::ContractError) -> &'static str {
+    if error.0.contains("absent from Evidence.families.tempo.candidates") {
+        "music_candidate_missing"
+    } else {
+        "invalid_music_interpretation"
+    }
+}
+
+pub async fn map_resolve(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MusicMapResolveBody>,
+) -> Response {
+    if !music_contracts::valid_sha(&body.track_sha256)
+        || !music_contracts::valid_sha(&body.evidence_id)
+    {
+        return neutral_error("invalid_music_request");
+    }
+    if let Some(reference) = &body.project_ref {
+        if !valid_project_id(&reference.project_id) {
+            return neutral_error("invalid_music_request");
+        }
+    }
+    let home = state.layout.home.clone();
+    let track = body.track_sha256.clone();
+    let evidence_id = body.evidence_id.clone();
+    let project_reference = body.project_ref.as_ref().map(|reference| ProjectReferenceBody {
+        project_id: reference.project_id.clone(),
+        directory: None,
+    });
+    let state_for_read = state.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let store = music_evidence::EvidenceStore::new(&home)
+            .ok_or_else(|| music_evidence::EvidenceError("private_store_unavailable"))?;
+        let evidence = store.read_evidence(&evidence_id)?;
+        if evidence.get("track_sha256").and_then(Value::as_str) != Some(track.as_str()) {
+            return Err(music_evidence::EvidenceError("invalid_artifact"));
+        }
+        Ok::<_, music_evidence::EvidenceError>(evidence)
+    })
+    .await;
+    let evidence = match result {
+        Ok(Ok(evidence)) => evidence,
+        Ok(Err(error)) => return neutral_error(evidence_failure_code(&error)),
+        Err(_) => return neutral_error("music_state_unavailable"),
+    };
+    let interpretation = match read_interpretation(
+        &state_for_read,
+        &body.track_sha256,
+        project_reference.as_ref(),
+    ) {
+        Ok(value) => value,
+        Err(code) => return neutral_error(interpretation_failure_code(code)),
+    };
+    let interpretation = if interpretation["exists"].as_bool().unwrap_or(false) {
+        interpretation["interpretation"].clone()
+    } else {
+        Value::Null
+    };
+    match music_resolver::resolve_music_map(&evidence, &interpretation) {
+        Ok(map) => Json(json!({"ok": true, "map": map})).into_response(),
+        Err(error) => neutral_error(map_contract_error(&error)),
+    }
+}
+
+pub async fn map_preview(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MusicMapPreviewBody>,
+) -> Response {
+    if !music_contracts::valid_sha(&body.track_sha256)
+        || !music_contracts::valid_sha(&body.evidence_id)
+    {
+        return neutral_error("invalid_music_request");
+    }
+    let home = state.layout.home.clone();
+    let track = body.track_sha256.clone();
+    let evidence_id = body.evidence_id.clone();
+    let value = body.value.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let store = music_evidence::EvidenceStore::new(&home)
+            .ok_or_else(|| music_evidence::EvidenceError("private_store_unavailable"))?;
+        let evidence = store.read_evidence(&evidence_id)?;
+        if evidence.get("track_sha256").and_then(Value::as_str) != Some(track.as_str()) {
+            return Err(music_evidence::EvidenceError("invalid_artifact"));
+        }
+        let body = music_contracts::validate_interpretation_against_evidence(
+            &value,
+            &evidence,
+            &track,
+        )
+        .map_err(|_| music_evidence::EvidenceError("invalid_artifact"))?;
+        let preview = music_resolver::preview_music_map(&evidence, &body)
+            .map_err(|_| music_evidence::EvidenceError("invalid_artifact"))?;
+        Ok::<_, music_evidence::EvidenceError>(preview)
+    })
+    .await;
+    match result {
+        Ok(Ok(preview)) => Json(json!({"ok": true, "preview": preview})).into_response(),
+        Ok(Err(error)) => neutral_error(evidence_failure_code(&error)),
+        Err(_) => neutral_error("music_state_unavailable"),
+    }
+}
+
+// --- Evidence and waveform reads -------------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicEvidenceReadBody {
+    track_sha256: String,
+    evidence_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicWaveformBody {
+    track_sha256: String,
+    evidence_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicEvidenceImportBody {
+    track_sha256: String,
+    #[serde(default)]
+    engine: Option<String>,
+}
+
+fn evidence_failure_code(error: &music_evidence::EvidenceError) -> &'static str {
+    match error.0 {
+        "artifact_not_found" => "music_evidence_missing",
+        "private_node_invalid" => "music_state_unavailable",
+        "invalid_artifact" | "relation_mismatch" | "artifact_corrupt" | "artifact_collision" => {
+            "invalid_music_evidence"
+        }
+        _ => "music_state_unavailable",
+    }
+}
+
+pub async fn evidence_read(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MusicEvidenceReadBody>,
+) -> Response {
+    if !music_contracts::valid_sha(&body.track_sha256)
+        || !music_contracts::valid_sha(&body.evidence_id)
+    {
+        return neutral_error("invalid_music_request");
+    }
+    let Some(store) = music_evidence::EvidenceStore::new(&state.layout.home) else {
+        return neutral_error("music_state_unavailable");
+    };
+    let home = state.layout.home.clone();
+    let track = body.track_sha256.clone();
+    let evidence_id = body.evidence_id.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let store = music_evidence::EvidenceStore::new(&home)
+            .ok_or_else(|| music_evidence::EvidenceError("private_store_unavailable"))?;
+        let evidence = store.read_evidence(&evidence_id)?;
+        if evidence.get("track_sha256").and_then(Value::as_str) != Some(track.as_str()) {
+            return Err(music_evidence::EvidenceError("invalid_artifact"));
+        }
+        Ok::<_, music_evidence::EvidenceError>(evidence)
+    })
+    .await;
+    let _ = store;
+    match result {
+        Ok(Ok(evidence)) => Json(json!({"ok": true, "evidence": evidence})).into_response(),
+        Ok(Err(error)) => neutral_error(evidence_failure_code(&error)),
+        Err(_) => neutral_error("music_state_unavailable"),
+    }
+}
+
+pub async fn waveform(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MusicWaveformBody>,
+) -> Response {
+    if !music_contracts::valid_sha(&body.track_sha256)
+        || !music_contracts::valid_sha(&body.evidence_id)
+    {
+        return neutral_error("invalid_music_request");
+    }
+    let home = state.layout.home.clone();
+    let track = body.track_sha256.clone();
+    let evidence_id = body.evidence_id.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let store = music_evidence::EvidenceStore::new(&home)
+            .ok_or_else(|| music_evidence::EvidenceError("private_store_unavailable"))?;
+        let evidence = store.read_evidence(&evidence_id)?;
+        if evidence.get("track_sha256").and_then(Value::as_str) != Some(track.as_str()) {
+            return Err(music_evidence::EvidenceError("invalid_artifact"));
+        }
+        let waveform_id = evidence
+            .get("waveform")
+            .and_then(|value| value.get("waveform_id"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| music_evidence::EvidenceError("invalid_artifact"))?;
+        let waveform = store.read_waveform(waveform_id)?;
+        if waveform.get("track_sha256").and_then(Value::as_str) != Some(track.as_str()) {
+            return Err(music_evidence::EvidenceError("invalid_artifact"));
+        }
+        Ok::<_, music_evidence::EvidenceError>(waveform)
+    })
+    .await;
+    match result {
+        Ok(Ok(waveform)) => Json(json!({"ok": true, "waveform": waveform})).into_response(),
+        Ok(Err(error)) => neutral_error(evidence_failure_code(&error)),
+        Err(_) => neutral_error("music_state_unavailable"),
+    }
+}
+
+pub async fn evidence_import(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MusicEvidenceImportBody>,
+) -> Response {
+    if !music_contracts::valid_sha(&body.track_sha256)
+        || !matches!(body.engine.as_deref(), None | Some("beat_this" | "librosa"))
+    {
+        return neutral_error("invalid_music_request");
+    }
+    let home = state.layout.home.clone();
+    let track = body.track_sha256.clone();
+    let engine = body.engine.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let (evidence, waveform) =
+            music_evidence::import_from_cache(&home, &track, engine.as_deref())?;
+        let store = music_evidence::EvidenceStore::new(&home)
+            .ok_or_else(|| music_evidence::EvidenceError("private_store_unavailable"))?;
+        let (evidence_id, waveform_id) = store.publish_pair(&evidence, &waveform)?;
+        Ok::<_, music_evidence::EvidenceError>((evidence_id, waveform_id))
+    })
+    .await;
+    match result {
+        Ok(Ok((evidence_id, waveform_id))) => Json(json!({
+            "ok": true,
+            "track_sha256": body.track_sha256,
+            "evidence_id": evidence_id,
+            "waveform_id": waveform_id,
+            "evidence_schema": "studio.music-evidence/1",
+            "waveform_schema": "studio.music-waveform/1",
+            "published": {"evidence": true, "waveform": true}
+        }))
+        .into_response(),
+        Ok(Err(error)) => neutral_error(evidence_failure_code(&error)),
+        Err(_) => neutral_error("music_state_unavailable"),
+    }
 }
 
 // --- Song opening, waveform peaks and analysis jobs -------------------------
