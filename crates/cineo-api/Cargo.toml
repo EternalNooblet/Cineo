@@ -28,7 +28,7 @@ fs2.workspace = true
 futures-util.workspace = true
 hex.workspace = true
 hmac.workspace = true
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff", "webp"] }
 http-body-util.workspace = true
 mime_guess.workspace = true
 rand.workspace = true
@@ -50,7 +50,7 @@ uuid.workspace = true
 [dev-dependencies]
 hex.workspace = true
 hmac.workspace = true
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff", "webp"] }
 http-body-util.workspace = true
 rusqlite.workspace = true
 sha2.workspace = true

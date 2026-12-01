@@ -39,6 +39,7 @@ mod image_box;
 mod image_catalog;
 mod image_compose;
 mod image_edit_source;
+mod image_export;
 mod image_geometry;
 mod image_loras;
 mod image_mask_caps;
@@ -410,6 +411,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/projects/script/import", post(projects_script_import))
         .route("/projects/script/export", post(projects_script_export))
         .route("/image/export/options", get(image_options::export_options))
+        .route(
+            "/image/export",
+            post(image_export::export).layer(DefaultBodyLimit::max(100 * 1024 * 1024)),
+        )
         .route("/image/steps", get(image_producer::steps))
         .route("/image/box/prompt", post(image_box::prompt))
         .route("/image/box/find", post(image_box::find))
