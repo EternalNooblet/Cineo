@@ -11,6 +11,7 @@ members = [
     "crates/cineo-script",
     "crates/cineo-subtitles",
     "crates/cineo-domain",
+    "crates/cineo-export",
     "crates/cineo-store",
     "crates/cineo-media",
     "crates/cineo-generation",
@@ -21,7 +22,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.64.0"
+version = "0.65.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.85"

@@ -4,6 +4,32 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.65.0] - 2026-12-01
+
+### Added
+
+- Rust timeline peaks, QC, footage/audio add, use-in-cut and the export
+  check/queue/status/cancel/reveal/export routes.
+- New `cineo-export` crate: film render with frame-counted segments, gaps,
+  stills, overlays, constant retime/reverse/freeze, V1 transitions, sound-track
+  mix, ProRes/DNxHR masters and EDL/FCPXML/FCP7/OTIO packages.
+- Private `file:<sha256>` footage index with approved-root confinement, probe
+  facts, one-revision-per-placement, cached QC and one-render-at-a-time FIFO
+  queue.
+- Two integration tests covering peaks/QC/footage/audio/use-in-cut/export and
+  waiting-job cancellation.
+
+### Notes
+
+- No two-pass `loudnorm` target application; mixes are measured and fail above
+  the true-peak ceiling.
+- No audio stems or `music_dry`, no subtitle burn-in or `.srt`/`.vtt`, no nested
+  cut flattening, speed curves or clip framing/zoom/move rendering; framing is
+  warned in the manifest.
+- XML/EDL verification is structural only; the export queue is in-process and
+  not persisted to `state/export-queue.json`; audio placement does not
+  auto-duck.
+
 ## [0.64.0] - 2026-12-01
 
 ### Added
