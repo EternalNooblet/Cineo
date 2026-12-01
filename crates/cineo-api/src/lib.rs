@@ -37,6 +37,8 @@ mod film_image;
 mod folders;
 mod image_box;
 mod image_catalog;
+mod image_compose;
+mod image_edit_source;
 mod image_loras;
 mod image_mask_caps;
 mod image_mask_jobs;
@@ -46,6 +48,7 @@ mod image_producer;
 mod image_recipe;
 mod image_sources;
 mod image_state;
+mod image_upscale;
 mod image_upscale_caps;
 mod image_workflows;
 mod lora_library;
@@ -435,6 +438,11 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route(
             "/image/upscale/capabilities",
             get(image_upscale_caps::capabilities),
+        )
+        .route("/image/upscale", post(image_upscale::submit))
+        .route(
+            "/image/compose",
+            post(image_compose::submit).layer(DefaultBodyLimit::max(100 * 1024 * 1024)),
         )
         .route(
             "/image/mask-capabilities",
