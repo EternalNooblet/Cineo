@@ -22,7 +22,7 @@ pub struct ProjectError {
 }
 
 impl ProjectError {
-    fn new(code: &str, message: &str) -> Self {
+    pub(crate) fn new(code: &str, message: &str) -> Self {
         Self {
             code: code.to_string(),
             message: message.to_string(),
@@ -907,6 +907,21 @@ pub fn write_state(
         let stored = state_path_to_disk(track, &directory);
         state["musicTrack"] = Value::String(stored);
     }
+    // The reference validates every shoot-state write against the v2.0
+    // renderer allowlist, and mirrors the manifest's approved folders into the
+    // state (the same folders in another spelling are the same mirror).
+    let roots = approved_roots(&directory, project_id)?;
+    mirror_manifest_roots(&mut state, &roots);
+    let next_revision = expected_revision + 1;
+    let updated_at = next_timestamp(current.updated_at.as_deref().unwrap_or(""));
+    let envelope = json!({
+        "schema": STATE_SCHEMA,
+        "project_id": project_id,
+        "revision": next_revision,
+        "updated_at": updated_at,
+        "state": state.clone()
+    });
+    crate::state::validate_state_v20(project_id, &roots, &envelope)?;
     let mut current_on_disk = current.state.clone();
     if let Some(track) = current_on_disk.get("musicTrack").and_then(Value::as_str) {
         let stored = state_path_to_disk(track, &directory);
@@ -915,15 +930,6 @@ pub fn write_state(
     if current_on_disk == state {
         return Ok(current);
     }
-    let next_revision = expected_revision + 1;
-    let updated_at = next_timestamp(current.updated_at.as_deref().unwrap_or(""));
-    let envelope = json!({
-        "schema": STATE_SCHEMA,
-        "project_id": project_id,
-        "revision": next_revision,
-        "updated_at": updated_at,
-        "state": state
-    });
     let payload = serde_json::to_vec(&envelope)
         .map_err(|_| ProjectError::new("project_invalid", "The project state is invalid"))?;
     if payload.len() > MAX_STATE_BYTES as usize {
@@ -944,6 +950,34 @@ pub fn write_state(
         )
     })?;
     read_project(&directory, Some(project_id))
+}
+
+/// The reference's `_mirror_manifest_roots`: the Shoot mirror may name the
+/// manifest's folders in another spelling (a typed path or an agent's); the
+/// same folders in the same order are the same mirror, so it is stored in the
+/// manifest's own form. Anything else is left as sent and fails the mirror
+/// check as before.
+fn mirror_manifest_roots(state: &mut Value, roots: &[String]) {
+    let Some(array) = state.get_mut("approvedRoots").and_then(Value::as_array_mut) else {
+        return;
+    };
+    if array.len() != roots.len() {
+        return;
+    }
+    let same = array.iter().zip(roots.iter()).all(|(left, right)| {
+        let Some(text) = left.as_str() else {
+            return false;
+        };
+        match (fs::canonicalize(text), fs::canonicalize(right)) {
+            (Ok(left), Ok(right)) => left == right,
+            _ => false,
+        }
+    });
+    if same {
+        for (slot, root) in array.iter_mut().zip(roots.iter()) {
+            *slot = Value::String(root.clone());
+        }
+    }
 }
 
 fn next_timestamp(previous: &str) -> String {
@@ -1018,6 +1052,32 @@ pub fn create_project_with_roots(
     name: &str,
     approved_roots: &[String],
 ) -> Result<ProjectSnapshot, ProjectError> {
+    create_project_inner(home, target, name, approved_roots, None)
+}
+
+/// Create a project whose shoot state is COPIED from another project's state
+/// (the reference's `copy_state`): the copied state keeps its content but its
+/// queues, outgoing job and submit marker are reset, its approved roots are
+/// the new project's, and the whole envelope is validated as the v2.0 state —
+/// a copy that does not validate is rejected (`invalid_project`), the project
+/// is never created half-way.
+pub fn create_project_with_copy(
+    home: &Path,
+    target: &Path,
+    name: &str,
+    approved_roots: &[String],
+    copy_state: Option<&Value>,
+) -> Result<ProjectSnapshot, ProjectError> {
+    create_project_inner(home, target, name, approved_roots, copy_state)
+}
+
+fn create_project_inner(
+    home: &Path,
+    target: &Path,
+    name: &str,
+    approved_roots: &[String],
+    copy_state: Option<&Value>,
+) -> Result<ProjectSnapshot, ProjectError> {
     let name = clean_name(name)?;
     let target = target.canonicalize().map_err(|_| {
         ProjectError::new("project_invalid", "The project folder could not be created")
@@ -1062,7 +1122,37 @@ pub fn create_project_with_roots(
         "updated_at": timestamp,
         "approved_roots": stored_roots
     });
-    let state = default_state_with_roots(&roots);
+    let state = match copy_state {
+        None => default_state_with_roots(&roots),
+        Some(copy) => {
+            // The copied state keeps its content; the new project owns its
+            // roots, queues, outgoing job and submit marker.
+            let Some(candidate) = copy.as_object() else {
+                return Err(ProjectError::new("invalid_project", "copy state is invalid"));
+            };
+            let mut candidate = candidate.clone();
+            candidate.insert("approvedRoots".into(), json!(roots));
+            candidate.insert("jobs".into(), json!([]));
+            candidate.insert("pending".into(), json!([]));
+            candidate.insert("outgoing".into(), Value::Null);
+            candidate.insert("heldQueue".into(), json!([]));
+            candidate.insert("lastSubmitAt".into(), json!(0));
+            let envelope = json!({
+                "schema": STATE_SCHEMA,
+                "project_id": project_id,
+                "revision": 1,
+                "updated_at": timestamp,
+                "state": candidate
+            });
+            crate::state::validate_state_v20(&project_id, &roots, &envelope)?;
+            // Validation proved the state is an object; take it as written.
+            envelope
+                .get("state")
+                .cloned()
+                .filter(Value::is_object)
+                .ok_or_else(|| ProjectError::new("invalid_project", "copy state is invalid"))?
+        }
+    };
     let state_envelope = json!({
         "schema": STATE_SCHEMA,
         "project_id": project_id,

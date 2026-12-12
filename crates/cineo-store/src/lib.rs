@@ -18,6 +18,7 @@ pub mod naming;
 pub mod project;
 pub mod references;
 pub mod roots;
+pub mod state;
 
 #[derive(Debug, Clone)]
 pub struct Config {

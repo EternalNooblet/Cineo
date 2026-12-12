@@ -4,6 +4,28 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.79.0] - 2026-12-12
+
+### Added
+
+- Project creation with `copy_state` (lane p5-prj): `POST /api/projects/create`
+  copies a full v2.0 shoot state into the new project. The copy keeps its
+  content — prompt, seed, keyframes, media audit, drafts — while the new
+  project owns its approved folders (taken from `copy_state.approvedRoots`,
+  each opened and required to be an existing, non-symlink directory), and its
+  `jobs`, `pending`, `heldQueue`, `outgoing` and `lastSubmitAt` are reset. The
+  whole copy is validated as the v2.0 renderer state; a copy that is not a full
+  allowlisted state is refused (`invalid_project`), never stored half-way.
+- Shoot-state validation (lane p5d): every `PUT /api/projects/state` is now
+  validated against the renderer's 33-field allowlist — the JSON tree bounds,
+  timestamps, queue / draft / parent / range / keyframe shapes, path-text
+  limits, the manifest's approved roots and the provider/target rules — and a
+  state written under another spelling of the manifest's folders is mirrored
+  into the manifest's own form, exactly as the reference stores it.
+- The project routes answer errors through the reference's public message
+  table: a known code keeps its code with the one public message, anything
+  else becomes `project_unavailable`.
+
 ## [0.78.0] - 2026-12-12
 
 ### Added

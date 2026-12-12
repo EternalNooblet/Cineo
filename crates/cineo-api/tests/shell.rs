@@ -6,6 +6,7 @@ use axum::http::{header, Request, StatusCode};
 use cineo_api::{build_app, AppState};
 use cineo_store::{Config, Layout};
 use http_body_util::BodyExt;
+use serde_json::json;
 use tower::ServiceExt;
 
 fn state(home: &std::path::Path) -> Arc<AppState> {
@@ -131,6 +132,21 @@ async fn project_recent_open_and_state_read_the_reference_files() {
     let project_dir = projects.path().join("Sample film");
     std::fs::create_dir_all(project_dir.join("state")).unwrap();
     let project_id = "prj_11111111111111111111111111111111";
+    // The renderer's 33-field state: a write is only accepted in full.
+    let full_state = |prompt: &str| {
+        serde_json::json!({
+            "mode": "text_to_video",
+            "aspectRatio": "", "durationText": "", "audio": true, "grounding": true,
+            "outputFolder": "", "filename": "", "prompt": prompt, "seed": "", "version": "",
+            "image": "", "video": "", "parent": null, "approvedRoots": [],
+            "mediaAudit": [], "musicTrack": "", "musicSelection": null,
+            "keyframes": [{"id": "k1", "source": "", "frame": 0, "fit": "original"}],
+            "jobs": [], "pending": [], "outgoing": null, "lastSubmitAt": 0, "sequence": 1,
+            "selectedProviderId": "comfyui-local", "selectedTargetId": "minimax-h3-t2v",
+            "heldQueue": [], "queueSchemaVersion": 2, "drafts": {},
+            "h3Prompt": "", "h3Duration": 5, "h3Seed": "", "h3Aspect": "", "h3Megapixels": ""
+        })
+    };
     std::fs::write(
         project_dir.join("project.json"),
         serde_json::json!({
@@ -152,7 +168,7 @@ async fn project_recent_open_and_state_read_the_reference_files() {
             "project_id": project_id,
             "revision": 2,
             "updated_at": "2026-01-01T00:00:00Z",
-            "state": {"mode": "text_to_video", "prompt": "hello"}
+            "state": full_state("hello")
         })
         .to_string(),
     )
@@ -315,7 +331,7 @@ async fn project_recent_open_and_state_read_the_reference_files() {
                     serde_json::json!({
                         "project_ref": {"project_id": project_id},
                         "expected_revision": 2,
-                        "state": {"mode": "text_to_video", "prompt": "written"}
+                        "state": full_state("written")
                     })
                     .to_string(),
                 ))
@@ -832,6 +848,135 @@ async fn create_project_writes_manifest_state_and_recents() {
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(value["projects"][0]["name"], "New film");
+}
+
+#[tokio::test]
+async fn create_project_copies_state_and_resets_the_queue() {
+    let home = tempfile::tempdir().unwrap();
+    let films = tempfile::tempdir().unwrap();
+    let mut config = Config::load(Some(home.path().to_path_buf()));
+    config.ensure_file().unwrap();
+    let folder = config.add_folder(films.path()).unwrap();
+    let layout = Layout::new(home.path());
+    layout.create().unwrap();
+    let mut state = AppState::new(config, layout);
+    state.testing = true;
+    state.web_dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/dist");
+    let state = Arc::new(state);
+    let bootstrap = state.auth.new_bootstrap();
+    let app = build_app(state);
+    let response = app
+        .clone()
+        .oneshot(
+            request("GET", &format!("/auth/bootstrap?token={bootstrap}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let films_path = std::fs::canonicalize(films.path()).unwrap();
+    let identity = json!({"providerId": "comfyui-local", "targetId": "minimax-h3-t2v"});
+    // A full v2.0 state with a busy queue: the copy keeps the content and the
+    // new project owns its roots, queues, outgoing job and submit marker.
+    // (The reference takes the new project's approved folders from
+    // `copy_state.approvedRoots` and overwrites the copied list with them.)
+    let copy_state = json!({
+        "mode": "text_to_video",
+        "aspectRatio": "16:9", "durationText": "5s", "audio": true, "grounding": true,
+        "outputFolder": "", "filename": "clip", "prompt": "copied prompt", "seed": "42",
+        "version": "v1", "image": "", "video": "", "parent": null,
+        "approvedRoots": [films_path.to_string_lossy()],
+        "mediaAudit": [{"at": "2026-01-01T00:00:00Z", "action": "added", "root": "/old/root"}],
+        "musicTrack": "", "musicSelection": {"start": 1, "end": 2},
+        "keyframes": [{"id": "k1", "source": "clip.mp4", "frame": 3, "fit": "fill"}],
+        "jobs": [identity], "pending": [identity], "outgoing": identity, "lastSubmitAt": 99,
+        "sequence": 4,
+        "selectedProviderId": "comfyui-local", "selectedTargetId": "minimax-h3-t2v",
+        "heldQueue": [identity], "queueSchemaVersion": 2, "drafts": {},
+        "h3Prompt": "", "h3Duration": 5, "h3Seed": "", "h3Aspect": "", "h3Megapixels": ""
+    });
+    let response = app
+        .clone()
+        .oneshot(
+            request("POST", "/api/projects/create")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "name": "Copied film",
+                        "folder_id": folder.id,
+                        "copy_state": copy_state
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(value.get("error").is_none(), "{value}");
+    assert_eq!(value["shoot"]["revision"], 1);
+    let copied = &value["shoot"]["state"];
+    assert_eq!(copied["prompt"], "copied prompt");
+    assert_eq!(copied["seed"], "42");
+    assert_eq!(copied["jobs"], json!([]));
+    assert_eq!(copied["pending"], json!([]));
+    assert_eq!(copied["heldQueue"], json!([]));
+    assert!(copied["outgoing"].is_null());
+    assert_eq!(copied["lastSubmitAt"], 0);
+    assert_eq!(copied["approvedRoots"], json!([films_path.to_string_lossy()]));
+    // The manifest approves the same folder; the stored state file matches.
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(films.path().join("Copied film/project.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        manifest["approved_roots"],
+        json!([films_path.to_string_lossy().to_string()])
+    );
+    let stored: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(films.path().join("Copied film/state/shoot.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(stored["state"]["prompt"], "copied prompt");
+    assert_eq!(stored["state"]["jobs"], json!([]));
+
+    // A copy that is not a full v2.0 state is refused, not stored half-way.
+    let response = app
+        .oneshot(
+            request("POST", "/api/projects/create")
+                .header(header::COOKIE, &cookie)
+                .header("x-cineo-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "name": "Bad copy",
+                        "folder_id": folder.id,
+                        "copy_state": {"mode": "text_to_video", "prompt": "partial"}
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["error"]["code"], "invalid_project");
+    assert_eq!(value["error"]["message"], "Project request is invalid");
+    assert!(!films.path().join("Bad copy/state/shoot.json").is_file());
 }
 
 #[tokio::test]

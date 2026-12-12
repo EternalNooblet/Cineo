@@ -1011,13 +1011,46 @@ async fn projects_create(
             "Create projects from the browser with a session",
         );
     }
-    if body.copy_state.is_some() {
-        return json_error(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "copy_state_unsupported",
-            "Copying project state is not ported yet",
-        );
-    }
+    // A copied project's state carries the folders to approve (the reference
+    // reads them from `copy_state.approvedRoots`); a Hermes-made project
+    // approves no folder, and creation here is the artist's alone anyway.
+    let copy_state = body.copy_state.as_ref();
+    let roots: Vec<String> = match copy_state.and_then(|copy| copy.get("approvedRoots")) {
+        None => Vec::new(),
+        Some(value) => {
+            let Some(array) = value.as_array() else {
+                return project_error("invalid_project", "Project request is invalid");
+            };
+            if array.len() > 64 {
+                return project_error("invalid_project", "Project request is invalid");
+            }
+            let mut roots = Vec::with_capacity(array.len());
+            for root in array {
+                let Some(text) = root.as_str() else {
+                    return project_error("invalid_project", "approved roots are invalid");
+                };
+                if text.chars().count() > 32_767 {
+                    return project_error("invalid_project", "approved roots are invalid");
+                }
+                // The reference's `_normalize_roots` opens every folder on the
+                // write path: it must exist, be a directory and be no symlink.
+                // A missing folder answers `project_not_found`, anything else
+                // `invalid_project`; both through the reference's public
+                // message table.
+                let path = Path::new(text);
+                match std::fs::symlink_metadata(path) {
+                    Ok(meta) if meta.is_symlink() => {
+                        return project_error("invalid_project", "Project request is invalid");
+                    }
+                    Ok(meta) if meta.is_dir() => {}
+                    Ok(_) => return project_error("invalid_project", "Project request is invalid"),
+                    Err(_) => return project_error("project_not_found", "Project not found"),
+                }
+                roots.push(text.to_string());
+            }
+            roots
+        }
+    };
     let config = Config::load(Some(state.layout.home.clone()));
     let target = if let Some(folder_id) = body.folder_id.filter(|value| !value.is_empty()) {
         let Some(folder) = config.folder_path(&folder_id) else {
@@ -1065,7 +1098,13 @@ async fn projects_create(
             &error.to_string(),
         );
     }
-    match cineo_store::project::create_project(&state.layout.home, &target, &body.name) {
+    match cineo_store::project::create_project_with_copy(
+        &state.layout.home,
+        &target,
+        &body.name,
+        &roots,
+        copy_state,
+    ) {
         Ok(project) => Json(json!({
             "project": {
                 "project_id": project.project_id,
@@ -1078,7 +1117,7 @@ async fn projects_create(
             }
         }))
         .into_response(),
-        Err(error) => project_error(&error.code, &error.message),
+        Err(error) => project_error_response(&error),
     }
 }
 
@@ -5268,7 +5307,7 @@ async fn projects_state_write(
             "state": project.state
         }))
         .into_response(),
-        Err(error) => project_error(&error.code, &error.message),
+        Err(error) => project_error_response(&error),
     }
 }
 
@@ -5961,6 +6000,42 @@ fn open_response(directory: &Path, expected_id: Option<&str>) -> Response {
 
 fn project_error(code: &str, message: &str) -> Response {
     Json(json!({"error": {"code": code, "message": message}})).into_response()
+}
+
+/// The reference's `_project_error_response`: a code the public table knows
+/// keeps its code and answers the one public message for it; any other code
+/// becomes `project_unavailable`, exactly as the reference falls back.
+fn project_error_response(error: &cineo_store::project::ProjectError) -> Response {
+    const MESSAGES: [(&str, &str); 12] = [
+        ("invalid_project", "Project request is invalid"),
+        ("project_not_found", "Project not found"),
+        ("project_folder_missing", "The chosen folder does not exist"),
+        (
+            "project_manifest_missing",
+            "The project folder no longer has its project file",
+        ),
+        (
+            "project_incomplete",
+            "This project was not finished being created.",
+        ),
+        ("project_exists", "Project already exists"),
+        ("project_not_empty", "Project directory must be empty"),
+        ("project_conflict", "Project changed since this revision"),
+        (
+            "project_scope_mismatch",
+            "Project belongs to a different context",
+        ),
+        ("project_unavailable", "Project is unavailable"),
+        ("project_io_failed", "Project could not be saved"),
+        (
+            "project_busy",
+            "Project is busy: another window or Hermes is saving it. Nothing was changed.",
+        ),
+    ];
+    match MESSAGES.iter().find(|(code, _)| *code == error.code) {
+        Some((code, message)) => project_error(code, message),
+        None => project_error("project_unavailable", "Project is unavailable"),
+    }
 }
 
 fn timeline_error(code: &str, message: &str) -> Response {
