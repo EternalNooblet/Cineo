@@ -91,7 +91,7 @@ fn confined(raw: &str, roots: &[String]) -> Result<PathBuf, ()> {
     }
 }
 
-fn footage_index_path(state: &AppState, project_id: &str) -> Result<PathBuf, String> {
+pub(crate) fn footage_index_path(state: &AppState, project_id: &str) -> Result<PathBuf, String> {
     let root = cineo_store::roots::state_root(&state.layout.home, "timeline-footage")
         .map_err(|_| "The footage index is unavailable.".to_string())?;
     Ok(cineo_media::footage::index_path(&root, project_id))

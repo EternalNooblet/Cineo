@@ -4,6 +4,35 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.76.0] - 2026-12-12
+
+### Added
+
+- Native timeline source resolution: `POST /api/projects/timeline/refs` and
+  `POST /api/projects/timeline/read` with `resolve: true` answer `sources`
+  from the Rust backend — takes (generation ledger, project takes and their
+  recipes), pictures, project footage, the Music-cache song fallback and the
+  music lane — with the reference's offline reasons, fact shapes, ordering and
+  `stream_url` projection.
+- Conformance coverage for resolution: a shared timeline with an unknown ref,
+  a take id no ledger holds, a song that resolves through the analysis-cache
+  fallback, a file ref nothing holds and a pinned music recording, compared
+  between the two homes, plus a Rust integration test for the same facts.
+
+### Removed
+
+- The Python proxy fallback: the `Proxy` type, the `CINEO_PYTHON_URL` setting,
+  the router-level proxy fallbacks and the media stream/thumb proxy branches.
+  The port is complete — all 252 contract paths answer natively — and
+  unregistered paths now answer the native 404 envelope.
+
+### Notes
+
+- The Rust binary is the backend on its own; the Python tree remains only as
+  the conformance reference and the packaged local service.
+- Conformance: 24 requests, 23 PASS, 1 known intentional diff
+  (`GET /api/capabilities` `$.features.sse`).
+
 ## [0.75.0] - 2026-12-01
 
 ### Added

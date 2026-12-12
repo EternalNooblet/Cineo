@@ -385,6 +385,161 @@ async fn loose_folders_and_folder_grants_round_trip() {
 }
 
 #[tokio::test]
+async fn timeline_resolve_reports_online_and_offline_sources() {
+    let home = tempfile::tempdir().unwrap();
+    let projects = tempfile::tempdir().unwrap();
+    let folder = projects.path().join("Resolve film");
+    std::fs::create_dir_all(&folder).unwrap();
+    let created =
+        cineo_store::project::create_project(home.path(), &folder, "Resolve film").unwrap();
+    let project_id = created.project_id.clone();
+
+    // The published picture job the cut names.
+    let picture_sha = "b".repeat(64);
+    let picture_job = format!("imgjob_{}", "c".repeat(32));
+    let media_root = home.path().join("plugin-data/cineo");
+    std::fs::create_dir_all(media_root.join("images")).unwrap();
+    std::fs::write(media_root.join("images").join(format!("{picture_sha}.png")), b"png")
+        .unwrap();
+    std::fs::write(
+        media_root.join("image-jobs.json"),
+        serde_json::json!({
+            "schema": "cineo.image-jobs/1",
+            "jobs": [{
+                "image_producer_job_id": picture_job,
+                "owner_scope": format!("film_owner:{project_id}"),
+                "operation_id": "op_1",
+                "source_sha256": picture_sha,
+                "picture_sha256": picture_sha,
+                "file_name": "frame.png",
+                "width": 640,
+                "height": 480,
+                "source_format": "png",
+                "bit_depth": 8,
+                "alpha": false,
+                "created_at": 0.0,
+                "target_id": "target_1"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // The pinned song's playback wav in the Music analysis cache.
+    let song_sha = "d".repeat(64);
+    let analysis = home.path().join("hermes/film-suite/analysis");
+    std::fs::create_dir_all(&analysis).unwrap();
+    std::fs::write(analysis.join(format!("{song_sha}.wav")), vec![7u8; 48]).unwrap();
+
+    let unknown_take = format!("studio:{}", "e".repeat(32));
+    let unknown_file = format!("file:{}", "f".repeat(64));
+    std::fs::write(
+        folder.join("state/timeline.json"),
+        serde_json::json!({
+            "schema": "studio.timeline/1",
+            "project_id": project_id,
+            "revision": 1,
+            "updated_at": "2026-01-01T00:00:00Z",
+            "label": "resolve",
+            "by": "artist",
+            "state": {
+                "active": "tl_1",
+                "timelines": [{
+                    "id": "tl_1",
+                    "tracks": [
+                        {"id": "V1", "items": [
+                            {"type": "clip", "id": "i1", "source": {"kind": "take", "ref": "mystery"}},
+                            {"type": "clip", "id": "i2", "source": {"kind": "take", "ref": unknown_take}},
+                            {"type": "clip", "id": "i3", "source": {"kind": "image", "ref": picture_job}},
+                            {"type": "clip", "id": "i4", "source": {"kind": "media", "ref": unknown_file}}
+                        ]},
+                        {"id": "w11", "kind": "music", "items": [], "music": {"track_sha256": song_sha}}
+                    ],
+                    "markers": [],
+                    "transitions": []
+                }]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let csrf = |builder: axum::http::request::Builder, body: serde_json::Value| {
+        builder
+            .header(header::COOKIE, cookie.clone())
+            .header("x-cineo-csrf", "1")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let response = app
+        .clone()
+        .oneshot(csrf(
+            request("POST", "/api/projects/timeline/refs"),
+            serde_json::json!({"project_ref": {"project_id": project_id}, "resolve": true}),
+        ))
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["revision"], 1);
+    assert_eq!(value["refs"].as_array().unwrap().len(), 4);
+    let sources = value["sources"].as_array().unwrap().clone();
+    assert_eq!(sources.len(), 5);
+    assert_eq!(
+        sources[0],
+        serde_json::json!({
+            "ref": "mystery", "kind": null, "status": "offline", "reason": "unknown_ref",
+            "media_info": null, "source_rate": null
+        })
+    );
+    assert_eq!(
+        sources[1],
+        serde_json::json!({
+            "ref": unknown_take, "kind": "take", "status": "offline", "reason": "not_found",
+            "media_info": null, "source_rate": null
+        })
+    );
+    assert_eq!(
+        sources[2],
+        serde_json::json!({
+            "ref": picture_job, "kind": "picture", "status": "online", "reason": null,
+            "source_rate": null,
+            "media_info": {"frames": null, "width": 640, "height": 480, "has_audio": false}
+        })
+    );
+    assert_eq!(
+        sources[3],
+        serde_json::json!({
+            "ref": unknown_file, "kind": "media", "status": "offline", "reason": "not_found",
+            "media_info": null, "source_rate": null
+        })
+    );
+    assert_eq!(sources[4]["ref"], song_sha);
+    assert_eq!(sources[4]["kind"], "music");
+    assert_eq!(sources[4]["status"], "online");
+    assert!(sources[4]["media_info"].is_null());
+    let stream_url = sources[4]["stream_url"].as_str().unwrap();
+    assert!(stream_url.starts_with("hermes-media://stream/"));
+    assert!(stream_url.ends_with(&format!("{song_sha}.wav")));
+
+    let response = app
+        .clone()
+        .oneshot(csrf(
+            request("POST", "/api/projects/timeline/read"),
+            serde_json::json!({"project_ref": {"project_id": project_id}, "resolve": true}),
+        ))
+        .await
+        .unwrap();
+    let value = json_body(response).await;
+    assert_eq!(value["exists"], true);
+    assert_eq!(value["revision"], 1);
+    assert_eq!(value["sources"], serde_json::json!(sources));
+}
+
+#[tokio::test]
 async fn timeline_revisions_route_lists_and_reads() {
     let home = tempfile::tempdir().unwrap();
     let projects = tempfile::tempdir().unwrap();

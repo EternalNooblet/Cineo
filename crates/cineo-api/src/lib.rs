@@ -24,7 +24,7 @@ use cineo_contracts::{
 };
 use cineo_domain::{now_rfc3339, ErrorBody, UPSTREAM_COMMIT, UPSTREAM_VERSION};
 use cineo_store::{atomic_write, Config, Layout};
-use futures_util::{stream, TryStreamExt};
+use futures_util::stream;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
@@ -100,6 +100,7 @@ mod subtitles;
 mod suite_bridge;
 mod timeline_export;
 mod timeline_refs;
+mod timeline_resolve;
 mod video_support;
 mod video_upscale;
 mod voice_runtime;
@@ -244,34 +245,10 @@ impl Default for Auth {
     }
 }
 
-#[derive(Clone)]
-pub struct Proxy {
-    pub base: String,
-    pub client: reqwest::Client,
-}
-
-impl Proxy {
-    pub fn new(base: &str) -> Result<Self, String> {
-        let url = Url::parse(base).map_err(|error| format!("invalid proxy URL: {error}"))?;
-        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-            return Err("proxy URL must be an http(s) origin".to_string());
-        }
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|error| format!("proxy client failed: {error}"))?;
-        Ok(Self {
-            base: base.trim_end_matches('/').to_string(),
-            client,
-        })
-    }
-}
-
 pub struct AppState {
     pub config: Config,
     pub layout: Layout,
     pub auth: Auth,
-    pub proxy: Option<Proxy>,
     pub web_dist: PathBuf,
     pub started: Instant,
     pub started_at: String,
@@ -283,7 +260,6 @@ impl AppState {
     pub fn new(config: Config, layout: Layout) -> Self {
         Self {
             web_dist: config.web_dist(),
-            proxy: config.proxy_url().and_then(|url| Proxy::new(&url).ok()),
             config,
             layout,
             auth: Auth::new(),
@@ -706,12 +682,12 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/voice/match", post(voice_match))
         .route("/voice/history/read", post(voice_history_read))
         .route("/voice/history/add", post(voice_history_add))
-        .fallback(any(proxy_handler));
+        .fallback(any(unregistered_route));
 
     let media = Router::new()
         .route("/stream", get(media_stream).head(media_stream))
         .route("/thumb", get(media_thumb))
-        .fallback(any(proxy_handler));
+        .fallback(any(unregistered_route));
 
     Router::new()
         .route("/auth/bootstrap", get(bootstrap))
@@ -2600,7 +2576,6 @@ pub(crate) async fn serve_file_named(
 
 async fn media_stream(
     State(state): State<Arc<AppState>>,
-    OriginalUri(uri): OriginalUri,
     Query(query): Query<MediaRefQuery>,
     request: Request,
 ) -> Response {
@@ -2645,9 +2620,6 @@ async fn media_stream(
             "That media reference is not available",
         );
     }
-    if state.proxy.is_some() {
-        return proxy_handler(State(state), OriginalUri(uri), request).await;
-    }
     json_error(
         StatusCode::NOT_FOUND,
         "media_not_found",
@@ -2657,9 +2629,7 @@ async fn media_stream(
 
 async fn media_thumb(
     State(state): State<Arc<AppState>>,
-    OriginalUri(uri): OriginalUri,
     Query(query): Query<MediaRefQuery>,
-    request: Request,
 ) -> Response {
     if valid_job_id(&query.reference) {
         return match cineo_media::thumbnail(&state.layout.home, &query.reference, 480, 82) {
@@ -2726,9 +2696,6 @@ async fn media_thumb(
                 "That thumbnail is not available",
             ),
         };
-    }
-    if state.proxy.is_some() {
-        return proxy_handler(State(state), OriginalUri(uri), request).await;
     }
     json_error(
         StatusCode::NOT_FOUND,
@@ -5265,6 +5232,8 @@ struct TimelineReadBody {
     project_ref: ProjectReferenceBody,
     #[serde(default, rename = "detail")]
     _detail: Option<String>,
+    #[serde(default)]
+    resolve: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -5316,7 +5285,30 @@ async fn projects_timeline_read(
         &reference.project_id,
         reference.directory.as_deref(),
     ) {
-        Ok(value) => Json(value).into_response(),
+        Ok(mut value) => {
+            if body.resolve && value.get("exists").and_then(Value::as_bool) == Some(true) {
+                let directory = match reference.directory.clone() {
+                    Some(directory) if !directory.trim().is_empty() => {
+                        std::path::PathBuf::from(directory)
+                    }
+                    _ => match cineo_store::project::find_recent(
+                        &state.layout.home,
+                        &reference.project_id,
+                    ) {
+                        Ok(directory) => directory,
+                        Err(error) => return project_error(&error.code, &error.message),
+                    },
+                };
+                let state_value = value.get("state").cloned().unwrap_or(Value::Null);
+                value["sources"] = json!(crate::timeline_resolve::sources(
+                    &state,
+                    &directory,
+                    &reference.project_id,
+                    &state_value
+                ));
+            }
+            Json(value).into_response()
+        }
         Err(error) => project_error(&error.code, &error.message),
     }
 }
@@ -6013,97 +6005,15 @@ pub(crate) fn valid_project_id(value: &str) -> bool {
         && value[4..].bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-pub(crate) async fn proxy_json_request(
-    state: &AppState,
-    path: &str,
-    body: &Value,
-) -> Option<Response> {
-    let proxy = state.proxy.as_ref()?;
-    let token = state.auth.token(&state.layout).ok()?;
-    let response = proxy
-        .client
-        .post(format!("{}/api{path}", proxy.base))
-        .bearer_auth(token)
-        .json(body)
-        .send()
-        .await
-        .ok()?;
-    let status = StatusCode::from_u16(response.status().as_u16()).ok()?;
-    let bytes = response.bytes().await.ok()?;
-    Some((status, [(CONTENT_TYPE, "application/json")], bytes).into_response())
-}
-
-async fn proxy_handler(
-    State(state): State<Arc<AppState>>,
-    OriginalUri(uri): OriginalUri,
-    request: Request,
-) -> Response {
-    let Some(proxy) = &state.proxy else {
-        return json_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "python_proxy_unavailable",
-            "This route has not been ported to Rust yet. Set CINEO_PYTHON_URL during the transition.",
-        );
-    };
-    let target = format!("{}{}", proxy.base, uri);
-    let (parts, body) = request.into_parts();
-    let method = match reqwest::Method::from_bytes(parts.method.as_str().as_bytes()) {
-        Ok(method) => method,
-        Err(_) => {
-            return json_error(
-                StatusCode::BAD_REQUEST,
-                "invalid_method",
-                "Unsupported request method",
-            )
-        }
-    };
-    let mut headers = HeaderMap::new();
-    for (name, value) in &parts.headers {
-        if hop_by_hop(name.as_str()) || name == HOST || name == axum::http::header::AUTHORIZATION {
-            continue;
-        }
-        headers.append(name.clone(), value.clone());
-    }
-    // During the transition the Python sidecar trusts the same service token.
-    // Replace the browser cookie with the bearer the sidecar accepts.
-    if let Ok(token) = state.auth.token(&state.layout) {
-        if let Ok(value) = HeaderValue::from_str(&format!("Bearer {token}")) {
-            headers.insert(axum::http::header::AUTHORIZATION, value);
-        }
-    }
-    let body_stream = body
-        .into_data_stream()
-        .map_err(|error| std::io::Error::other(error.to_string()));
-    let body = reqwest::Body::wrap_stream(body_stream);
-    let response = match proxy
-        .client
-        .request(method, &target)
-        .headers(headers)
-        .body(body)
-        .send()
-        .await
-    {
-        Ok(response) => response,
-        Err(error) => {
-            tracing::warn!(%target, %error, "python proxy request failed");
-            return json_error(
-                StatusCode::BAD_GATEWAY,
-                "python_proxy_failed",
-                "The Python sidecar did not answer",
-            );
-        }
-    };
-    let status =
-        StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    let mut headers = HeaderMap::new();
-    for (name, value) in response.headers() {
-        if hop_by_hop(name.as_str()) {
-            continue;
-        }
-        headers.append(name.clone(), value.clone());
-    }
-    let body = Body::from_stream(response.bytes_stream());
-    (status, headers, body).into_response()
+/// Every `/api` and `/media` path no route claims: the port is complete, so
+/// an unregistered path answers a plain native 404, never a sidecar hop.
+async fn unregistered_route(OriginalUri(uri): OriginalUri) -> Response {
+    tracing::debug!(%uri, "no route matches this request");
+    json_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        "No route matches this request",
+    )
 }
 
 async fn static_handler(
@@ -6318,20 +6228,6 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
 
 pub(crate) fn json_error(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(ErrorBody::new(code, message))).into_response()
-}
-
-fn hop_by_hop(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "connection"
-            | "keep-alive"
-            | "proxy-authenticate"
-            | "proxy-authorization"
-            | "te"
-            | "trailer"
-            | "transfer-encoding"
-            | "upgrade"
-    )
 }
 
 async fn comfy_status(state: &AppState) -> Value {

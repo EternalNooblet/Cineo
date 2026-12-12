@@ -179,12 +179,6 @@ impl Config {
             .or_else(|| self.setting("comfy_root").map(PathBuf::from))
     }
 
-    pub fn proxy_url(&self) -> Option<String> {
-        std::env::var("CINEO_PYTHON_URL")
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-    }
-
     pub fn web_dist(&self) -> PathBuf {
         std::env::var_os("CINEO_WEB_DIST")
             .map(PathBuf::from)

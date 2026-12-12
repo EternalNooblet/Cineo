@@ -46,6 +46,7 @@ STARTER_PATHS = {
     "/api/projects/references/read",
     "/api/projects/shot-plan/read",
     "/api/projects/timeline/read",
+    "/api/projects/timeline/refs",
 }
 
 # The fixture-dependent cases are named because their paths repeat (unknown
@@ -60,6 +61,8 @@ STARTER_CASES = {
     ("POST", "/api/projects/references/read", "projects/references/read"),
     ("POST", "/api/projects/shot-plan/read", "projects/shot-plan/read"),
     ("POST", "/api/projects/timeline/read", "projects/timeline/read"),
+    ("POST", "/api/projects/timeline/refs", "projects/timeline/refs (resolve)"),
+    ("POST", "/api/projects/timeline/read", "projects/timeline/read (resolve)"),
 }
 
 

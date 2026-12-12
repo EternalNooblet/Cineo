@@ -1,21 +1,24 @@
 # Rust port plan
 
 Status: Phase 0, Phase 1 and the project lifecycle slice are implemented in
-Cineo 0.75.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
+Cineo 0.76.0. The Rust shell serves the web app, auth, health, SSE, capabilities,
 runtime, approved folders, project create/open/state, recent projects, timeline
 reads/writes/apply, script reads/writes/revisions and scene operations, sample
 project copy, picture import, the image/take media feed, media marks, media
 streaming, shot-plan and elements read/write, and previz read/block/write/
 camera/figure/review, previz guide clips, the image/video/audio job list,
 ComfyUI submit/poll/cancel and ready-output publication for local H3
-workflows, and a generic ComfyUI manifest compiler. Unported routes proxy to
-the Python reference through `CINEO_PYTHON_URL`. Missing-output reconciliation,
+workflows, and a generic ComfyUI manifest compiler. The Python proxy is gone:
+every one of the 252 contract paths answers natively, timeline source
+resolution (`refs`/`read` with `resolve:true`) is ported, and an unregistered
+path answers the native 404 envelope. Missing-output reconciliation,
 image-producer submit/status, picture collection, image edits read/write,
 project references, job dismissal, GPU/Wan reads, voice document routes, the
-suite bridge, project naming/rename/metadata, timeline revisions and the
-generation catalog are ported; media uploads/probes, image edit jobs, compose,
-mask, upscale, preview, other generation providers, Deliver/refusal jobs, MCP
-transport and audio/music still proxy.
+suite bridge, project naming/rename/metadata, timeline revisions, the
+generation catalog, media uploads/probes, image edit jobs, compose, mask,
+upscale, preview, Deliver/refusal jobs and the MCP transport are all ported;
+the remaining known gaps below are engine-up behaviors (live ComfyUI, librosa)
+outside the conformance surface, not proxy dependencies.
 
 ## Resume checkpoint — 2026-12-01
 
@@ -31,10 +34,11 @@ cargo test --workspace
 .venv/bin/python -m pytest tests -q
 ```
 
-Current baseline: 107 Rust tests (1 ignored ffmpeg integration) and 44 Python
-tests pass. 108 route paths are registered before the proxy fallback; 145 of the
-252 contract entries still proxy or are handled by the static/login fallback. The Rust routes are registered before the Python proxy fallback;
-unported paths still proxy through `CINEO_PYTHON_URL`.
+Current baseline: the full Rust test workspace and the Python test suite pass,
+and the conformance runner reports every request PASS except the one known
+intentional capability difference (`GET /api/capabilities` `$.features.sse`).
+All 252 contract paths answer natively; unregistered paths answer the native
+404 envelope. The proxy fallback and `CINEO_PYTHON_URL` are removed.
 
 Implemented slices:
 
@@ -92,7 +96,11 @@ Ordered next work:
 1. Close the remaining engine-up and conformance gaps: script derived shape
    and timeline summary detail, image-ledger transitions, edit box/LaMa,
    preview hub and timeline stems/subtitles.
-2. Remove the Python proxy and the Python dependency once conformance passes.
+2. ~~Remove the Python proxy and the Python dependency once conformance
+   passes.~~ Done in 0.76.0: the proxy fallback, the `CINEO_PYTHON_URL`
+   setting and the media-stream/thumb proxy branches are removed; timeline
+   source resolution is native. The Python tree stays only as the conformance
+   reference and the packaged local service.
 
 Route surface: 246 of 252 contract entries are registered natively. The
 remaining four (`/`, `/login`, `/login/`, `/media/stream`) are served by the
@@ -110,11 +118,11 @@ Known gaps in shipped slices:
   lock; the SSE `jobs.changed` event is not emitted.
 - Suite bridge validation covers the suite snapshot/action/ack tables; the
   image and music bridges are not ported.
-- Media probe/frame helpers exist but their HTTP routes and approved-root
-  resolution still proxy; ffmpeg probes run without the Python timeouts and
-  child-environment allowlist.
-- Timeline refs with `resolve:true`, full timeline algebra and media
-  probes/uploads remain partial.
+- Media probe/frame helpers exist and their HTTP routes are ported; ffmpeg
+  probes run without the Python timeouts and child-environment allowlist.
+- Timeline refs with `resolve:true` and timeline reads with `resolve:true`
+  resolve natively (takes, pictures, footage, the song fallback and the
+  music lane); full timeline algebra and media uploads remain partial.
 - Scene take resolution and recipe stamping lack the private-operation receipt
   fallback; model readiness does not compile workflow graphs; scene camera
   needs `camera_flow.py`.
@@ -808,10 +816,13 @@ the same validation behavior.
 Keep route-specific errors. A global `IntoResponse` that flattens all errors into
 one shape will break the UI and agents.
 
-### 10.4 Proxy fallback
+### 10.4 Proxy fallback (removed in 0.76.0)
 
-The Rust server proxies unimplemented routes to a Python process on an internal
-loopback port.
+The Rust server once proxied unimplemented routes to a Python process on an
+internal loopback port (`CINEO_PYTHON_URL`). With the port complete, every
+contract path answers natively and unregistered paths answer the native 404
+envelope; the proxy, the `Proxy` type and the media-stream/thumb proxy branches
+are removed. The rules below are kept for the record.
 
 Rules:
 

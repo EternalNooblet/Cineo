@@ -19,7 +19,7 @@ pub struct TimelineRefsBody {
     resolve: bool,
 }
 
-fn refs_of(state: &Value) -> Vec<Value> {
+pub(crate) fn refs_of(state: &Value) -> Vec<Value> {
     let mut order: Vec<String> = Vec::new();
     let mut entries: HashMap<String, Map<String, Value>> = HashMap::new();
     let Some(timelines) = state.get("timelines").and_then(Value::as_array) else {
@@ -88,24 +88,16 @@ pub async fn refs(
     if !valid_project_id(&body.project_ref.project_id) {
         return timeline_error("invalid_timeline", "The project identity is invalid");
     }
-    if body.resolve {
-        let payload = json!({
-            "project_ref": {
-                "project_id": body.project_ref.project_id,
-                "directory": body.project_ref.directory
-            },
-            "resolve": true
-        });
-        if let Some(response) =
-            crate::proxy_json_request(&state, "/projects/timeline/refs", &payload).await
-        {
-            return response;
-        }
-        return timeline_error(
-            "timeline_unavailable",
-            "Source resolution needs the Python sidecar",
-        );
-    }
+    let directory = match body.project_ref.directory.clone() {
+        Some(directory) if !directory.trim().is_empty() => std::path::PathBuf::from(directory),
+        _ => match cineo_store::project::find_recent(
+            &state.layout.home,
+            &body.project_ref.project_id,
+        ) {
+            Ok(directory) => directory,
+            Err(error) => return timeline_error(&error.code, &error.message),
+        },
+    };
     match cineo_store::project::read_timeline(
         &state.layout.home,
         &body.project_ref.project_id,
@@ -113,11 +105,19 @@ pub async fn refs(
     ) {
         Ok(timeline) => {
             let state_value = timeline.get("state").cloned().unwrap_or(Value::Null);
-            Json(json!({
+            let mut payload = json!({
                 "revision": timeline.get("revision").and_then(Value::as_u64).unwrap_or(0),
                 "refs": refs_of(&state_value)
-            }))
-            .into_response()
+            });
+            if body.resolve {
+                payload["sources"] = json!(crate::timeline_resolve::sources(
+                    &state,
+                    &directory,
+                    &body.project_ref.project_id,
+                    &state_value
+                ));
+            }
+            Json(payload).into_response()
         }
         Err(error) => timeline_error(&error.code, &error.message),
     }

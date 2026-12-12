@@ -54,6 +54,14 @@ FIXTURE_PROJECT_NAME = "Conformance film"
 FIXTURE_PICTURE_NAME = "conformance-fixture.png"
 FIXTURE_PICTURE_SIZE = 32
 
+# The shared timeline's refs: an unknown ref, a take id neither ledger holds,
+# a song the Music cache holds a playback WAV for, a file ref nothing holds,
+# and the music lane's pinned recording.
+FIXTURE_SONG_SHA = hashlib.sha256(b"conformance song").hexdigest()
+FIXTURE_MUSIC_SHA = hashlib.sha256(b"conformance music").hexdigest()
+FIXTURE_MISSING_SHA = hashlib.sha256(b"conformance missing").hexdigest()
+FIXTURE_UNKNOWN_TAKE = "studio:" + "e" * 32
+
 # Keys whose value is a fact about the process, not about the contract.
 VOLATILE_KEYS = {
     "pid",
@@ -377,6 +385,91 @@ def python_request(client: Any, token: str, case: Case) -> tuple[int, Any]:
         return response.status_code, {"__non_json__": response.text}
 
 
+def analysis_dir_for(home: Path) -> Path:
+    """The Music analysis-cache directory one home reads (its existing id root,
+    or ``film-suite`` when the home holds neither, mirroring ``id_root_at``)."""
+    parent = home / "hermes"
+    legacy = parent / "flux3-console"
+    current = parent / "film-suite"
+    return (legacy if legacy.is_dir() else current) / "analysis"
+
+
+def fixture_timeline_state(project_id: str) -> dict[str, Any]:
+    """A complete, valid timeline state over the shared refs: two unknown take
+    clips (an unknown ref and a take id neither ledger holds), a song clip that
+    resolves through the Music-cache fallback, a file ref nothing holds, and a
+    music lane pinned to the second seeded recording."""
+
+    def clip(ident: str, kind: str, ref: str) -> dict[str, Any]:
+        return {
+            "id": ident,
+            "type": "clip",
+            "duration_frames": 48,
+            "source": {"kind": kind, "ref": ref},
+            "source_in_frame": 0,
+            "source_rate": {"num": 24, "den": 1},
+            "media_info": {"frames": 1000, "width": 1920, "height": 1080, "has_audio": True},
+            "audio": "off",
+            "enabled": True,
+            "label": "",
+            "note": "",
+            "anchors": {"in": None, "out": None},
+        }
+
+    return {
+        "active": "tl_1",
+        "timelines": [
+            {
+                "id": "tl_1",
+                "name": "Cut 1",
+                "rate": {"num": 24, "den": 1},
+                "format": {"width": 1280, "height": 704, "fit": "fit"},
+                "start_tc_frame": 86400,
+                "tracks": [
+                    {
+                        "id": "V1",
+                        "kind": "video",
+                        "role": "storyline",
+                        "enabled": True,
+                        "locked": False,
+                        "items": [
+                            clip("c1", "take", "mystery"),
+                            clip("c2", "take", FIXTURE_UNKNOWN_TAKE),
+                            clip("c3", "media", f"file:{FIXTURE_SONG_SHA}"),
+                            clip("c4", "media", f"file:{FIXTURE_MISSING_SHA}"),
+                        ],
+                    },
+                    {
+                        "id": "V2",
+                        "kind": "video",
+                        "role": "overlay",
+                        "enabled": True,
+                        "locked": False,
+                        "items": [],
+                    },
+                    {
+                        "id": "M1",
+                        "kind": "music",
+                        "enabled": True,
+                        "locked": False,
+                        "music": {
+                            "track_sha256": FIXTURE_MUSIC_SHA,
+                            "map_id": FIXTURE_MUSIC_SHA,
+                            "record_start_frame": 0,
+                            "source_in_frame": 0,
+                            "duration_frames": 48,
+                            "gain_db": 0,
+                        },
+                    },
+                ],
+                "transitions": [],
+                "markers": [],
+            }
+        ],
+        "slots": [],
+    }
+
+
 def prepare_fixture(harness: Harness) -> Fixture:
     """Create one project and import one picture into both homes.
 
@@ -468,6 +561,32 @@ def prepare_fixture(harness: Harness) -> Fixture:
                 f"{short(imported.get('alpha'))}"
             )
         jobs[side] = job_id
+
+    # The shared timeline and the two pinned songs: both homes resolve the
+    # same refs -- offline reasons, the song fallback and the Music-cache
+    # lane -- over the same project directory and the same analysis-cache
+    # files.  The timeline is written straight to disk (no write route), so
+    # both sides read the identical envelope.
+    envelope = {
+        "schema": "studio.timeline/1",
+        "project_id": project_id,
+        "revision": 1,
+        "updated_at": "2026-01-01T00:00:00Z",
+        "label": "conformance",
+        "by": "artist",
+        "state": fixture_timeline_state(project_id),
+    }
+    state_dir = project_dir / "state"
+    state_dir.mkdir(exist_ok=True)
+    (state_dir / "timeline.json").write_text(
+        json.dumps(envelope, ensure_ascii=False), encoding="utf-8"
+    )
+    tone = (harness.shared_fixture / "tone.wav").read_bytes()
+    for home in (harness.rust_home, harness.python_home):
+        analysis = analysis_dir_for(home)
+        analysis.mkdir(parents=True, exist_ok=True)
+        for sha in (FIXTURE_SONG_SHA, FIXTURE_MUSIC_SHA):
+            (analysis / f"{sha}.wav").write_bytes(tone)
 
     return Fixture(
         project_dir=project_dir,
@@ -626,6 +745,22 @@ def make_fixture_cases(fixture: Fixture) -> list[Case]:
             "/api/projects/timeline/read",
             {"project_ref": project_ref, "detail": "full"},
         ),
+        # The shared timeline resolves natively in both homes: unknown refs and
+        # missing takes/footage answer their offline reasons, the song ref
+        # resolves through the Music-cache fallback, and the music lane's
+        # pinned recording resolves online with its stream URL.
+        Case(
+            "projects/timeline/refs (resolve)",
+            "POST",
+            "/api/projects/timeline/refs",
+            {"project_ref": project_ref, "resolve": True},
+        ),
+        Case(
+            "projects/timeline/read (resolve)",
+            "POST",
+            "/api/projects/timeline/read",
+            {"project_ref": project_ref, "resolve": True},
+        ),
     ]
 
 
@@ -696,6 +831,13 @@ def start_harness(binary: Path) -> Harness:
             (str(python_home), "<HOME>"),
             (str(rust_home.resolve()), "<HOME>"),
             (str(python_home.resolve()), "<HOME>"),
+            # The timeline resolver percent-encodes its stream URLs (the shell's
+            # quote safe set replaces the default "/"), so the home path also
+            # appears separator-encoded inside stream_url values.
+            (str(rust_home).replace("/", "%2F"), "<HOME>"),
+            (str(python_home).replace("/", "%2F"), "<HOME>"),
+            (str(rust_home.resolve()).replace("/", "%2F"), "<HOME>"),
+            (str(python_home.resolve()).replace("/", "%2F"), "<HOME>"),
             (str(shared_fixture), "<FIXTURE>"),
             (str(shared_fixture.resolve()), "<FIXTURE>"),
             (str(temp_root), "<TMP>"),
