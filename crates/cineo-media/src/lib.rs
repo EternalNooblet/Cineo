@@ -7,6 +7,7 @@ pub mod footage;
 mod ledger;
 pub mod marks;
 pub mod mask;
+pub mod paste;
 pub mod peaks;
 pub mod probe;
 pub mod sky;

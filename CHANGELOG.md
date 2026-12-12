@@ -4,6 +4,29 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.82.0] - 2026-12-12
+
+### Added
+
+- The paste-back lane for AI image edits (w24-edit): `stitch` pastes the
+  model output back into the picture ONLY inside the soft mask, matching the
+  reference's `image_edit_service.stitch` / `sky_replace` exactly — area
+  edits join the matched output in the gradient domain through the membrane
+  (`_laplace_fill`, seam-aware), Restyle registers the output on the kept
+  area (block-shift phase correlation, mean move undone) and decontaminates
+  its edge, and a Restyle with Sky settings runs the full Sky Replacement
+  composite (v1 and the haze/water v2: clean-plate mirror fill, grain match,
+  subject colour, horizon-aware sky synthesis, rim/slot refinement, haze and
+  water overlays). `paste_for` selects the seam/matte/sky route per
+  operation exactly like the reference's contract; the result route's proof
+  carries the Sky proof when the `_sky_stitch` path ran. The numerical core
+  lives in `cineo-media::paste` and reproduces the reference's scipy/numpy
+  conventions (EDT with verified tie-breaks, scipy `median_filter` nearest
+  border mode, `gaussian_filter` truncate/radius, pairwise summation order,
+  numpy-linear percentile). Verified byte-for-byte against the Python
+  implementation on eleven synthetic cases via the gated cross-check test
+  `paste_cross` (CINEO_PASTE_CHECK_DIR) plus a comparison script.
+
 ## [0.81.0] - 2026-12-12
 
 ### Added

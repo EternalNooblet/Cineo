@@ -518,11 +518,11 @@ pub fn outpaint_canvas(source_png: &[u8], margins: [i64; 4]) -> Result<Outpaint,
     })
 }
 
-fn unmasked_hash(source: &RgbImage, mask: &GrayImage) -> String {
+fn unmasked_hash(plane: &[u8], mask: &[u8]) -> String {
     let mut hasher = Sha256::new();
-    for (pixel, alpha) in source.pixels().zip(mask.pixels()) {
-        if alpha[0] == 0 {
-            hasher.update(pixel.0);
+    for index in 0..mask.len() {
+        if mask[index] == 0 {
+            hasher.update(&plane[index * 3..index * 3 + 3]);
         }
     }
     hex::encode(hasher.finalize())
@@ -590,7 +590,8 @@ fn color_match(piece: &mut RgbImage, reference: &RgbImage, mask: &GrayImage) {
             let value = (f64::from(pixel[channel]) - piece_mean[channel])
                 * (reference_std[channel] / piece_std[channel])
                 + reference_mean[channel];
-            pixel[channel] = value.round().clamp(0.0, 255.0) as u8;
+            // np.rint: ties to even
+            pixel[channel] = value.round_ties_even().clamp(0.0, 255.0) as u8;
         }
     }
 }
@@ -604,10 +605,31 @@ pub struct Stitched {
     pub changed_outside_mask: u64,
     pub changed_pixels: u64,
     pub changed_bbox: Option<[u32; 4]>,
+    // The reference's stitch result carries `color_matched`, `seam` and
+    // `registered`; the result route surfaces neither (its `proof` omits them,
+    // as in the reference), but the cross-check test reads all three to write
+    // the facts it compares against.
+    #[allow(dead_code)]
+    pub color_matched: bool,
     pub grow_px: u32,
+    #[allow(dead_code)]
+    pub seam: Option<&'static str>,
     pub latent_mask: bool,
+    /// Restyle through its matte: the model's mean move `[dx, dy]` undone, or
+    /// `None` when there was too little kept detail to measure it.
+    #[allow(dead_code)]
+    pub registered: Option<[i64; 2]>,
+    /// The Sky Replacement proof (the recorded settings merged with the
+    /// composite's facts), present only for a Restyle with Sky settings.
+    pub sky: Option<Value>,
 }
 
+/// Paste the model output back ONLY inside the soft mask. `seam` (area edits)
+/// joins the matched output in the gradient domain (the membrane); `matte`
+/// (Restyle) registers the output on the kept area and decontaminates its edge
+/// band; `sky` (Restyle with Sky settings) composites the whole picture like
+/// Photoshop's Sky Replacement with exactly those settings. The flags come
+/// from `paste_for` on the recorded intent, exactly as in the reference.
 #[allow(clippy::too_many_arguments)]
 pub fn stitch(
     source_png: &[u8],
@@ -616,7 +638,10 @@ pub fn stitch(
     crop: [i64; 4],
     color_match_output: bool,
     neutral: Option<&str>,
+    seam: bool,
+    matte: bool,
     latent: Option<&Value>,
+    sky: Option<&Value>,
 ) -> Result<Stitched, EditServiceError> {
     let source = decode_picture(source_png)?;
     let (width, height) = source.dimensions();
@@ -663,8 +688,122 @@ pub fn stitch(
         crop[3] as u32,
     )
     .to_image();
+    let (piece_w, piece_h) = (piece.width() as usize, piece.height() as usize);
+    let source_crop: Vec<u8> = piece.pixels().flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let region_plane: Vec<u8> = region.pixels().map(|p| p[0]).collect();
+    let mut registered: Option<[i64; 2]> = None;
+    let mut piece_plane: Vec<u8> = output.pixels().flat_map(|p| [p[0], p[1], p[2]]).collect();
+    // w24-edit: Restyle through its matte — registered on the kept area, its
+    // edge band decontaminated (skipped when Sky composites the whole picture)
+    if matte {
+        let keep: Vec<bool> = region_plane.iter().map(|value| *value == 0).collect();
+        let (moved, reg) = cineo_media::paste::register_output(
+            &source_crop,
+            &piece_plane,
+            piece_w,
+            piece_h,
+            &keep,
+        );
+        registered = reg;
+        piece_plane = if sky.is_none() {
+            cineo_media::paste::decontaminate(&moved, &region_plane, piece_w, piece_h)
+        } else {
+            moved
+        };
+    }
+    // w24-edit2: Sky Replacement — the whole picture composited with the
+    // recorded settings; the patch is the whole picture (alpha 255 where
+    // anything changed), so the layer shows exactly this composite
+    if let Some(sky) = sky {
+        let source_plane: Vec<u8> = source.pixels().flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let mask_plane: Vec<u8> = mask.pixels().map(|p| p[0]).collect();
+        let sky_stitch = cineo_media::paste::sky_stitch(
+            &source_plane,
+            &mask_plane,
+            &piece_plane,
+            width as usize,
+            height as usize,
+            crop,
+            sky,
+        );
+        let comp = &sky_stitch.composite;
+        let mut changed = vec![false; (width * height) as usize];
+        let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+        let mut changed_pixels = 0u64;
+        let mut changed_outside_mask = 0u64;
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                let index = y * width as usize + x;
+                if (0..3).any(|channel| comp[index * 3 + channel] != source_plane[index * 3 + channel])
+                {
+                    changed[index] = true;
+                    changed_pixels += 1;
+                    if mask_plane[index] == 0 {
+                        changed_outside_mask += 1;
+                    }
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x + 1);
+                    y1 = y1.max(y + 1);
+                }
+            }
+        }
+        let changed_bbox =
+            (x0 != usize::MAX).then(|| [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32]);
+        let mut composite = RgbImage::new(width, height);
+        #[allow(clippy::chunks_exact_to_as_chunks)] // MSRV: as_chunks is newer than the workspace's rust-version
+        composite
+            .pixels_mut()
+            .zip(comp.chunks_exact(3))
+            .for_each(|(pixel, channels)| {
+                pixel[0] = channels[0];
+                pixel[1] = channels[1];
+                pixel[2] = channels[2];
+            });
+        let patch = RgbaImage::from_fn(width, height, |x, y| {
+            let index = (y * width + x) as usize;
+            let alpha = if changed[index] { 255 } else { 0 };
+            Rgba([
+                comp[index * 3],
+                comp[index * 3 + 1],
+                comp[index * 3 + 2],
+                alpha,
+            ])
+        });
+        return Ok(Stitched {
+            patch_png: encode_png(&DynamicImageRef::Rgba(&patch))?,
+            composite_png: encode_png(&DynamicImageRef::Rgb(&composite))?,
+            model_output_size,
+            unmasked_sha256_before: unmasked_hash(&source_plane, &mask_plane),
+            unmasked_sha256_after: unmasked_hash(comp, &mask_plane),
+            changed_outside_mask,
+            changed_pixels,
+            changed_bbox,
+            color_matched: false,
+            grow_px: 0,
+            seam: None,
+            latent_mask: false,
+            registered,
+            sky: Some(Value::Object(sky_stitch.sky)),
+        });
+    }
     if color_match_output {
         color_match(&mut output, &piece, &region);
+        piece_plane = output.pixels().flat_map(|p| [p[0], p[1], p[2]]).collect();
+    }
+    // owner decision 11: the area edit is joined in the gradient domain — the
+    // membrane correction, added in float32 and rounded ties-even (np.rint)
+    let mut joined = None;
+    if seam {
+        if let Some(correction) =
+            cineo_media::paste::membrane(&source_crop, &piece_plane, &region_plane, piece_w, piece_h)
+        {
+            for index in 0..piece_plane.len() {
+                let value = f32::from(piece_plane[index]) + correction[index];
+                piece_plane[index] = value.round_ties_even().clamp(0.0, 255.0) as u8;
+            }
+            joined = Some("membrane");
+        }
     }
     let mut composite = source.clone();
     for y in 0..piece.height() {
@@ -674,9 +813,9 @@ pub fn stitch(
                 continue;
             }
             let target = composite.get_pixel_mut(crop[0] as u32 + x, crop[1] as u32 + y);
-            let output_pixel = output.get_pixel(x, y);
+            let piece_index = (y as usize * piece_w + x as usize) * 3;
             for channel in 0..3 {
-                let value = (u32::from(output_pixel[channel]) * alpha
+                let value = (u32::from(piece_plane[piece_index + channel]) * alpha
                     + u32::from(target[channel]) * (255 - alpha)
                     + 127)
                     / 255;
@@ -691,10 +830,10 @@ pub fn stitch(
     for y in 0..piece.height() {
         for x in 0..piece.width() {
             let target = patch.get_pixel_mut(crop[0] as u32 + x, crop[1] as u32 + y);
-            let pixel = output.get_pixel(x, y);
-            target[0] = pixel[0];
-            target[1] = pixel[1];
-            target[2] = pixel[2];
+            let piece_index = (y as usize * piece_w + x as usize) * 3;
+            target[0] = piece_plane[piece_index];
+            target[1] = piece_plane[piece_index + 1];
+            target[2] = piece_plane[piece_index + 2];
         }
     }
     let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
@@ -717,16 +856,129 @@ pub fn stitch(
         }
     }
     let changed_bbox = (x0 != u32::MAX).then(|| [x0, y0, x1 - x0, y1 - y0]);
+    let source_plane: Vec<u8> = source.pixels().flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let mask_plane: Vec<u8> = mask.pixels().map(|p| p[0]).collect();
+    let composite_plane: Vec<u8> = composite.pixels().flat_map(|p| [p[0], p[1], p[2]]).collect();
     Ok(Stitched {
         patch_png: encode_png(&DynamicImageRef::Rgba(&patch))?,
         composite_png: encode_png(&DynamicImageRef::Rgb(&composite))?,
         model_output_size,
-        unmasked_sha256_before: unmasked_hash(&source, &mask),
-        unmasked_sha256_after: unmasked_hash(&composite, &mask),
+        unmasked_sha256_before: unmasked_hash(&source_plane, &mask_plane),
+        unmasked_sha256_after: unmasked_hash(&composite_plane, &mask_plane),
         changed_outside_mask,
         changed_pixels,
         changed_bbox,
+        color_matched: color_match_output,
         grow_px: grow,
+        seam: joined,
         latent_mask: latent.is_some(),
+        registered,
+        sky: None,
     })
+}
+
+#[cfg(test)]
+mod paste_cross {
+    //! Edit-lane numerical cross-check against the Python reference. Set
+    //! `CINEO_PASTE_CHECK_DIR` (e.g. `/tmp/opencode/paste_check`) and run
+    //! `cargo test -p cineo-api --lib paste_cross`; the test writes the Rust
+    //! side of every staged case into `<dir>/rust_out` and
+    //! `/tmp/opencode/paste_compare.py` checks the two sides agree. Without
+    //! the variable the test is a no-op (the cases are synthetic).
+
+    use std::path::Path;
+
+    use serde_json::{json, Value};
+
+    use super::stitch;
+
+    #[test]
+    fn reference_stitch_cross_check() {
+        let dir = match std::env::var("CINEO_PASTE_CHECK_DIR") {
+            Ok(dir) => dir,
+            Err(_) => return,
+        };
+        let cases = Path::new(&dir).join("cases");
+        let out = Path::new(&dir).join("rust_out");
+        std::fs::create_dir_all(&out).expect("rust_out directory");
+        let mut stems: Vec<String> = std::fs::read_dir(&cases)
+            .expect("cases directory")
+            .filter_map(|entry| {
+                let path = entry.ok()?.path();
+                let name = path.file_name()?.to_str()?.to_string();
+                name.strip_suffix(".meta.json").map(str::to_string)
+            })
+            .collect();
+        stems.sort();
+        assert!(!stems.is_empty(), "no staged cases in {}", cases.display());
+        for stem in &stems {
+            let meta_text =
+                std::fs::read_to_string(cases.join(format!("{stem}.meta.json"))).expect("meta");
+            let meta: Value = serde_json::from_str(&meta_text).expect("meta json");
+            let crop = [
+                meta["crop"][0].as_i64().expect("crop x"),
+                meta["crop"][1].as_i64().expect("crop y"),
+                meta["crop"][2].as_i64().expect("crop w"),
+                meta["crop"][3].as_i64().expect("crop h"),
+            ];
+            let color_match = meta["color_match"].as_bool().expect("color_match");
+            let seam = meta["seam"].as_bool().expect("seam");
+            let matte = meta["matte"].as_bool().expect("matte");
+            let sky = meta.get("sky").filter(|value| !value.is_null()).cloned();
+            let source_png =
+                std::fs::read(cases.join(format!("{stem}.source.png"))).expect("source png");
+            let mask_png = std::fs::read(cases.join(format!("{stem}.mask.png"))).expect("mask png");
+            let output_png =
+                std::fs::read(cases.join(format!("{stem}.output.png"))).expect("output png");
+            std::env::set_var("CINEO_PASTE_DUMP_DIR", out.display().to_string());
+            std::env::set_var("CINEO_PASTE_DUMP_STEM", stem);
+            let stitched = stitch(
+                &source_png,
+                &mask_png,
+                &output_png,
+                crop,
+                color_match,
+                None,
+                seam,
+                matte,
+                None,
+                sky.as_ref(),
+            )
+            .unwrap_or_else(|error| {
+                panic!("{stem}: stitch failed: {} {}", error.code, error.message)
+            });
+            std::fs::write(out.join(format!("{stem}.composite.png")), &stitched.composite_png)
+                .expect("composite png");
+            std::fs::write(out.join(format!("{stem}.patch.png")), &stitched.patch_png)
+                .expect("patch png");
+            let mut facts = json!({
+                "model_output_size": [stitched.model_output_size.0, stitched.model_output_size.1],
+                "unmasked_sha256_before": stitched.unmasked_sha256_before,
+                "unmasked_sha256_after": stitched.unmasked_sha256_after,
+                "changed_outside_mask": stitched.changed_outside_mask,
+                "changed_pixels": stitched.changed_pixels,
+                "changed_bbox": stitched.changed_bbox,
+                "color_matched": stitched.color_matched,
+                "grow_px": stitched.grow_px,
+                "seam": stitched.seam,
+                "latent_mask": stitched.latent_mask,
+            });
+            if matte || sky.is_some() {
+                facts["matte"] = json!(true);
+                facts["registered"] = match stitched.registered {
+                    Some([dx, dy]) => json!([dx, dy]),
+                    None => Value::Null,
+                };
+            }
+            if let Some(sky) = stitched.sky {
+                facts["sky"] = sky;
+            }
+            std::fs::write(
+                out.join(format!("{stem}.facts.json")),
+                serde_json::to_vec_pretty(&facts).expect("facts json"),
+            )
+            .expect("facts");
+        }
+        eprintln!("wrote rust_out for {} cases", stems.len());
+    }
 }

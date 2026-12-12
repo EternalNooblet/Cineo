@@ -179,21 +179,20 @@ pub fn refine_sky_png(
 }
 
 // The reference's constants (image_edit_service.py).
-const SKY_TOL: f64 = 22.0;
+pub(crate) const SKY_TOL: f64 = 22.0;
 const SKY_GAP_REL: f64 = 0.004;
 const SKY_GAP_RADIUS: f64 = 10.0;
-const SKY_LINE_PX: usize = 2;
-const SKY_LINE_DARK: f64 = 10.0;
+pub(crate) const SKY_LINE_PX: usize = 2;
+pub(crate) const SKY_LINE_DARK: f64 = 10.0;
 /// Above this sigma the blur runs on a grid shrunk by sigma / 6 and comes back
 /// bilinear (the reference's `NCONV_DIRECT_SIGMA` image pyramid).
 const NCONV_DIRECT_SIGMA: f64 = 6.0;
 
-/// scipy `ndimage.gaussian_filter`: a separable Gaussian, `truncate = 4.0`
-/// (radius `int(4 * sigma + 0.5)`), `mode = "reflect"` — the half-sample
-/// reflection that repeats the edge (`i < 0 -> -i - 1`, `i >= n -> 2n - 1 - i`).
-fn gaussian_filter(plane: &[f64], width: usize, height: usize, sigma: f64) -> Vec<f64> {
-    let radius = (4.0 * sigma + 0.5) as usize;
-    let mut kernel = vec![0_f64; 2 * radius + 1];
+/// scipy `ndimage.gaussian_filter`'s kernel: `truncate = 4.0` (radius
+/// `int(4 * sigma + 0.5)`), normalised to sum 1.
+fn gaussian_kernel(sigma: f64) -> (Vec<f64>, i64) {
+    let radius = (4.0 * sigma + 0.5) as i64;
+    let mut kernel = vec![0_f64; (2 * radius + 1) as usize];
     let mut total = 0.0;
     for (slot, weight) in kernel.iter_mut().enumerate() {
         let offset = slot as f64 - radius as f64;
@@ -203,26 +202,67 @@ fn gaussian_filter(plane: &[f64], width: usize, height: usize, sigma: f64) -> Ve
     for weight in kernel.iter_mut() {
         *weight /= total;
     }
+    (kernel, radius)
+}
+
+/// scipy `ndimage.gaussian_filter`: a separable Gaussian, `mode = "reflect"` —
+/// the half-sample reflection that repeats the edge (`i < 0 -> -i - 1`,
+/// `i >= n -> 2n - 1 - i`), the rows first and then the columns (the order
+/// scipy filters the axes in, so a sigma tuple gets the same treatment).
+pub(crate) fn gaussian_filter(plane: &[f64], width: usize, height: usize, sigma: f64) -> Vec<f64> {
+    gaussian_filter_axes(plane, width, height, sigma, sigma)
+}
+
+/// The same with a different sigma per axis (scipy's sigma tuple).
+pub(crate) fn gaussian_filter_axes(
+    plane: &[f64],
+    width: usize,
+    height: usize,
+    sigma_y: f64,
+    sigma_x: f64,
+) -> Vec<f64> {
+    let (kernel, radius) = gaussian_kernel(sigma_y);
     let mut rows = vec![0_f64; plane.len()];
     for y in 0..height {
         for x in 0..width {
             let mut sum = 0.0;
             for (slot, weight) in kernel.iter().enumerate() {
-                let offset = slot as i64 - radius as i64;
+                let offset = slot as i64 - radius;
                 let source = reflect_index(y as i64 + offset, height) as usize;
                 sum += weight * plane[source * width + x];
             }
             rows[y * width + x] = sum;
         }
     }
+    let (kernel, radius) = gaussian_kernel(sigma_x);
     let mut out = vec![0_f64; plane.len()];
     for y in 0..height {
         for x in 0..width {
             let mut sum = 0.0;
             for (slot, weight) in kernel.iter().enumerate() {
-                let offset = slot as i64 - radius as i64;
+                let offset = slot as i64 - radius;
                 let source = reflect_index(x as i64 + offset, width) as usize;
                 sum += weight * rows[y * width + source];
+            }
+            out[y * width + x] = sum;
+        }
+    }
+    out
+}
+
+/// scipy `ndimage.gaussian_filter1d(..., axis = 0)`: the same separable filter
+/// with only the row pass (for an `(height, 3)` array this filters every
+/// channel column along the rows).
+pub(crate) fn gaussian_filter_rows(plane: &[f64], width: usize, height: usize, sigma: f64) -> Vec<f64> {
+    let (kernel, radius) = gaussian_kernel(sigma);
+    let mut out = vec![0_f64; plane.len()];
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = 0.0;
+            for (slot, weight) in kernel.iter().enumerate() {
+                let offset = slot as i64 - radius;
+                let source = reflect_index(y as i64 + offset, height) as usize;
+                sum += weight * plane[source * width + x];
             }
             out[y * width + x] = sum;
         }
@@ -318,9 +358,21 @@ fn nconv(
 /// The reference's `local_colour`: the colour of the image near every pixel
 /// over the weight (a normalised convolution), wider where there is none.
 fn local_colour(image: &[f64], weight: &[f64], width: usize, height: usize) -> Vec<f64> {
+    local_colour_sigmas(image, weight, width, height, &[4.0, 12.0, 40.0, 120.0])
+}
+
+/// The same with the reference's `sigmas` argument (the v2 composite asks for
+/// narrower and wider bands than the default).
+pub(crate) fn local_colour_sigmas(
+    image: &[f64],
+    weight: &[f64],
+    width: usize,
+    height: usize,
+    sigmas: &[f64],
+) -> Vec<f64> {
     let mut out: Vec<f64> = Vec::new();
     let mut have: Vec<f64> = Vec::new();
-    for sigma in [4.0_f64, 12.0, 40.0, 120.0] {
+    for &sigma in sigmas {
         let (col, den) = nconv(image, weight, width, height, sigma);
         if out.is_empty() {
             out = col;
@@ -340,7 +392,7 @@ fn local_colour(image: &[f64], weight: &[f64], width: usize, height: usize) -> V
 }
 
 /// The reference's `_lum`: ITU-R 601-2 luminance.
-fn luminance(image: &[f64]) -> Vec<f64> {
+pub(crate) fn luminance(image: &[f64]) -> Vec<f64> {
     #[allow(clippy::chunks_exact_to_as_chunks)] // MSRV: as_chunks is newer than the workspace's rust-version
     image
         .chunks_exact(3)
@@ -350,7 +402,7 @@ fn luminance(image: &[f64]) -> Vec<f64> {
 
 /// scipy `ndimage.binary_erosion` with the default cross structure and
 /// `border_value = 0` (the outside reads as empty), applied `iterations` times.
-fn binary_erosion(input: &[bool], width: usize, height: usize, iterations: usize) -> Vec<bool> {
+pub(crate) fn binary_erosion(input: &[bool], width: usize, height: usize, iterations: usize) -> Vec<bool> {
     let mut current = input.to_vec();
     for _ in 0..iterations {
         let mut next = vec![false; current.len()];
@@ -374,7 +426,7 @@ fn binary_erosion(input: &[bool], width: usize, height: usize, iterations: usize
 
 /// scipy `ndimage.label`: 4-connected regions, numbered in raster order (the
 /// first pixel found takes the next label).
-fn label(near: &[bool], width: usize, height: usize) -> (Vec<i32>, usize) {
+pub(crate) fn label(near: &[bool], width: usize, height: usize) -> (Vec<i32>, usize) {
     let mut labels = vec![0_i32; near.len()];
     let mut count = 0_usize;
     let mut stack = Vec::new();
@@ -409,7 +461,7 @@ fn label(near: &[bool], width: usize, height: usize) -> (Vec<i32>, usize) {
 /// every selected pixel to the nearest unselected one (the Felzenszwalb
 /// separable transform; squared distances in 128-bit so a column without a
 /// selected pixel cannot overflow).
-fn distance_transform_edt(near: &[bool], width: usize, height: usize) -> Vec<f64> {
+pub(crate) fn distance_transform_edt(near: &[bool], width: usize, height: usize) -> Vec<f64> {
     const FAR: i128 = i128::MAX / 4;
     let count = width * height;
     // Pass 1: the squared distance to the nearest unselected pixel of each
@@ -498,7 +550,7 @@ fn maximum_filter1d(values: &[i64], size: usize) -> Vec<i64> {
 /// The reference's `sky_horizon`: per column the sky's lowest row, the line
 /// most of the picture's sky ends on (the median, truncated), and the per
 /// column maximum within 41 px (the mast's reach).
-fn sky_horizon(sky: &[bool], width: usize, height: usize) -> (Vec<i64>, i64, Vec<i64>) {
+pub(crate) fn sky_horizon(sky: &[bool], width: usize, height: usize) -> (Vec<i64>, i64, Vec<i64>) {
     let mut lowest = vec![-1_i64; width];
     for x in 0..width {
         let mut found = -1_i64;
@@ -521,7 +573,7 @@ fn sky_horizon(sky: &[bool], width: usize, height: usize) -> (Vec<i64>, i64, Vec
 
 /// numpy's `percentile(values, 50)` (linear interpolation between the two
 /// middle values of an even-length array).
-fn percentile_median(values: &[i64]) -> f64 {
+pub(crate) fn percentile_median(values: &[i64]) -> f64 {
     let mut sorted: Vec<i64> = values.to_vec();
     sorted.sort_unstable();
     let count = sorted.len();
@@ -538,7 +590,7 @@ fn percentile_median(values: &[i64]) -> f64 {
 /// The reference's `sky_both_sides`: sky on both sides within a line's width
 /// (above and below, or left and right) — a rope or a stay runs through the
 /// sky; the top of the horizon band has sky on one side only.
-fn sky_both_sides(sky: &[bool], width: usize, height: usize) -> Vec<bool> {
+pub(crate) fn sky_both_sides(sky: &[bool], width: usize, height: usize) -> Vec<bool> {
     let radius = (SKY_LINE_PX + 2) as i64;
     let any_shift = |dy0: i64, dy1: i64, dx0: i64, dx1: i64| -> Vec<bool> {
         let mut out = vec![false; sky.len()];
@@ -576,7 +628,7 @@ fn sky_both_sides(sky: &[bool], width: usize, height: usize) -> Vec<bool> {
 /// scipy `ndimage.grey_closing`: the grey dilation then the grey erosion over
 /// a `span` x `span` square, `mode = "reflect"` (the border reads the reflected
 /// image; the reference's default `border_value` never reaches it).
-fn grey_closing(plane: &[f64], width: usize, height: usize, span: usize) -> Vec<f64> {
+pub(crate) fn grey_closing(plane: &[f64], width: usize, height: usize, span: usize) -> Vec<f64> {
     let radius = (span / 2) as i64;
     let filter = |source: &[f64], take_max: bool| -> Vec<f64> {
         let mut out = vec![0_f64; source.len()];
@@ -604,7 +656,7 @@ fn grey_closing(plane: &[f64], width: usize, height: usize, span: usize) -> Vec<
 /// (`d c b a | a b c d | d c b a`), folded repeatedly with period `2n` —
 /// verified against scipy 1.18 for offsets past one period (sigma 5 on a
 /// 4-px axis, a 20-wide window on a 9-px axis).
-fn reflect_index(index: i64, count: usize) -> i64 {
+pub(crate) fn reflect_index(index: i64, count: usize) -> i64 {
     let count = count as i64;
     let period = 2 * count;
     let folded = index.rem_euclid(period);
@@ -615,7 +667,7 @@ fn reflect_index(index: i64, count: usize) -> i64 {
     }
 }
 
-fn bbox_and_coverage(on: &[bool], width: usize, height: usize) -> (Option<[u32; 4]>, u64) {
+pub(crate) fn bbox_and_coverage(on: &[bool], width: usize, height: usize) -> (Option<[u32; 4]>, u64) {
     let mut min_x = width;
     let mut min_y = height;
     let mut max_x = 0;
@@ -647,7 +699,7 @@ fn bbox_and_coverage(on: &[bool], width: usize, height: usize) -> (Option<[u32; 
     )
 }
 
-fn round3(value: f64) -> f64 {
+pub(crate) fn round3(value: f64) -> f64 {
     (value * 1000.0).round_ties_even() / 1000.0
 }
 

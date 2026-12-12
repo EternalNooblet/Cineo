@@ -878,6 +878,7 @@ fn build_result(
         .get("color_match")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let (seam, matte, sky) = contract::paste_for(&intent);
     let stitched = service::stitch(
         &source_png,
         &mask_png,
@@ -885,7 +886,10 @@ fn build_result(
         crop,
         color_match,
         neutral_value(record),
+        seam,
+        matte,
         latent.as_ref(),
+        sky.as_ref(),
     )
     .map_err(|error| EditRequestError::new(&error.code, &error.message))?;
     let width = record
@@ -908,6 +912,12 @@ fn build_result(
     if stitched.latent_mask {
         if let Some(latent) = record.pointer("/crop/latent_mask") {
             proof["latent_mask"] = latent.clone();
+        }
+    }
+    if let Some(sky) = stitched.sky {
+        // the reference includes the member only when the sky proof is truthy
+        if sky.as_object().is_some_and(|map| !map.is_empty()) {
+            proof["sky"] = sky;
         }
     }
     let mut body = json!({

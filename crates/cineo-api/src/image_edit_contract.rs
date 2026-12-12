@@ -40,6 +40,7 @@ pub const OUTPAINT_CANVAS_MAX_PIXELS: i64 = 67_108_864;
 pub const OUTPAINT_CONTEXT_FACTOR: f64 = 2.0;
 pub const OUTPAINT_BAND_FRACTION: f64 = 0.02;
 pub const SEAM_OPERATIONS: [&str; 3] = ["fill", "replace", "remove"];
+pub const MATTE_OPERATIONS: [&str; 1] = ["restyle"];
 pub const REFERENCE_ROLES: [&str; 10] = [
     "identity",
     "outfit",
@@ -695,6 +696,31 @@ fn sky_settings(value: Option<&Value>, operation: &str) -> Result<Option<Value>,
     }
     out.insert("lighting_mode".to_string(), mode);
     Ok(Some(Value::Object(out)))
+}
+
+/// How the result route pastes one edit (`image_edit_service::stitch`): the
+/// area edits joined by the membrane; Restyle through its matte (w24-edit),
+/// except a Restyle recorded with colour match on (before w24-edit): its old
+/// paste. A Restyle with Sky settings (w24-edit2) is composited like
+/// Photoshop's Sky Replacement with exactly those. Returns
+/// `(seam, matte, sky)`.
+pub fn paste_for(intent: &Value) -> (bool, bool, Option<Value>) {
+    let operation = intent.get("operation").and_then(Value::as_str).unwrap_or("");
+    if MATTE_OPERATIONS.contains(&operation) {
+        let sky = intent
+            .get("sky")
+            .filter(|value| !value.is_null())
+            .cloned();
+        let color_match = intent
+            .get("color_match")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if sky.is_some() && !color_match {
+            return (false, true, sky);
+        }
+        return (color_match, !color_match, None);
+    }
+    (SEAM_OPERATIONS.contains(&operation), false, None)
 }
 
 pub fn normalize_request(raw: &Map<String, Value>) -> Result<Value, EditRequestError> {
