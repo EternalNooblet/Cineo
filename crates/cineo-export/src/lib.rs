@@ -9,6 +9,7 @@ pub mod fcpxml;
 pub mod film;
 pub mod mix;
 pub mod model;
+pub mod nest;
 pub mod otio;
 pub mod package;
 pub mod qc;

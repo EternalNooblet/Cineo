@@ -1,0 +1,5233 @@
+[
+ {
+  "name": "simple",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "c1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true
+         },
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 48,
+          "enabled": true
+         },
+         {
+          "id": "c2",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_b"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 96,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner Cut",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "a1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         },
+         {
+          "id": "a2",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_b"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 24,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "A1",
+        "kind": "audio",
+        "role": "dialogue",
+        "gain_db": 0,
+        "mute": false,
+        "solo": false,
+        "locked": false,
+        "items": [
+         {
+          "id": "s1",
+          "type": "clip",
+          "source": {
+           "kind": "media",
+           "ref": "snd_1"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true,
+          "fade_in_frames": 6,
+          "fade_out_frames": 6
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "ok": {
+    "schema": "studio.timeline/1.1",
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "updated_at": "2026-01-02T00:00:00Z",
+    "label": "Nested-cut cross-check",
+    "by": "artist",
+    "state": {
+     "active": "tl_1",
+     "timelines": [
+      {
+       "id": "tl_1",
+       "name": "Outer",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "c1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 48,
+           "record_start_frame": 0,
+           "enabled": true
+          },
+          {
+           "id": "n1~a1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "enabled": true
+          },
+          {
+           "id": "n1~a2",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "enabled": true
+          },
+          {
+           "id": "c2",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 96,
+           "enabled": true
+          }
+         ]
+        },
+        {
+         "id": "A1",
+         "kind": "audio",
+         "role": "dialogue",
+         "gain_db": 0,
+         "mute": false,
+         "solo": false,
+         "locked": false,
+         "items": [
+          {
+           "id": "n1~s1",
+           "type": "clip",
+           "source": {
+            "kind": "media",
+            "ref": "snd_1"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 48,
+           "record_start_frame": 48,
+           "enabled": true,
+           "fade_in_frames": 6,
+           "fade_out_frames": 6
+          }
+         ]
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      },
+      {
+       "id": "tl_2",
+       "name": "Inner Cut",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "a1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 0,
+           "enabled": true
+          },
+          {
+           "id": "a2",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 24,
+           "enabled": true
+          }
+         ]
+        },
+        {
+         "id": "A1",
+         "kind": "audio",
+         "role": "dialogue",
+         "gain_db": 0,
+         "mute": false,
+         "solo": false,
+         "locked": false,
+         "items": [
+          {
+           "id": "s1",
+           "type": "clip",
+           "source": {
+            "kind": "media",
+            "ref": "snd_1"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 48,
+           "record_start_frame": 0,
+           "enabled": true,
+           "fade_in_frames": 6,
+           "fade_out_frames": 6
+          }
+         ]
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      }
+     ],
+     "slots": []
+    },
+    "changes": [],
+    "reason": "",
+    "__nests": [
+     "Inner Cut"
+    ],
+    "__nest_ids": {
+     "n1": "Inner Cut"
+    }
+   },
+   "warnings": []
+  },
+  "plan": {
+   "ok": {
+    "timeline_id": "tl_1",
+    "name": "Outer",
+    "rate": {
+     "num": 24,
+     "den": 1
+    },
+    "width": 1920,
+    "height": 1080,
+    "fit": "fit",
+    "start_tc_frame": 0,
+    "overlay_enabled": true,
+    "sound_solo": false,
+    "drop_frame": false,
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "storyline": [
+     {
+      "id": "c1",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 0,
+      "duration": 48,
+      "source": {
+       "kind": "take",
+       "ref": "clip_a"
+      },
+      "info": {
+       "path": "/media/clip_a.mp4",
+       "frames": 240,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": true,
+       "vfr": false
+      },
+      "source_in": 0,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     },
+     {
+      "id": "n1~a1",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 48,
+      "duration": 24,
+      "source": {
+       "kind": "take",
+       "ref": "clip_a"
+      },
+      "info": {
+       "path": "/media/clip_a.mp4",
+       "frames": 240,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": true,
+       "vfr": false
+      },
+      "source_in": 0,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     },
+     {
+      "id": "n1~a2",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 72,
+      "duration": 24,
+      "source": {
+       "kind": "take",
+       "ref": "clip_b"
+      },
+      "info": {
+       "path": "/media/clip_b.mp4",
+       "frames": 120,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": false,
+       "vfr": false
+      },
+      "source_in": 0,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     },
+     {
+      "id": "c2",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 96,
+      "duration": 24,
+      "source": {
+       "kind": "take",
+       "ref": "clip_b"
+      },
+      "info": {
+       "path": "/media/clip_b.mp4",
+       "frames": 120,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": false,
+       "vfr": false
+      },
+      "source_in": 0,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     }
+    ],
+    "overlays": [],
+    "music": null,
+    "markers": [],
+    "sound_tracks": [
+     {
+      "id": "A1",
+      "role": "dialogue",
+      "gain_db": 0.0,
+      "audible": true,
+      "clips": [
+       {
+        "id": "n1~s1",
+        "track": "A1",
+        "role": "dialogue",
+        "record_start": 48,
+        "duration": 48,
+        "source": {
+         "kind": "media",
+         "ref": "snd_1"
+        },
+        "info": {
+         "path": "/media/snd_1.wav",
+         "sample_rate": 48000,
+         "channels": 2,
+         "samples": null,
+         "link": null
+        },
+        "source_in": 0,
+        "source_rate": {
+         "num": 24,
+         "den": 1
+        },
+        "gain_db": 0.0,
+        "clip_gain_db": 0.0,
+        "fade_in": 6,
+        "fade_out": 6,
+        "label": "",
+        "volume_keys": []
+       }
+      ]
+     }
+    ],
+    "transitions": [],
+    "warnings": [],
+    "nests": [
+     "Inner Cut"
+    ],
+    "nest_ids": {
+     "n1": "Inner Cut"
+    }
+   }
+  }
+ },
+ {
+  "name": "mid_range",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "c1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         },
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 24,
+          "duration_frames": 24,
+          "record_start_frame": 24,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner Cut",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "a1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         },
+         {
+          "id": "a2",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_b"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 24,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "A1",
+        "kind": "audio",
+        "role": "dialogue",
+        "gain_db": 0,
+        "mute": false,
+        "solo": false,
+        "locked": false,
+        "items": [
+         {
+          "id": "s1",
+          "type": "clip",
+          "source": {
+           "kind": "media",
+           "ref": "snd_1"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true,
+          "fade_in_frames": 6,
+          "fade_out_frames": 6
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "ok": {
+    "schema": "studio.timeline/1.1",
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "updated_at": "2026-01-02T00:00:00Z",
+    "label": "Nested-cut cross-check",
+    "by": "artist",
+    "state": {
+     "active": "tl_1",
+     "timelines": [
+      {
+       "id": "tl_1",
+       "name": "Outer",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "c1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 0,
+           "enabled": true
+          },
+          {
+           "id": "n1~a2",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "enabled": true
+          }
+         ]
+        },
+        {
+         "id": "A1",
+         "kind": "audio",
+         "role": "dialogue",
+         "gain_db": 0,
+         "mute": false,
+         "solo": false,
+         "locked": false,
+         "items": [
+          {
+           "id": "n1~s1",
+           "type": "clip",
+           "source": {
+            "kind": "media",
+            "ref": "snd_1"
+           },
+           "source_in_frame": 24,
+           "duration_frames": 24,
+           "record_start_frame": 24,
+           "enabled": true,
+           "fade_in_frames": 0,
+           "fade_out_frames": 6
+          }
+         ]
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      },
+      {
+       "id": "tl_2",
+       "name": "Inner Cut",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "a1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 0,
+           "enabled": true
+          },
+          {
+           "id": "a2",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 24,
+           "enabled": true
+          }
+         ]
+        },
+        {
+         "id": "A1",
+         "kind": "audio",
+         "role": "dialogue",
+         "gain_db": 0,
+         "mute": false,
+         "solo": false,
+         "locked": false,
+         "items": [
+          {
+           "id": "s1",
+           "type": "clip",
+           "source": {
+            "kind": "media",
+            "ref": "snd_1"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 48,
+           "record_start_frame": 0,
+           "enabled": true,
+           "fade_in_frames": 6,
+           "fade_out_frames": 6
+          }
+         ]
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      }
+     ],
+     "slots": []
+    },
+    "changes": [],
+    "reason": "",
+    "__nests": [
+     "Inner Cut"
+    ],
+    "__nest_ids": {
+     "n1": "Inner Cut"
+    }
+   },
+   "warnings": []
+  },
+  "plan": {
+   "ok": {
+    "timeline_id": "tl_1",
+    "name": "Outer",
+    "rate": {
+     "num": 24,
+     "den": 1
+    },
+    "width": 1920,
+    "height": 1080,
+    "fit": "fit",
+    "start_tc_frame": 0,
+    "overlay_enabled": true,
+    "sound_solo": false,
+    "drop_frame": false,
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "storyline": [
+     {
+      "id": "c1",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 0,
+      "duration": 24,
+      "source": {
+       "kind": "take",
+       "ref": "clip_a"
+      },
+      "info": {
+       "path": "/media/clip_a.mp4",
+       "frames": 240,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": true,
+       "vfr": false
+      },
+      "source_in": 0,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     },
+     {
+      "id": "n1~a2",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 24,
+      "duration": 24,
+      "source": {
+       "kind": "take",
+       "ref": "clip_b"
+      },
+      "info": {
+       "path": "/media/clip_b.mp4",
+       "frames": 120,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": false,
+       "vfr": false
+      },
+      "source_in": 0,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     }
+    ],
+    "overlays": [],
+    "music": null,
+    "markers": [],
+    "sound_tracks": [
+     {
+      "id": "A1",
+      "role": "dialogue",
+      "gain_db": 0.0,
+      "audible": true,
+      "clips": [
+       {
+        "id": "n1~s1",
+        "track": "A1",
+        "role": "dialogue",
+        "record_start": 24,
+        "duration": 24,
+        "source": {
+         "kind": "media",
+         "ref": "snd_1"
+        },
+        "info": {
+         "path": "/media/snd_1.wav",
+         "sample_rate": 48000,
+         "channels": 2,
+         "samples": null,
+         "link": null
+        },
+        "source_in": 24,
+        "source_rate": {
+         "num": 24,
+         "den": 1
+        },
+        "gain_db": 0.0,
+        "clip_gain_db": 0.0,
+        "fade_in": 0,
+        "fade_out": 6,
+        "label": "",
+        "volume_keys": []
+       }
+      ]
+     }
+    ],
+    "transitions": [],
+    "warnings": [],
+    "nests": [
+     "Inner Cut"
+    ],
+    "nest_ids": {
+     "n1": "Inner Cut"
+    }
+   }
+  }
+ },
+ {
+  "name": "past_end",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 36,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner Cut",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "a1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         },
+         {
+          "id": "a2",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_b"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 24,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "A1",
+        "kind": "audio",
+        "role": "dialogue",
+        "gain_db": 0,
+        "mute": false,
+        "solo": false,
+        "locked": false,
+        "items": [
+         {
+          "id": "s1",
+          "type": "clip",
+          "source": {
+           "kind": "media",
+           "ref": "snd_1"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true,
+          "fade_in_frames": 6,
+          "fade_out_frames": 6
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "ok": {
+    "schema": "studio.timeline/1.1",
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "updated_at": "2026-01-02T00:00:00Z",
+    "label": "Nested-cut cross-check",
+    "by": "artist",
+    "state": {
+     "active": "tl_1",
+     "timelines": [
+      {
+       "id": "tl_1",
+       "name": "Outer",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "n1~a2",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 12,
+           "duration_frames": 12,
+           "enabled": true
+          },
+          {
+           "id": "n1~black",
+           "type": "gap",
+           "duration_frames": 12
+          }
+         ]
+        },
+        {
+         "id": "A1",
+         "kind": "audio",
+         "role": "dialogue",
+         "gain_db": 0,
+         "mute": false,
+         "solo": false,
+         "locked": false,
+         "items": [
+          {
+           "id": "n1~s1",
+           "type": "clip",
+           "source": {
+            "kind": "media",
+            "ref": "snd_1"
+           },
+           "source_in_frame": 36,
+           "duration_frames": 12,
+           "record_start_frame": 0,
+           "enabled": true,
+           "fade_in_frames": 0,
+           "fade_out_frames": 6
+          }
+         ]
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      },
+      {
+       "id": "tl_2",
+       "name": "Inner Cut",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "a1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 0,
+           "enabled": true
+          },
+          {
+           "id": "a2",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 24,
+           "enabled": true
+          }
+         ]
+        },
+        {
+         "id": "A1",
+         "kind": "audio",
+         "role": "dialogue",
+         "gain_db": 0,
+         "mute": false,
+         "solo": false,
+         "locked": false,
+         "items": [
+          {
+           "id": "s1",
+           "type": "clip",
+           "source": {
+            "kind": "media",
+            "ref": "snd_1"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 48,
+           "record_start_frame": 0,
+           "enabled": true,
+           "fade_in_frames": 6,
+           "fade_out_frames": 6
+          }
+         ]
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      }
+     ],
+     "slots": []
+    },
+    "changes": [],
+    "reason": "",
+    "__nests": [
+     "Inner Cut"
+    ],
+    "__nest_ids": {
+     "n1": "Inner Cut"
+    }
+   },
+   "warnings": []
+  },
+  "plan": {
+   "ok": {
+    "timeline_id": "tl_1",
+    "name": "Outer",
+    "rate": {
+     "num": 24,
+     "den": 1
+    },
+    "width": 1920,
+    "height": 1080,
+    "fit": "fit",
+    "start_tc_frame": 0,
+    "overlay_enabled": true,
+    "sound_solo": false,
+    "drop_frame": false,
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "storyline": [
+     {
+      "id": "n1~a2",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 0,
+      "duration": 12,
+      "source": {
+       "kind": "take",
+       "ref": "clip_b"
+      },
+      "info": {
+       "path": "/media/clip_b.mp4",
+       "frames": 120,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": false,
+       "vfr": false
+      },
+      "source_in": 12,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     },
+     {
+      "id": "n1~black",
+      "kind": "gap",
+      "track": "V1",
+      "record_start": 12,
+      "duration": 12,
+      "source": null,
+      "info": null,
+      "source_in": 0,
+      "source_rate": null,
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     }
+    ],
+    "overlays": [],
+    "music": null,
+    "markers": [],
+    "sound_tracks": [
+     {
+      "id": "A1",
+      "role": "dialogue",
+      "gain_db": 0.0,
+      "audible": true,
+      "clips": [
+       {
+        "id": "n1~s1",
+        "track": "A1",
+        "role": "dialogue",
+        "record_start": 0,
+        "duration": 12,
+        "source": {
+         "kind": "media",
+         "ref": "snd_1"
+        },
+        "info": {
+         "path": "/media/snd_1.wav",
+         "sample_rate": 48000,
+         "channels": 2,
+         "samples": null,
+         "link": null
+        },
+        "source_in": 36,
+        "source_rate": {
+         "num": 24,
+         "den": 1
+        },
+        "gain_db": 0.0,
+        "clip_gain_db": 0.0,
+        "fade_in": 0,
+        "fade_out": 6,
+        "label": "",
+        "volume_keys": []
+       }
+      ]
+     }
+    ],
+    "transitions": [],
+    "warnings": [],
+    "nests": [
+     "Inner Cut"
+    ],
+    "nest_ids": {
+     "n1": "Inner Cut"
+    }
+   }
+  }
+ },
+ {
+  "name": "v2_inner",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "V2",
+        "kind": "video",
+        "role": "overlay",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "o1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_b"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 60,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "a1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         },
+         {
+          "id": "a2",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_b"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 24,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "V2",
+        "kind": "video",
+        "role": "overlay",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "i2",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_b"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 12,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "A1",
+        "kind": "audio",
+        "role": "dialogue",
+        "gain_db": 0,
+        "mute": false,
+        "solo": false,
+        "locked": false,
+        "items": [
+         {
+          "id": "s1",
+          "type": "clip",
+          "source": {
+           "kind": "media",
+           "ref": "snd_1"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true,
+          "fade_in_frames": 0,
+          "fade_out_frames": 0
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "ok": {
+    "schema": "studio.timeline/1.1",
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "updated_at": "2026-01-02T00:00:00Z",
+    "label": "Nested-cut cross-check",
+    "by": "artist",
+    "state": {
+     "active": "tl_1",
+     "timelines": [
+      {
+       "id": "tl_1",
+       "name": "Outer",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "n1~a1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "enabled": true
+          },
+          {
+           "id": "n1~a2",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "enabled": true
+          }
+         ]
+        },
+        {
+         "id": "V2",
+         "kind": "video",
+         "role": "overlay",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "n1~i2",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "enabled": true,
+           "record_start_frame": 12
+          },
+          {
+           "id": "o1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 60,
+           "enabled": true
+          }
+         ]
+        },
+        {
+         "id": "A1",
+         "kind": "audio",
+         "role": "dialogue",
+         "gain_db": 0,
+         "mute": false,
+         "solo": false,
+         "locked": false,
+         "items": [
+          {
+           "id": "n1~s1",
+           "type": "clip",
+           "source": {
+            "kind": "media",
+            "ref": "snd_1"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 48,
+           "record_start_frame": 0,
+           "enabled": true,
+           "fade_in_frames": 0,
+           "fade_out_frames": 0
+          }
+         ]
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      },
+      {
+       "id": "tl_2",
+       "name": "Inner",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "a1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 0,
+           "enabled": true
+          },
+          {
+           "id": "a2",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 24,
+           "enabled": true
+          }
+         ]
+        },
+        {
+         "id": "V2",
+         "kind": "video",
+         "role": "overlay",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "i2",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 12,
+           "enabled": true
+          }
+         ]
+        },
+        {
+         "id": "A1",
+         "kind": "audio",
+         "role": "dialogue",
+         "gain_db": 0,
+         "mute": false,
+         "solo": false,
+         "locked": false,
+         "items": [
+          {
+           "id": "s1",
+           "type": "clip",
+           "source": {
+            "kind": "media",
+            "ref": "snd_1"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 48,
+           "record_start_frame": 0,
+           "enabled": true,
+           "fade_in_frames": 0,
+           "fade_out_frames": 0
+          }
+         ]
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      }
+     ],
+     "slots": []
+    },
+    "changes": [],
+    "reason": "",
+    "__nests": [
+     "Inner"
+    ],
+    "__nest_ids": {
+     "n1": "Inner"
+    }
+   },
+   "warnings": []
+  },
+  "plan": {
+   "ok": {
+    "timeline_id": "tl_1",
+    "name": "Outer",
+    "rate": {
+     "num": 24,
+     "den": 1
+    },
+    "width": 1920,
+    "height": 1080,
+    "fit": "fit",
+    "start_tc_frame": 0,
+    "overlay_enabled": true,
+    "sound_solo": false,
+    "drop_frame": false,
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "storyline": [
+     {
+      "id": "n1~a1",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 0,
+      "duration": 24,
+      "source": {
+       "kind": "take",
+       "ref": "clip_a"
+      },
+      "info": {
+       "path": "/media/clip_a.mp4",
+       "frames": 240,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": true,
+       "vfr": false
+      },
+      "source_in": 0,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     },
+     {
+      "id": "n1~a2",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 24,
+      "duration": 24,
+      "source": {
+       "kind": "take",
+       "ref": "clip_b"
+      },
+      "info": {
+       "path": "/media/clip_b.mp4",
+       "frames": 120,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": false,
+       "vfr": false
+      },
+      "source_in": 0,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     },
+     {
+      "id": "black-tail",
+      "kind": "gap",
+      "track": "V1",
+      "record_start": 48,
+      "duration": 36,
+      "source": null,
+      "info": null,
+      "source_in": 0,
+      "source_rate": null,
+      "audio": false,
+      "enabled": true,
+      "label": "Black",
+      "retime": null
+     }
+    ],
+    "overlays": [
+     {
+      "id": "n1~i2",
+      "kind": "clip",
+      "track": "V2",
+      "record_start": 12,
+      "duration": 24,
+      "source": {
+       "kind": "take",
+       "ref": "clip_b"
+      },
+      "info": {
+       "path": "/media/clip_b.mp4",
+       "frames": 120,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": false,
+       "vfr": false
+      },
+      "source_in": 0,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     },
+     {
+      "id": "o1",
+      "kind": "clip",
+      "track": "V2",
+      "record_start": 60,
+      "duration": 24,
+      "source": {
+       "kind": "take",
+       "ref": "clip_b"
+      },
+      "info": {
+       "path": "/media/clip_b.mp4",
+       "frames": 120,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": false,
+       "vfr": false
+      },
+      "source_in": 0,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     }
+    ],
+    "music": null,
+    "markers": [],
+    "sound_tracks": [
+     {
+      "id": "A1",
+      "role": "dialogue",
+      "gain_db": 0.0,
+      "audible": true,
+      "clips": [
+       {
+        "id": "n1~s1",
+        "track": "A1",
+        "role": "dialogue",
+        "record_start": 0,
+        "duration": 48,
+        "source": {
+         "kind": "media",
+         "ref": "snd_1"
+        },
+        "info": {
+         "path": "/media/snd_1.wav",
+         "sample_rate": 48000,
+         "channels": 2,
+         "samples": null,
+         "link": null
+        },
+        "source_in": 0,
+        "source_rate": {
+         "num": 24,
+         "den": 1
+        },
+        "gain_db": 0.0,
+        "clip_gain_db": 0.0,
+        "fade_in": 0,
+        "fade_out": 0,
+        "label": "",
+        "volume_keys": []
+       }
+      ]
+     }
+    ],
+    "transitions": [],
+    "warnings": [],
+    "nests": [
+     "Inner"
+    ],
+    "nest_ids": {
+     "n1": "Inner"
+    }
+   }
+  }
+ },
+ {
+  "name": "song",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "M1",
+        "kind": "music",
+        "enabled": true,
+        "locked": false,
+        "music": null
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "a1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "M1",
+        "kind": "music",
+        "enabled": true,
+        "locked": false,
+        "music": {
+         "track_sha256": "song1",
+         "map_id": "map_1",
+         "record_start_frame": 0,
+         "source_in_frame": 0,
+         "duration_frames": 48,
+         "gain_db": 0.0
+        }
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "ok": {
+    "schema": "studio.timeline/1.1",
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "updated_at": "2026-01-02T00:00:00Z",
+    "label": "Nested-cut cross-check",
+    "by": "artist",
+    "state": {
+     "active": "tl_1",
+     "timelines": [
+      {
+       "id": "tl_1",
+       "name": "Outer",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "n1~a1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 48,
+           "enabled": true
+          }
+         ]
+        },
+        {
+         "id": "M1",
+         "kind": "music",
+         "enabled": true,
+         "locked": false,
+         "music": {
+          "track_sha256": "song1",
+          "map_id": "map_1",
+          "record_start_frame": 0,
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "gain_db": 0.0
+         }
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      },
+      {
+       "id": "tl_2",
+       "name": "Inner",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "a1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 48,
+           "record_start_frame": 0,
+           "enabled": true
+          }
+         ]
+        },
+        {
+         "id": "M1",
+         "kind": "music",
+         "enabled": true,
+         "locked": false,
+         "music": {
+          "track_sha256": "song1",
+          "map_id": "map_1",
+          "record_start_frame": 0,
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "gain_db": 0.0
+         }
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      }
+     ],
+     "slots": []
+    },
+    "changes": [],
+    "reason": "",
+    "__nests": [
+     "Inner"
+    ],
+    "__nest_ids": {
+     "n1": "Inner"
+    }
+   },
+   "warnings": []
+  },
+  "plan": {
+   "ok": {
+    "timeline_id": "tl_1",
+    "name": "Outer",
+    "rate": {
+     "num": 24,
+     "den": 1
+    },
+    "width": 1920,
+    "height": 1080,
+    "fit": "fit",
+    "start_tc_frame": 0,
+    "overlay_enabled": true,
+    "sound_solo": false,
+    "drop_frame": false,
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "storyline": [
+     {
+      "id": "n1~a1",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 0,
+      "duration": 48,
+      "source": {
+       "kind": "take",
+       "ref": "clip_a"
+      },
+      "info": {
+       "path": "/media/clip_a.mp4",
+       "frames": 240,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": true,
+       "vfr": false
+      },
+      "source_in": 0,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     }
+    ],
+    "overlays": [],
+    "music": {
+     "record_start": 0,
+     "source_in": 0,
+     "duration": 48,
+     "gain_db": 0.0,
+     "track_sha256": "song1",
+     "map_id": "map_1",
+     "info": {
+      "path": "/media/song1.wav",
+      "duration": {
+       "num": 60,
+       "den": 1
+      },
+      "sample_rate": 48000,
+      "channels": 2,
+      "link": null
+     }
+    },
+    "markers": [],
+    "sound_tracks": [],
+    "transitions": [],
+    "warnings": [],
+    "nests": [
+     "Inner"
+    ],
+    "nest_ids": {
+     "n1": "Inner"
+    }
+   }
+  }
+ },
+ {
+  "name": "disabled",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "c1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         },
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 24,
+          "enabled": false
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner Cut",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "a1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         },
+         {
+          "id": "a2",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_b"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 24,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "A1",
+        "kind": "audio",
+        "role": "dialogue",
+        "gain_db": 0,
+        "mute": false,
+        "solo": false,
+        "locked": false,
+        "items": [
+         {
+          "id": "s1",
+          "type": "clip",
+          "source": {
+           "kind": "media",
+           "ref": "snd_1"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true,
+          "fade_in_frames": 6,
+          "fade_out_frames": 6
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "ok": {
+    "schema": "studio.timeline/1.1",
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "updated_at": "2026-01-02T00:00:00Z",
+    "label": "Nested-cut cross-check",
+    "by": "artist",
+    "state": {
+     "active": "tl_1",
+     "timelines": [
+      {
+       "id": "tl_1",
+       "name": "Outer",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "c1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 0,
+           "enabled": true
+          },
+          {
+           "id": "n1~g0",
+           "type": "gap",
+           "duration_frames": 24
+          },
+          {
+           "id": "n1~g24",
+           "type": "gap",
+           "duration_frames": 24
+          }
+         ]
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      },
+      {
+       "id": "tl_2",
+       "name": "Inner Cut",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "a1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 0,
+           "enabled": true
+          },
+          {
+           "id": "a2",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 24,
+           "enabled": true
+          }
+         ]
+        },
+        {
+         "id": "A1",
+         "kind": "audio",
+         "role": "dialogue",
+         "gain_db": 0,
+         "mute": false,
+         "solo": false,
+         "locked": false,
+         "items": [
+          {
+           "id": "s1",
+           "type": "clip",
+           "source": {
+            "kind": "media",
+            "ref": "snd_1"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 48,
+           "record_start_frame": 0,
+           "enabled": true,
+           "fade_in_frames": 6,
+           "fade_out_frames": 6
+          }
+         ]
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      }
+     ],
+     "slots": []
+    },
+    "changes": [],
+    "reason": "",
+    "__nests": [
+     "Inner Cut"
+    ],
+    "__nest_ids": {
+     "n1": "Inner Cut"
+    }
+   },
+   "warnings": []
+  },
+  "plan": {
+   "ok": {
+    "timeline_id": "tl_1",
+    "name": "Outer",
+    "rate": {
+     "num": 24,
+     "den": 1
+    },
+    "width": 1920,
+    "height": 1080,
+    "fit": "fit",
+    "start_tc_frame": 0,
+    "overlay_enabled": true,
+    "sound_solo": false,
+    "drop_frame": false,
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "storyline": [
+     {
+      "id": "c1",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 0,
+      "duration": 24,
+      "source": {
+       "kind": "take",
+       "ref": "clip_a"
+      },
+      "info": {
+       "path": "/media/clip_a.mp4",
+       "frames": 240,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": true,
+       "vfr": false
+      },
+      "source_in": 0,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     },
+     {
+      "id": "n1~g0",
+      "kind": "gap",
+      "track": "V1",
+      "record_start": 24,
+      "duration": 24,
+      "source": null,
+      "info": null,
+      "source_in": 0,
+      "source_rate": null,
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     },
+     {
+      "id": "n1~g24",
+      "kind": "gap",
+      "track": "V1",
+      "record_start": 48,
+      "duration": 24,
+      "source": null,
+      "info": null,
+      "source_in": 0,
+      "source_rate": null,
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     }
+    ],
+    "overlays": [],
+    "music": null,
+    "markers": [],
+    "sound_tracks": [],
+    "transitions": [],
+    "warnings": [],
+    "nests": [
+     "Inner Cut"
+    ],
+    "nest_ids": {
+     "n1": "Inner Cut"
+    }
+   }
+  }
+ },
+ {
+  "name": "depth2",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Middle",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "m1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         },
+         {
+          "id": "n2",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_3"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 24,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "A1",
+        "kind": "audio",
+        "role": "dialogue",
+        "gain_db": 0,
+        "mute": false,
+        "solo": false,
+        "locked": false,
+        "items": [
+         {
+          "id": "m_snd",
+          "type": "clip",
+          "source": {
+           "kind": "media",
+           "ref": "snd_1"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true,
+          "fade_in_frames": 0,
+          "fade_out_frames": 0
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_3",
+      "name": "Deep",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "d1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_b"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "ok": {
+    "schema": "studio.timeline/1.1",
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "updated_at": "2026-01-02T00:00:00Z",
+    "label": "Nested-cut cross-check",
+    "by": "artist",
+    "state": {
+     "active": "tl_1",
+     "timelines": [
+      {
+       "id": "tl_1",
+       "name": "Outer",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "n1~m1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "enabled": true
+          },
+          {
+           "id": "n1~n2~d1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "enabled": true
+          }
+         ]
+        },
+        {
+         "id": "A1",
+         "kind": "audio",
+         "role": "dialogue",
+         "gain_db": 0,
+         "mute": false,
+         "solo": false,
+         "locked": false,
+         "items": [
+          {
+           "id": "n1~m_snd",
+           "type": "clip",
+           "source": {
+            "kind": "media",
+            "ref": "snd_1"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 48,
+           "record_start_frame": 0,
+           "enabled": true,
+           "fade_in_frames": 0,
+           "fade_out_frames": 0
+          }
+         ]
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      },
+      {
+       "id": "tl_2",
+       "name": "Middle",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "m1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 0,
+           "enabled": true
+          },
+          {
+           "id": "n2",
+           "type": "clip",
+           "source": {
+            "kind": "cut",
+            "ref": "tl_3"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 24,
+           "enabled": true
+          }
+         ]
+        },
+        {
+         "id": "A1",
+         "kind": "audio",
+         "role": "dialogue",
+         "gain_db": 0,
+         "mute": false,
+         "solo": false,
+         "locked": false,
+         "items": [
+          {
+           "id": "m_snd",
+           "type": "clip",
+           "source": {
+            "kind": "media",
+            "ref": "snd_1"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 48,
+           "record_start_frame": 0,
+           "enabled": true,
+           "fade_in_frames": 0,
+           "fade_out_frames": 0
+          }
+         ]
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      },
+      {
+       "id": "tl_3",
+       "name": "Deep",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "d1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 0,
+           "enabled": true
+          }
+         ]
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      }
+     ],
+     "slots": []
+    },
+    "changes": [],
+    "reason": "",
+    "__nests": [
+     "Middle"
+    ],
+    "__nest_ids": {
+     "n1": "Middle"
+    }
+   },
+   "warnings": []
+  },
+  "plan": {
+   "ok": {
+    "timeline_id": "tl_1",
+    "name": "Outer",
+    "rate": {
+     "num": 24,
+     "den": 1
+    },
+    "width": 1920,
+    "height": 1080,
+    "fit": "fit",
+    "start_tc_frame": 0,
+    "overlay_enabled": true,
+    "sound_solo": false,
+    "drop_frame": false,
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "storyline": [
+     {
+      "id": "n1~m1",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 0,
+      "duration": 24,
+      "source": {
+       "kind": "take",
+       "ref": "clip_a"
+      },
+      "info": {
+       "path": "/media/clip_a.mp4",
+       "frames": 240,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": true,
+       "vfr": false
+      },
+      "source_in": 0,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     },
+     {
+      "id": "n1~n2~d1",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 24,
+      "duration": 24,
+      "source": {
+       "kind": "take",
+       "ref": "clip_b"
+      },
+      "info": {
+       "path": "/media/clip_b.mp4",
+       "frames": 120,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": false,
+       "vfr": false
+      },
+      "source_in": 0,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     }
+    ],
+    "overlays": [],
+    "music": null,
+    "markers": [],
+    "sound_tracks": [
+     {
+      "id": "A1",
+      "role": "dialogue",
+      "gain_db": 0.0,
+      "audible": true,
+      "clips": [
+       {
+        "id": "n1~m_snd",
+        "track": "A1",
+        "role": "dialogue",
+        "record_start": 0,
+        "duration": 48,
+        "source": {
+         "kind": "media",
+         "ref": "snd_1"
+        },
+        "info": {
+         "path": "/media/snd_1.wav",
+         "sample_rate": 48000,
+         "channels": 2,
+         "samples": null,
+         "link": null
+        },
+        "source_in": 0,
+        "source_rate": {
+         "num": 24,
+         "den": 1
+        },
+        "gain_db": 0.0,
+        "clip_gain_db": 0.0,
+        "fade_in": 0,
+        "fade_out": 0,
+        "label": "",
+        "volume_keys": []
+       }
+      ]
+     }
+    ],
+    "transitions": [],
+    "warnings": [],
+    "nests": [
+     "Middle"
+    ],
+    "nest_ids": {
+     "n1": "Middle"
+    }
+   }
+  }
+ },
+ {
+  "name": "transitions",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "a1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         },
+         {
+          "id": "a2",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_b"
+          },
+          "source_in_frame": 24,
+          "duration_frames": 24,
+          "record_start_frame": 24,
+          "enabled": true
+         },
+         {
+          "id": "a3",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 48,
+          "duration_frames": 24,
+          "record_start_frame": 48,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [
+       {
+        "id": "t1",
+        "kind": "dissolve",
+        "left": "a1",
+        "right": "a2",
+        "duration_frames": 12,
+        "alignment": "center"
+       },
+       {
+        "id": "t2",
+        "kind": "dissolve",
+        "left": "a2",
+        "right": "a3",
+        "duration_frames": 12,
+        "alignment": "center"
+       }
+      ],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "ok": {
+    "schema": "studio.timeline/1.1",
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "updated_at": "2026-01-02T00:00:00Z",
+    "label": "Nested-cut cross-check",
+    "by": "artist",
+    "state": {
+     "active": "tl_1",
+     "timelines": [
+      {
+       "id": "tl_1",
+       "name": "Outer",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "n1~a1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "enabled": true
+          },
+          {
+           "id": "n1~a2",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 24,
+           "duration_frames": 24,
+           "enabled": true
+          }
+         ]
+        }
+       ],
+       "transitions": [
+        {
+         "id": "n1~t1",
+         "kind": "dissolve",
+         "left": "n1~a1",
+         "right": "n1~a2",
+         "duration_frames": 12,
+         "alignment": "center"
+        }
+       ],
+       "markers": []
+      },
+      {
+       "id": "tl_2",
+       "name": "Inner",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "a1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "duration_frames": 24,
+           "record_start_frame": 0,
+           "enabled": true
+          },
+          {
+           "id": "a2",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_b"
+           },
+           "source_in_frame": 24,
+           "duration_frames": 24,
+           "record_start_frame": 24,
+           "enabled": true
+          },
+          {
+           "id": "a3",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 48,
+           "duration_frames": 24,
+           "record_start_frame": 48,
+           "enabled": true
+          }
+         ]
+        }
+       ],
+       "transitions": [
+        {
+         "id": "t1",
+         "kind": "dissolve",
+         "left": "a1",
+         "right": "a2",
+         "duration_frames": 12,
+         "alignment": "center"
+        },
+        {
+         "id": "t2",
+         "kind": "dissolve",
+         "left": "a2",
+         "right": "a3",
+         "duration_frames": 12,
+         "alignment": "center"
+        }
+       ],
+       "markers": []
+      }
+     ],
+     "slots": []
+    },
+    "changes": [],
+    "reason": "",
+    "__nests": [
+     "Inner"
+    ],
+    "__nest_ids": {
+     "n1": "Inner"
+    }
+   },
+   "warnings": [
+    "The nested cut Inner: transition t2 lies outside the nested clip's range and is left out."
+   ]
+  },
+  "plan": {
+   "ok": {
+    "timeline_id": "tl_1",
+    "name": "Outer",
+    "rate": {
+     "num": 24,
+     "den": 1
+    },
+    "width": 1920,
+    "height": 1080,
+    "fit": "fit",
+    "start_tc_frame": 0,
+    "overlay_enabled": true,
+    "sound_solo": false,
+    "drop_frame": false,
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "storyline": [
+     {
+      "id": "n1~a1",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 0,
+      "duration": 24,
+      "source": {
+       "kind": "take",
+       "ref": "clip_a"
+      },
+      "info": {
+       "path": "/media/clip_a.mp4",
+       "frames": 240,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": true,
+       "vfr": false
+      },
+      "source_in": 0,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     },
+     {
+      "id": "n1~a2",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 24,
+      "duration": 24,
+      "source": {
+       "kind": "take",
+       "ref": "clip_b"
+      },
+      "info": {
+       "path": "/media/clip_b.mp4",
+       "frames": 120,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": false,
+       "vfr": false
+      },
+      "source_in": 24,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": null
+     }
+    ],
+    "overlays": [],
+    "music": null,
+    "markers": [],
+    "sound_tracks": [],
+    "transitions": [
+     {
+      "id": "n1~t1",
+      "kind": "dissolve",
+      "left": "n1~a1",
+      "right": "n1~a2",
+      "cut": 24,
+      "before": 6,
+      "after": 6
+     }
+    ],
+    "warnings": [
+     "The nested cut Inner: transition t2 lies outside the nested clip's range and is left out."
+    ],
+    "nests": [
+     "Inner"
+    ],
+    "nest_ids": {
+     "n1": "Inner"
+    }
+   }
+  }
+ },
+ {
+  "name": "retime_tail",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "r1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 48,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true,
+          "retime": {
+           "speed": {
+            "num": 2,
+            "den": 1
+           },
+           "reverse": false,
+           "sampling": "nearest"
+          }
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "ok": {
+    "schema": "studio.timeline/1.1",
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "updated_at": "2026-01-02T00:00:00Z",
+    "label": "Nested-cut cross-check",
+    "by": "artist",
+    "state": {
+     "active": "tl_1",
+     "timelines": [
+      {
+       "id": "tl_1",
+       "name": "Outer",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "n1~r1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 48,
+           "duration_frames": 24,
+           "enabled": true,
+           "retime": {
+            "speed": {
+             "num": 2,
+             "den": 1
+            },
+            "reverse": false,
+            "sampling": "nearest"
+           }
+          }
+         ]
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      },
+      {
+       "id": "tl_2",
+       "name": "Inner",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1920,
+        "height": 1080,
+        "fit": "fit"
+       },
+       "start_tc_frame": 0,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "r1",
+           "type": "clip",
+           "source": {
+            "kind": "take",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 48,
+           "duration_frames": 48,
+           "record_start_frame": 0,
+           "enabled": true,
+           "retime": {
+            "speed": {
+             "num": 2,
+             "den": 1
+            },
+            "reverse": false,
+            "sampling": "nearest"
+           }
+          }
+         ]
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      }
+     ],
+     "slots": []
+    },
+    "changes": [],
+    "reason": "",
+    "__nests": [
+     "Inner"
+    ],
+    "__nest_ids": {
+     "n1": "Inner"
+    }
+   },
+   "warnings": []
+  },
+  "plan": {
+   "ok": {
+    "timeline_id": "tl_1",
+    "name": "Outer",
+    "rate": {
+     "num": 24,
+     "den": 1
+    },
+    "width": 1920,
+    "height": 1080,
+    "fit": "fit",
+    "start_tc_frame": 0,
+    "overlay_enabled": true,
+    "sound_solo": false,
+    "drop_frame": false,
+    "project_id": "prj_1111111111111111111111111111",
+    "revision": 7,
+    "storyline": [
+     {
+      "id": "n1~r1",
+      "kind": "clip",
+      "track": "V1",
+      "record_start": 0,
+      "duration": 24,
+      "source": {
+       "kind": "take",
+       "ref": "clip_a"
+      },
+      "info": {
+       "path": "/media/clip_a.mp4",
+       "frames": 240,
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "width": 1920,
+       "height": 1080,
+       "has_audio": true,
+       "vfr": false
+      },
+      "source_in": 48,
+      "source_rate": {
+       "num": 24,
+       "den": 1
+      },
+      "audio": false,
+      "enabled": true,
+      "label": "",
+      "retime": {
+       "speed": {
+        "num": 2,
+        "den": 1
+       },
+       "reverse": false,
+       "sampling": "nearest"
+      }
+     }
+    ],
+    "overlays": [],
+    "music": null,
+    "markers": [],
+    "sound_tracks": [],
+    "transitions": [],
+    "warnings": [],
+    "nests": [
+     "Inner"
+    ],
+    "nest_ids": {
+     "n1": "Inner"
+    }
+   }
+  }
+ },
+ {
+  "name": "cycle",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "a1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         },
+         {
+          "id": "n2",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_1"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 24,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "error": {
+    "code": "invalid_timeline",
+    "message": "Nested cuts are nested too deep (or in a cycle)."
+   }
+  },
+  "warnings": [],
+  "plan": {
+   "error": {
+    "code": "invalid_timeline",
+    "message": "Nested cuts are nested too deep (or in a cycle)."
+   }
+  }
+ },
+ {
+  "name": "rate",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner",
+      "rate": {
+       "num": 30,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "a1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "error": {
+    "code": "invalid_timeline",
+    "message": "The nested cut Inner runs at another frame rate."
+   }
+  },
+  "warnings": [],
+  "plan": {
+   "error": {
+    "code": "invalid_timeline",
+    "message": "The nested cut Inner runs at another frame rate."
+   }
+  }
+ },
+ {
+  "name": "not_found",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_x"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "error": {
+    "code": "invalid_timeline",
+    "message": "The nested cut tl_x is not in the document."
+   }
+  },
+  "warnings": [],
+  "plan": {
+   "error": {
+    "code": "invalid_timeline",
+    "message": "The nested cut tl_x is not in the document."
+   }
+  }
+ },
+ {
+  "name": "v2_on_v2",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "c1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "V2",
+        "kind": "video",
+        "role": "overlay",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "a1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "V2",
+        "kind": "video",
+        "role": "overlay",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "i2",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_b"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "error": {
+    "code": "nested_overlay",
+    "message": "The nested cut Inner on V2 has a V2 clip of its own (i2); the film has one picture track above V1."
+   }
+  },
+  "warnings": [],
+  "plan": {
+   "error": {
+    "code": "nested_overlay",
+    "message": "The nested cut Inner on V2 has a V2 clip of its own (i2); the film has one picture track above V1."
+   }
+  }
+ },
+ {
+  "name": "no_v2_track",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "a1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "V2",
+        "kind": "video",
+        "role": "overlay",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "i2",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_b"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "error": {
+    "code": "nested_overlay",
+    "message": "The nested cut has V2 clips; this cut has no V2 track."
+   }
+  },
+  "warnings": [],
+  "plan": {
+   "error": {
+    "code": "nested_overlay",
+    "message": "The nested cut has V2 clips; this cut has no V2 track."
+   }
+  }
+ },
+ {
+  "name": "sound_overlap",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "A1",
+        "kind": "audio",
+        "role": "dialogue",
+        "gain_db": 0,
+        "mute": false,
+        "solo": false,
+        "locked": false,
+        "items": [
+         {
+          "id": "o1",
+          "type": "clip",
+          "source": {
+           "kind": "media",
+           "ref": "snd_1"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 24,
+          "enabled": true,
+          "fade_in_frames": 0,
+          "fade_out_frames": 0
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner Cut",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "a1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         },
+         {
+          "id": "a2",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_b"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 24,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "A1",
+        "kind": "audio",
+        "role": "dialogue",
+        "gain_db": 0,
+        "mute": false,
+        "solo": false,
+        "locked": false,
+        "items": [
+         {
+          "id": "s1",
+          "type": "clip",
+          "source": {
+           "kind": "media",
+           "ref": "snd_1"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true,
+          "fade_in_frames": 6,
+          "fade_out_frames": 6
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "error": {
+    "code": "nested_sound_overlap",
+    "message": "The nested sound n1~s1 overlaps o1 on A1."
+   }
+  },
+  "warnings": [],
+  "plan": {
+   "error": {
+    "code": "nested_sound_overlap",
+    "message": "The nested sound n1~s1 overlaps o1 on A1."
+   }
+  }
+ },
+ {
+  "name": "retime_cut",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 12,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "r1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true,
+          "retime": {
+           "speed": {
+            "num": 2,
+            "den": 1
+           },
+           "reverse": false,
+           "sampling": "nearest"
+          }
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "error": {
+    "code": "nested_retime_cut",
+    "message": "The nested clip starts inside the retimed clip r1; a retimed clip is exported whole or from its first frame."
+   }
+  },
+  "warnings": [],
+  "plan": {
+   "error": {
+    "code": "nested_retime_cut",
+    "message": "The nested clip starts inside the retimed clip r1; a retimed clip is exported whole or from its first frame."
+   }
+  }
+ },
+ {
+  "name": "transition_nest",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "c1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         },
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 24,
+          "enabled": true
+         }
+        ]
+       }
+      ],
+      "transitions": [
+       {
+        "id": "t1",
+        "kind": "dissolve",
+        "left": "c1",
+        "right": "n1",
+        "duration_frames": 12,
+        "alignment": "center"
+       }
+      ],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner Cut",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "a1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 0,
+          "enabled": true
+         },
+         {
+          "id": "a2",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_b"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 24,
+          "record_start_frame": 24,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "A1",
+        "kind": "audio",
+        "role": "dialogue",
+        "gain_db": 0,
+        "mute": false,
+        "solo": false,
+        "locked": false,
+        "items": [
+         {
+          "id": "s1",
+          "type": "clip",
+          "source": {
+           "kind": "media",
+           "ref": "snd_1"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true,
+          "fade_in_frames": 6,
+          "fade_out_frames": 6
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "error": {
+    "code": "nested_transition",
+    "message": "Transition t1 joins a nested cut; the export blends clips inside one cut only, and a transition into or out of a nested cut is not exported yet."
+   }
+  },
+  "warnings": [],
+  "plan": {
+   "error": {
+    "code": "nested_transition",
+    "message": "Transition t1 joins a nested cut; the export blends clips inside one cut only, and a transition into or out of a nested cut is not exported yet."
+   }
+  }
+ },
+ {
+  "name": "sound_no_room",
+  "document": {
+   "schema": "studio.timeline/1.1",
+   "project_id": "prj_1111111111111111111111111111",
+   "revision": 7,
+   "updated_at": "2026-01-02T00:00:00Z",
+   "label": "Nested-cut cross-check",
+   "by": "artist",
+   "state": {
+    "active": "tl_1",
+    "timelines": [
+     {
+      "id": "tl_1",
+      "name": "Outer",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "n1",
+          "type": "clip",
+          "source": {
+           "kind": "cut",
+           "ref": "tl_2"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "A1",
+        "kind": "audio",
+        "role": "dialogue",
+        "gain_db": 0,
+        "mute": false,
+        "solo": false,
+        "locked": false,
+        "items": []
+       },
+       {
+        "id": "A2",
+        "kind": "audio",
+        "role": "dialogue",
+        "gain_db": 0,
+        "mute": false,
+        "solo": false,
+        "locked": false,
+        "items": []
+       },
+       {
+        "id": "A3",
+        "kind": "audio",
+        "role": "music",
+        "gain_db": 0,
+        "mute": false,
+        "solo": false,
+        "locked": false,
+        "items": []
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     },
+     {
+      "id": "tl_2",
+      "name": "Inner",
+      "rate": {
+       "num": 24,
+       "den": 1
+      },
+      "format": {
+       "width": 1920,
+       "height": 1080,
+       "fit": "fit"
+      },
+      "start_tc_frame": 0,
+      "tracks": [
+       {
+        "id": "V1",
+        "kind": "video",
+        "role": "storyline",
+        "enabled": true,
+        "locked": false,
+        "items": [
+         {
+          "id": "a1",
+          "type": "clip",
+          "source": {
+           "kind": "take",
+           "ref": "clip_a"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true
+         }
+        ]
+       },
+       {
+        "id": "A3",
+        "kind": "audio",
+        "role": "effects",
+        "gain_db": 0,
+        "mute": false,
+        "solo": false,
+        "locked": false,
+        "items": [
+         {
+          "id": "s1",
+          "type": "clip",
+          "source": {
+           "kind": "media",
+           "ref": "snd_1"
+          },
+          "source_in_frame": 0,
+          "duration_frames": 48,
+          "record_start_frame": 0,
+          "enabled": true,
+          "fade_in_frames": 0,
+          "fade_out_frames": 0
+         }
+        ]
+       }
+      ],
+      "transitions": [],
+      "markers": []
+     }
+    ],
+    "slots": []
+   },
+   "changes": [],
+   "reason": ""
+  },
+  "timeline_id": null,
+  "flatten": {
+   "error": {
+    "code": "nested_sound_overlap",
+    "message": "The nested sound n1~s1 needs a effects track; the cut has three sound tracks."
+   }
+  },
+  "warnings": [],
+  "plan": {
+   "error": {
+    "code": "nested_sound_overlap",
+    "message": "The nested sound n1~s1 needs a effects track; the cut has three sound tracks."
+   }
+  }
+ }
+]

@@ -205,6 +205,11 @@ pub struct Plan {
     pub project_id: String,
     pub revision: Option<i64>,
     pub warnings: Vec<String>,
+    /// The names of the nested cuts the exported timeline places (first-seen
+    /// order); `nest_ids` maps each nested clip's id to the cut's name so the
+    /// interchange writers can group a nest's pieces into one compound clip.
+    pub nests: Vec<String>,
+    pub nest_ids: std::collections::BTreeMap<String, String>,
 }
 
 impl Plan {
@@ -445,7 +450,7 @@ fn clip(
     ) {
         return Err(ExportError::new(
             "invalid_timeline",
-            &format!("{item_id}.source.kind must be take, picture or media (nested cuts are not ported)."),
+            &format!("{item_id}.source.kind must be take, picture or media."),
         ));
     }
     let audio = raw.get("audio").and_then(Value::as_str).unwrap_or("off");
@@ -675,7 +680,30 @@ pub fn build_plan(
     resolver: &dyn Resolver,
     timeline_id: Option<&str>,
 ) -> Result<Plan, ExportError> {
-    let (_envelope, timeline) = load_timeline(document, timeline_id)?;
+    // Lane w23-bins (CUT-180): a nested cut is exported as what it shows
+    // (export_nest.py), like Resolve renders it.
+    let (mut flattened, nest_warnings) = crate::nest::flatten_document(document, timeline_id)?;
+    let (nests, nest_ids) = {
+        let mut nests: Vec<String> = Vec::new();
+        let mut nest_ids: BTreeMap<String, String> = BTreeMap::new();
+        if let Some(map) = flattened.as_object_mut() {
+            if let Some(value) = map.remove("__nests").and_then(|value| value.as_array().cloned()) {
+                nests = value
+                    .into_iter()
+                    .filter_map(|value| value.as_str().map(ToString::to_string))
+                    .collect();
+            }
+            if let Some(value) = map.remove("__nest_ids").and_then(|value| value.as_object().cloned()) {
+                for (key, value) in value {
+                    if let Some(value) = value.as_str() {
+                        nest_ids.insert(key.clone(), value.to_string());
+                    }
+                }
+            }
+        }
+        (nests, nest_ids)
+    };
+    let (envelope, timeline) = load_timeline(&flattened, timeline_id)?;
     let rate = Rational::rate(timeline.get("rate").unwrap_or(&Value::Null), "rate")?;
     let format = timeline
         .get("format")
@@ -716,7 +744,7 @@ pub fn build_plan(
     let mut music: Option<PlanMusic> = None;
     let mut storyline_found = false;
     let mut raw_sound_tracks: Vec<&Value> = Vec::new();
-    let mut warnings: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = nest_warnings;
     for track in tracks {
         let track_id = track
             .get("id")
@@ -1009,8 +1037,7 @@ pub fn build_plan(
             ));
         }
     }
-    let envelope = document;
-    let state = envelope.get("state").unwrap_or(envelope);
+    let state = envelope.get("state").unwrap_or(&envelope);
     Ok(Plan {
         timeline_id: timeline
             .get("id")
@@ -1042,15 +1069,17 @@ pub fn build_plan(
             .any(|track| track.get("solo").and_then(Value::as_bool) == Some(true)),
         drop_frame,
         project_id: {
-            let value = document
+            let value = envelope
                 .get("project_id")
                 .and_then(Value::as_str)
                 .or_else(|| state.get("project_id").and_then(Value::as_str))
                 .unwrap_or("");
             value.to_string()
         },
-        revision: document.get("revision").and_then(Value::as_i64),
+        revision: envelope.get("revision").and_then(Value::as_i64),
         warnings,
+        nests,
+        nest_ids,
     })
 }
 
@@ -1066,6 +1095,13 @@ fn gain(value: Option<&Value>, where_: &str) -> Result<f64, ExportError> {
         )));
     }
     Ok(value)
+}
+
+/// Track and clip gain, read like the reference's `raw.get("gain_db", 0)`: a missing
+/// key is 0, but a present-but-invalid value is still refused.
+fn gain_field(raw: &Value, key: &str, where_: &str) -> Result<f64, ExportError> {
+    let zero = json!(0);
+    gain(Some(raw.get(key).unwrap_or(&zero)), where_)
 }
 
 fn volume_keys(value: Option<&Value>, item_id: &str) -> Result<Vec<(i64, f64)>, ExportError> {
@@ -1128,7 +1164,7 @@ fn sound_tracks(
                 "Sound track {track_id} role must be dialogue, music or effects."
             )));
         }
-        let track_gain = gain(track.get("gain_db"), &format!("{track_id}.gain_db"))?;
+        let track_gain = gain_field(track, "gain_db", &format!("{track_id}.gain_db"))?;
         let items = track
             .get("items")
             .and_then(Value::as_array)
@@ -1196,7 +1232,7 @@ fn sound_tracks(
                     "{item_id} fades are longer than the clip."
                 )));
             }
-            let clip_gain = gain(raw.get("gain_db"), &format!("{item_id}.gain_db"))?;
+            let clip_gain = gain_field(raw, "gain_db", &format!("{item_id}.gain_db"))?;
             let Some(info) = resolver.resolve_sound(&source) else {
                 offline.push(item_id.to_string());
                 continue;

@@ -303,8 +303,99 @@ pub fn enrich(
                 }
             }
         }
-        // The remaining enrich branches (append / insert / overwrite /
-        // swap_take / place_with_parent) name verbs of later gaps.
+        // Lane w23-bins (CUT-180): a nested cut's facts come from the document
+        // as it stands at this op; any other clip without media_info gets its
+        // facts from the resolver, and offline refuses.
+        if matches!(name, "append" | "insert" | "overwrite") {
+            let target = op.get("clip").cloned();
+            if let Some(mut target) = target.filter(|target| target.is_object()) {
+                let is_cut = target
+                    .get("source")
+                    .and_then(|source| source.get("kind"))
+                    .and_then(Value::as_str)
+                    == Some("cut");
+                if target.get("media_info").is_none() && is_cut {
+                    if let Some(state) = state {
+                        let current = if out.is_empty() {
+                            state.clone()
+                        } else {
+                            cineo_timeline::apply_ops(state, &out, false)
+                                .map(|(current, _)| current)?
+                        };
+                        let wanted = op.get("timeline").cloned().unwrap_or_else(|| {
+                            current
+                                .get("active")
+                                .cloned()
+                                .unwrap_or(Value::String(String::new()))
+                        });
+                        let outer = current
+                            .get("timelines")
+                            .and_then(Value::as_array)
+                            .and_then(|timelines| {
+                                timelines.iter().find(|timeline| {
+                                    timeline.get("id").and_then(Value::as_str) == wanted.as_str()
+                                })
+                            })
+                            .cloned();
+                        let reference = target
+                            .get("source")
+                            .and_then(|source| source.get("ref"))
+                            .cloned()
+                            .unwrap_or(Value::Null);
+                        let (info, source_rate) =
+                            cineo_timeline::nest_media_info(&current, &reference, outer.as_ref())
+                                .map_err(|mut error| {
+                                    error.op_index = Some(index);
+                                    error
+                                })?;
+                        target["media_info"] = info;
+                        if target.get("source_rate").is_none() {
+                            target["source_rate"] = source_rate;
+                        }
+                        op["clip"] = target;
+                        out.push(op);
+                        continue;
+                    }
+                }
+                if target.get("media_info").is_none() {
+                    let reference = target
+                        .get("source")
+                        .and_then(|source| source.get("ref"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let fact = timeline_resolve::resolve(app, directory, project_id, &reference);
+                    if fact.get("status").and_then(Value::as_str) != Some("online") {
+                        let reason = fact
+                            .get("reason")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        return Err(TimelineError {
+                            code: "source_offline".to_string(),
+                            message: format!("ops[{index}]: {reference} is offline ({reason})"),
+                            op_index: Some(index),
+                        });
+                    }
+                    target["media_info"] = fact
+                        .get("media_info")
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
+                    if fact
+                        .get("source_rate")
+                        .is_some_and(|rate| !rate.is_null())
+                        && target.get("source_rate").is_none()
+                    {
+                        target["source_rate"] = fact
+                            .get("source_rate")
+                            .cloned()
+                            .unwrap_or(Value::Null);
+                    }
+                    op["clip"] = target;
+                    out.push(op);
+                    continue;
+                }
+            }
+        }
         out.push(op);
     }
     Ok(out)

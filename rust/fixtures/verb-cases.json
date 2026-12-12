@@ -1,0 +1,3058 @@
+[
+ {
+  "name": "append_nest",
+  "kind": "apply_ops",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_2",
+     "name": "Inner",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "ops": [
+   {
+    "op": "append",
+    "clip": {
+     "id": null,
+     "duration_frames": 48,
+     "source": {
+      "kind": "cut",
+      "ref": "tl_2"
+     },
+     "source_in_frame": 0,
+     "source_rate": {
+      "num": 24,
+      "den": 1
+     },
+     "media_info": {
+      "frames": 48,
+      "width": 1280,
+      "height": 704,
+      "has_audio": false
+     },
+     "audio": "off",
+     "enabled": true,
+     "label": "",
+     "note": ""
+    }
+   }
+  ],
+  "result": {
+   "ok": {
+    "state": {
+     "active": "tl_1",
+     "timelines": [
+      {
+       "id": "tl_1",
+       "name": "Cut 1",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1280,
+        "height": 704,
+        "fit": "fit"
+       },
+       "start_tc_frame": 86400,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "c2",
+           "type": "clip",
+           "duration_frames": 48,
+           "source": {
+            "kind": "cut",
+            "ref": "tl_2"
+           },
+           "source_in_frame": 0,
+           "source_rate": {
+            "num": 24,
+            "den": 1
+           },
+           "media_info": {
+            "frames": 48,
+            "width": 1280,
+            "height": 704,
+            "has_audio": false
+           },
+           "audio": "off",
+           "enabled": true,
+           "label": "",
+           "note": "",
+           "anchors": {
+            "in": null,
+            "out": null
+           }
+          }
+         ]
+        },
+        {
+         "id": "V2",
+         "kind": "video",
+         "role": "overlay",
+         "enabled": true,
+         "locked": false,
+         "items": []
+        },
+        {
+         "id": "M1",
+         "kind": "music",
+         "enabled": true,
+         "locked": false,
+         "music": null
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      },
+      {
+       "id": "tl_2",
+       "name": "Inner",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1280,
+        "height": 704,
+        "fit": "fit"
+       },
+       "start_tc_frame": 86400,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "c1",
+           "type": "clip",
+           "duration_frames": 48,
+           "source": {
+            "kind": "media",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "source_rate": {
+            "num": 24,
+            "den": 1
+           },
+           "media_info": {
+            "frames": 240,
+            "width": 1920,
+            "height": 1080,
+            "has_audio": false
+           },
+           "audio": "off",
+           "enabled": true,
+           "label": "",
+           "note": "",
+           "anchors": {
+            "in": null,
+            "out": null
+           }
+          }
+         ]
+        },
+        {
+         "id": "V2",
+         "kind": "video",
+         "role": "overlay",
+         "enabled": true,
+         "locked": false,
+         "items": []
+        },
+        {
+         "id": "M1",
+         "kind": "music",
+         "enabled": true,
+         "locked": false,
+         "music": null
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      }
+     ],
+     "slots": []
+    },
+    "results": [
+     {
+      "op": "append",
+      "created": [
+       "c2"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "insert_nest_split",
+  "kind": "apply_ops",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_2",
+     "name": "Inner",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "ops": [
+   {
+    "op": "insert",
+    "at_frame": 24,
+    "clip": {
+     "id": null,
+     "duration_frames": 24,
+     "source": {
+      "kind": "cut",
+      "ref": "tl_2"
+     },
+     "source_in_frame": 0,
+     "source_rate": {
+      "num": 24,
+      "den": 1
+     },
+     "media_info": {
+      "frames": 48,
+      "width": 1280,
+      "height": 704,
+      "has_audio": false
+     },
+     "audio": "off",
+     "enabled": true,
+     "label": "",
+     "note": ""
+    }
+   }
+  ],
+  "result": {
+   "ok": {
+    "state": {
+     "active": "tl_1",
+     "timelines": [
+      {
+       "id": "tl_1",
+       "name": "Cut 1",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1280,
+        "height": 704,
+        "fit": "fit"
+       },
+       "start_tc_frame": 86400,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "c1",
+           "type": "clip",
+           "duration_frames": 24,
+           "source": {
+            "kind": "media",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "source_rate": {
+            "num": 24,
+            "den": 1
+           },
+           "media_info": {
+            "frames": 240,
+            "width": 1920,
+            "height": 1080,
+            "has_audio": false
+           },
+           "audio": "off",
+           "enabled": true,
+           "label": "",
+           "note": "",
+           "anchors": {
+            "in": null,
+            "out": null
+           }
+          },
+          {
+           "id": "c3",
+           "type": "clip",
+           "duration_frames": 24,
+           "source": {
+            "kind": "cut",
+            "ref": "tl_2"
+           },
+           "source_in_frame": 0,
+           "source_rate": {
+            "num": 24,
+            "den": 1
+           },
+           "media_info": {
+            "frames": 48,
+            "width": 1280,
+            "height": 704,
+            "has_audio": false
+           },
+           "audio": "off",
+           "enabled": true,
+           "label": "",
+           "note": "",
+           "anchors": {
+            "in": null,
+            "out": null
+           }
+          },
+          {
+           "id": "c2",
+           "type": "clip",
+           "duration_frames": 24,
+           "source": {
+            "kind": "media",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 24,
+           "source_rate": {
+            "num": 24,
+            "den": 1
+           },
+           "media_info": {
+            "frames": 240,
+            "width": 1920,
+            "height": 1080,
+            "has_audio": false
+           },
+           "audio": "off",
+           "enabled": true,
+           "label": "",
+           "note": "",
+           "anchors": {
+            "in": null,
+            "out": null
+           }
+          }
+         ]
+        },
+        {
+         "id": "V2",
+         "kind": "video",
+         "role": "overlay",
+         "enabled": true,
+         "locked": false,
+         "items": []
+        },
+        {
+         "id": "M1",
+         "kind": "music",
+         "enabled": true,
+         "locked": false,
+         "music": null
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      },
+      {
+       "id": "tl_2",
+       "name": "Inner",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1280,
+        "height": 704,
+        "fit": "fit"
+       },
+       "start_tc_frame": 86400,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "c1",
+           "type": "clip",
+           "duration_frames": 48,
+           "source": {
+            "kind": "media",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "source_rate": {
+            "num": 24,
+            "den": 1
+           },
+           "media_info": {
+            "frames": 240,
+            "width": 1920,
+            "height": 1080,
+            "has_audio": false
+           },
+           "audio": "off",
+           "enabled": true,
+           "label": "",
+           "note": "",
+           "anchors": {
+            "in": null,
+            "out": null
+           }
+          }
+         ]
+        },
+        {
+         "id": "V2",
+         "kind": "video",
+         "role": "overlay",
+         "enabled": true,
+         "locked": false,
+         "items": []
+        },
+        {
+         "id": "M1",
+         "kind": "music",
+         "enabled": true,
+         "locked": false,
+         "music": null
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      }
+     ],
+     "slots": []
+    },
+    "results": [
+     {
+      "op": "insert",
+      "split": "c2",
+      "created": [
+       "c3"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "overwrite_nest",
+  "kind": "apply_ops",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "o1",
+         "type": "clip",
+         "duration_frames": 24,
+         "source": {
+          "kind": "media",
+          "ref": "clip_b"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 120,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         },
+         "record_start_frame": 0
+        }
+       ]
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_2",
+     "name": "Inner",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "ops": [
+   {
+    "op": "overwrite",
+    "at_frame": 0,
+    "clip": {
+     "id": null,
+     "duration_frames": 48,
+     "source": {
+      "kind": "cut",
+      "ref": "tl_2"
+     },
+     "source_in_frame": 0,
+     "source_rate": {
+      "num": 24,
+      "den": 1
+     },
+     "media_info": {
+      "frames": 48,
+      "width": 1280,
+      "height": 704,
+      "has_audio": false
+     },
+     "audio": "off",
+     "enabled": true,
+     "label": "",
+     "note": ""
+    }
+   }
+  ],
+  "result": {
+   "ok": {
+    "state": {
+     "active": "tl_1",
+     "timelines": [
+      {
+       "id": "tl_1",
+       "name": "Cut 1",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1280,
+        "height": 704,
+        "fit": "fit"
+       },
+       "start_tc_frame": 86400,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": []
+        },
+        {
+         "id": "V2",
+         "kind": "video",
+         "role": "overlay",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "c2",
+           "type": "clip",
+           "duration_frames": 48,
+           "source": {
+            "kind": "cut",
+            "ref": "tl_2"
+           },
+           "source_in_frame": 0,
+           "source_rate": {
+            "num": 24,
+            "den": 1
+           },
+           "media_info": {
+            "frames": 48,
+            "width": 1280,
+            "height": 704,
+            "has_audio": false
+           },
+           "audio": "off",
+           "enabled": true,
+           "label": "",
+           "note": "",
+           "anchors": {
+            "in": null,
+            "out": null
+           },
+           "record_start_frame": 0
+          }
+         ]
+        },
+        {
+         "id": "M1",
+         "kind": "music",
+         "enabled": true,
+         "locked": false,
+         "music": null
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      },
+      {
+       "id": "tl_2",
+       "name": "Inner",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1280,
+        "height": 704,
+        "fit": "fit"
+       },
+       "start_tc_frame": 86400,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": [
+          {
+           "id": "c1",
+           "type": "clip",
+           "duration_frames": 48,
+           "source": {
+            "kind": "media",
+            "ref": "clip_a"
+           },
+           "source_in_frame": 0,
+           "source_rate": {
+            "num": 24,
+            "den": 1
+           },
+           "media_info": {
+            "frames": 240,
+            "width": 1920,
+            "height": 1080,
+            "has_audio": false
+           },
+           "audio": "off",
+           "enabled": true,
+           "label": "",
+           "note": "",
+           "anchors": {
+            "in": null,
+            "out": null
+           }
+          }
+         ]
+        },
+        {
+         "id": "V2",
+         "kind": "video",
+         "role": "overlay",
+         "enabled": true,
+         "locked": false,
+         "items": []
+        },
+        {
+         "id": "M1",
+         "kind": "music",
+         "enabled": true,
+         "locked": false,
+         "music": null
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      }
+     ],
+     "slots": []
+    },
+    "results": [
+     {
+      "op": "overwrite",
+      "created": [
+       "c2"
+      ],
+      "removed": [
+       "o1"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "delete_unused",
+  "kind": "apply_ops",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_2",
+     "name": "Inner",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "ops": [
+   {
+    "op": "delete_timeline",
+    "id": "tl_2"
+   }
+  ],
+  "result": {
+   "ok": {
+    "state": {
+     "active": "tl_1",
+     "timelines": [
+      {
+       "id": "tl_1",
+       "name": "Cut 1",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1280,
+        "height": 704,
+        "fit": "fit"
+       },
+       "start_tc_frame": 86400,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": []
+        },
+        {
+         "id": "V2",
+         "kind": "video",
+         "role": "overlay",
+         "enabled": true,
+         "locked": false,
+         "items": []
+        },
+        {
+         "id": "M1",
+         "kind": "music",
+         "enabled": true,
+         "locked": false,
+         "music": null
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      }
+     ],
+     "slots": []
+    },
+    "results": [
+     {
+      "op": "delete_timeline",
+      "removed": [
+       "tl_2"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "delete_active",
+  "kind": "apply_ops",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_2",
+     "name": "Inner",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "ops": [
+   {
+    "op": "set_active",
+    "id": "tl_2"
+   },
+   {
+    "op": "delete_timeline",
+    "id": "tl_2"
+   }
+  ],
+  "result": {
+   "ok": {
+    "state": {
+     "active": "tl_1",
+     "timelines": [
+      {
+       "id": "tl_1",
+       "name": "Cut 1",
+       "rate": {
+        "num": 24,
+        "den": 1
+       },
+       "format": {
+        "width": 1280,
+        "height": 704,
+        "fit": "fit"
+       },
+       "start_tc_frame": 86400,
+       "tracks": [
+        {
+         "id": "V1",
+         "kind": "video",
+         "role": "storyline",
+         "enabled": true,
+         "locked": false,
+         "items": []
+        },
+        {
+         "id": "V2",
+         "kind": "video",
+         "role": "overlay",
+         "enabled": true,
+         "locked": false,
+         "items": []
+        },
+        {
+         "id": "M1",
+         "kind": "music",
+         "enabled": true,
+         "locked": false,
+         "music": null
+        }
+       ],
+       "transitions": [],
+       "markers": []
+      }
+     ],
+     "slots": []
+    },
+    "results": [
+     {
+      "op": "set_active"
+     },
+     {
+      "op": "delete_timeline",
+      "removed": [
+       "tl_2"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "delete_last_cut",
+  "kind": "apply_ops",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "ops": [
+   {
+    "op": "delete_timeline",
+    "id": "tl_1"
+   }
+  ],
+  "result": {
+   "error": {
+    "code": "last_cut",
+    "message": "Cut 1 is the project's only cut",
+    "op_index": 0
+   }
+  }
+ },
+ {
+  "name": "delete_cut_in_use",
+  "kind": "apply_ops",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c2",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "cut",
+          "ref": "tl_2"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 48,
+          "width": 1280,
+          "height": 704,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_2",
+     "name": "Inner",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "ops": [
+   {
+    "op": "delete_timeline",
+    "id": "tl_2"
+   }
+  ],
+  "result": {
+   "error": {
+    "code": "cut_in_use",
+    "message": "Inner is inside Cut 1",
+    "op_index": 0
+   }
+  }
+ },
+ {
+  "name": "nest_not_found",
+  "kind": "apply_ops",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_2",
+     "name": "Inner",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "ops": [
+   {
+    "op": "append",
+    "clip": {
+     "id": null,
+     "duration_frames": 48,
+     "source": {
+      "kind": "cut",
+      "ref": "tl_missing"
+     },
+     "source_in_frame": 0,
+     "source_rate": {
+      "num": 24,
+      "den": 1
+     },
+     "media_info": {
+      "frames": 48,
+      "width": 1280,
+      "height": 704,
+      "has_audio": false
+     },
+     "audio": "off",
+     "enabled": true,
+     "label": "",
+     "note": ""
+    }
+   }
+  ],
+  "result": {
+   "error": {
+    "code": "not_found",
+    "message": "tl_1: the nested cut tl_missing does not exist",
+    "op_index": 0
+   }
+  }
+ },
+ {
+  "name": "nest_rate",
+  "kind": "apply_ops",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_2",
+     "name": "Inner",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_30",
+     "name": "Fast",
+     "rate": {
+      "num": 30,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 96,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "ops": [
+   {
+    "op": "append",
+    "clip": {
+     "id": null,
+     "duration_frames": 48,
+     "source": {
+      "kind": "cut",
+      "ref": "tl_30"
+     },
+     "source_in_frame": 0,
+     "source_rate": {
+      "num": 30,
+      "den": 1
+     },
+     "media_info": {
+      "frames": 96,
+      "width": 1280,
+      "height": 704,
+      "has_audio": false
+     },
+     "audio": "off",
+     "enabled": true,
+     "label": "",
+     "note": ""
+    }
+   }
+  ],
+  "result": {
+   "error": {
+    "code": "nest_rate",
+    "message": "tl_1: the nested cut Fast runs at 30/1 fps, this cut at 24/1",
+    "op_index": 0
+   }
+  }
+ },
+ {
+  "name": "nest_cycle",
+  "kind": "apply_ops",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_2",
+     "name": "Inner",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "ops": [
+   {
+    "op": "append",
+    "timeline": "tl_1",
+    "clip": {
+     "id": null,
+     "duration_frames": 48,
+     "source": {
+      "kind": "cut",
+      "ref": "tl_1"
+     },
+     "source_in_frame": 0,
+     "source_rate": {
+      "num": 24,
+      "den": 1
+     },
+     "media_info": {
+      "frames": 48,
+      "width": 1280,
+      "height": 704,
+      "has_audio": false
+     },
+     "audio": "off",
+     "enabled": true,
+     "label": "",
+     "note": ""
+    }
+   }
+  ],
+  "result": {
+   "error": {
+    "code": "nest_cycle",
+    "message": "a cut cannot contain itself (Cut 1 > Cut 1)",
+    "op_index": 0
+   }
+  }
+ },
+ {
+  "name": "nest_cycle_two",
+  "kind": "apply_ops",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c2",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "cut",
+          "ref": "tl_2"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 48,
+          "width": 1280,
+          "height": 704,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_2",
+     "name": "Inner",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "ops": [
+   {
+    "op": "append",
+    "timeline": "tl_2",
+    "clip": {
+     "id": null,
+     "duration_frames": 48,
+     "source": {
+      "kind": "cut",
+      "ref": "tl_1"
+     },
+     "source_in_frame": 0,
+     "source_rate": {
+      "num": 24,
+      "den": 1
+     },
+     "media_info": {
+      "frames": 48,
+      "width": 1280,
+      "height": 704,
+      "has_audio": false
+     },
+     "audio": "off",
+     "enabled": true,
+     "label": "",
+     "note": ""
+    }
+   }
+  ],
+  "result": {
+   "error": {
+    "code": "nest_cycle",
+    "message": "a cut cannot contain itself (Cut 1 > Inner > Cut 1)",
+    "op_index": 0
+   }
+  }
+ },
+ {
+  "name": "media_info_ok",
+  "kind": "media_info",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_2",
+     "name": "Inner",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "media_ref": "tl_2",
+  "outer_id": null,
+  "result": {
+   "ok": {
+    "media_info": {
+     "frames": 48,
+     "width": 1280,
+     "height": 704,
+     "has_audio": false
+    },
+    "source_rate": {
+     "num": 24,
+     "den": 1
+    }
+   }
+  }
+ },
+ {
+  "name": "media_info_not_found",
+  "kind": "media_info",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_2",
+     "name": "Inner",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "media_ref": "tl_missing",
+  "outer_id": null,
+  "result": {
+   "error": {
+    "code": "not_found",
+    "message": "the cut tl_missing does not exist"
+   }
+  }
+ },
+ {
+  "name": "media_info_empty",
+  "kind": "media_info",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_e",
+     "name": "Empty",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "media_ref": "tl_e",
+  "outer_id": null,
+  "result": {
+   "error": {
+    "code": "nest_empty",
+    "message": "the cut Empty is empty; there is nothing to place"
+   }
+  }
+ },
+ {
+  "name": "media_info_self",
+  "kind": "media_info",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_2",
+     "name": "Inner",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "media_ref": "tl_1",
+  "outer_id": "tl_1",
+  "result": {
+   "error": {
+    "code": "nest_cycle",
+    "message": "a cut cannot contain itself (Cut 1)"
+   }
+  }
+ },
+ {
+  "name": "media_info_nonstring",
+  "kind": "media_info",
+  "base": {
+   "active": "tl_1",
+   "timelines": [
+    {
+     "id": "tl_1",
+     "name": "Cut 1",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    },
+    {
+     "id": "tl_2",
+     "name": "Inner",
+     "rate": {
+      "num": 24,
+      "den": 1
+     },
+     "format": {
+      "width": 1280,
+      "height": 704,
+      "fit": "fit"
+     },
+     "start_tc_frame": 86400,
+     "tracks": [
+      {
+       "id": "V1",
+       "kind": "video",
+       "role": "storyline",
+       "enabled": true,
+       "locked": false,
+       "items": [
+        {
+         "id": "c1",
+         "type": "clip",
+         "duration_frames": 48,
+         "source": {
+          "kind": "media",
+          "ref": "clip_a"
+         },
+         "source_in_frame": 0,
+         "source_rate": {
+          "num": 24,
+          "den": 1
+         },
+         "media_info": {
+          "frames": 240,
+          "width": 1920,
+          "height": 1080,
+          "has_audio": false
+         },
+         "audio": "off",
+         "enabled": true,
+         "label": "",
+         "note": "",
+         "anchors": {
+          "in": null,
+          "out": null
+         }
+        }
+       ]
+      },
+      {
+       "id": "V2",
+       "kind": "video",
+       "role": "overlay",
+       "enabled": true,
+       "locked": false,
+       "items": []
+      },
+      {
+       "id": "M1",
+       "kind": "music",
+       "enabled": true,
+       "locked": false,
+       "music": null
+      }
+     ],
+     "transitions": [],
+     "markers": []
+    }
+   ],
+   "slots": []
+  },
+  "media_ref": null,
+  "outer_id": null,
+  "result": {
+   "error": {
+    "code": "not_found",
+    "message": "the cut None does not exist"
+   }
+  }
+ }
+]

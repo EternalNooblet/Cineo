@@ -342,6 +342,8 @@ mod tests {
             project_id: "pr1".to_string(),
             revision: None,
             warnings: Vec::new(),
+            nests: Vec::new(),
+            nest_ids: std::collections::BTreeMap::new(),
         }
     }
 

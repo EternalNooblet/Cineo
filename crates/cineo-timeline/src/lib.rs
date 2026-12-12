@@ -6,8 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
+mod nest;
 mod volume;
 
+pub use nest::{check_state as check_nest_state, media_info as nest_media_info, nested_refs, timeline_length};
 pub use volume::{duck_inputs, duck_on, key_sources, reduck, KeySource};
 
 #[derive(Debug, thiserror::Error)]
@@ -632,6 +634,966 @@ fn place_music(state: &mut Value, op: &Value) -> Result<Value, TimelineError> {
     }))
 }
 
+// --- the edit algebra (lane w23-bins and the basic picture verbs) -----------------------
+//
+// Ports the clip-construction and placement helpers of
+// `dashboard/timeline/ops.py` (`_starts`, `_end`, `_make_clip`, `_split_item`,
+// `_shift_in`/`_shift_out`, `_insert`) and the `append`/`insert`/`overwrite`
+// verbs, plus `delete_timeline` from `nest.py`. The state is navigated by
+// indices (the reference deep-copies; this port mutates the batch state in
+// place, which `apply_ops` already clones per batch).
+
+const INF: i64 = 1_i64 << 40; // MAX_FRAME
+
+fn bad(message: String) -> TimelineError {
+    TimelineError::new("invalid_op", &message)
+}
+
+/// `_args`: every argument is one of `required | optional | {op, timeline}`.
+fn check_args(op: &Value, required: &[&str], optional: &[&str]) -> Result<(), TimelineError> {
+    for key in op.as_object().into_iter().flat_map(|map| map.keys()) {
+        let known = required.contains(&key.as_str())
+            || optional.contains(&key.as_str())
+            || key == "op"
+            || key == "timeline";
+        if !known {
+            return Err(bad(format!(
+                "{}: unknown argument {key}",
+                op.get("op").and_then(Value::as_str).unwrap_or("?")
+            )));
+        }
+    }
+    for key in required {
+        if op.get(*key).is_none() {
+            return Err(bad(format!(
+                "{}: missing argument {key}",
+                op.get("op").and_then(Value::as_str).unwrap_or("?")
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn int_arg(op: &Value, name: &str, minimum: i64, maximum: i64) -> Result<i64, TimelineError> {
+    match op.get(name).and_then(Value::as_i64) {
+        Some(value) if (minimum..=maximum).contains(&value) => Ok(value),
+        _ => Err(bad(format!("{name} must be an integer in {minimum}..{maximum}"))),
+    }
+}
+
+/// `_free`: items at their own record frames (V2 and the sound tracks), not a
+/// magnetic storyline.
+fn free_track(track: &Value) -> bool {
+    track.get("kind").and_then(Value::as_str) == Some("audio")
+        || track.get("role").and_then(Value::as_str) == Some("overlay")
+}
+
+/// `_starts`: the record start frame of every item of a track. A storyline is
+/// magnetic (items butt up); a free track keeps each item's own start.
+fn starts(track: &Value) -> Vec<i64> {
+    let items = track.get("items").and_then(Value::as_array);
+    if free_track(track) {
+        return items
+            .into_iter()
+            .flatten()
+            .map(|item| item.get("record_start_frame").and_then(Value::as_i64).unwrap_or(0))
+            .collect();
+    }
+    let mut out = Vec::new();
+    let mut at = 0_i64;
+    for item in items.into_iter().flatten() {
+        out.push(at);
+        at += item.get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
+    }
+    out
+}
+
+/// `_end`: the record frame just past the track's last item.
+fn end_of(track: &Value) -> i64 {
+    let items = track.get("items").and_then(Value::as_array);
+    let Some(items) = items else { return 0 };
+    let Some(last) = items.last() else { return 0 };
+    let starts = starts(track);
+    let start = starts.last().copied().unwrap_or(0);
+    start + last.get("duration_frames").and_then(Value::as_i64).unwrap_or(0)
+}
+
+/// `_moving`: a picture clip with a frame count reads media (a still does not).
+fn moving(item: &Value) -> bool {
+    item.get("type").and_then(Value::as_str) == Some("clip")
+        && item
+            .get("media_info")
+            .and_then(|info| info.get("frames"))
+            .is_some_and(|frames| !frames.is_null())
+}
+
+/// `_to_src`: record frames -> source frames, toward zero.
+fn to_src(frames: i64, item: &Value, rate: &Value) -> i64 {
+    let source_rate = item.get("source_rate").cloned().unwrap_or_else(|| rate.clone());
+    let magnitude = (frames.abs()
+        * source_rate.get("num").and_then(Value::as_i64).unwrap_or(1)
+        * rate.get("den").and_then(Value::as_i64).unwrap_or(1))
+        / (source_rate.get("den").and_then(Value::as_i64).unwrap_or(1)
+            * rate.get("num").and_then(Value::as_i64).unwrap_or(1));
+    if frames >= 0 {
+        magnitude
+    } else {
+        -magnitude
+    }
+}
+
+/// `_to_rec`: source frames -> record frames, toward zero.
+fn to_rec(frames: i64, item: &Value, rate: &Value) -> i64 {
+    let source_rate = item.get("source_rate").cloned().unwrap_or_else(|| rate.clone());
+    (frames
+        * source_rate.get("den").and_then(Value::as_i64).unwrap_or(1)
+        * rate.get("num").and_then(Value::as_i64).unwrap_or(1))
+        / (source_rate.get("num").and_then(Value::as_i64).unwrap_or(1)
+            * rate.get("den").and_then(Value::as_i64).unwrap_or(1))
+}
+
+/// `used_source_frames`: source frames a clip of `duration` record frames
+/// consumes (rounded up).
+fn used_source_frames(duration: i64, source_rate: &Value, rate: &Value) -> i64 {
+    let numerator = duration
+        * source_rate.get("num").and_then(Value::as_i64).unwrap_or(1)
+        * rate.get("den").and_then(Value::as_i64).unwrap_or(1);
+    let denominator = source_rate.get("den").and_then(Value::as_i64).unwrap_or(1)
+        * rate.get("num").and_then(Value::as_i64).unwrap_or(1);
+    if denominator == 0 {
+        return 0;
+    }
+    (numerator + denominator - 1) / denominator // ceiling division
+}
+
+/// `clip_source_frames`: source frames a picture clip reads (a constant-speed
+/// clip reads `duration * speed`; stills and freezes read none/one).
+fn clip_source_frames(item: &Value, rate: &Value) -> i64 {
+    let retime = item.get("retime");
+    if let Some(retime) = retime {
+        let speed = retime.get("speed");
+        if speed.and_then(|speed| speed.get("num")).and_then(Value::as_i64) == Some(0) {
+            return 1; // a freeze reads one frame
+        }
+        if let Some(speed) = speed {
+            let effective = json!({
+                "num": rate.get("num").and_then(Value::as_i64).unwrap_or(1)
+                    * speed.get("num").and_then(Value::as_i64).unwrap_or(1),
+                "den": rate.get("den").and_then(Value::as_i64).unwrap_or(1)
+                    * speed.get("den").and_then(Value::as_i64).unwrap_or(1),
+            });
+            let duration = item.get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
+            return used_source_frames(duration, &effective, rate);
+        }
+    }
+    let source_rate = item.get("source_rate").cloned().unwrap_or_else(|| rate.clone());
+    let duration = item.get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
+    used_source_frames(duration, &source_rate, rate)
+}
+
+/// `handles`: record frames of media before the clip's first frame and after
+/// its last (`INF` for stills, gaps and freezes). A reversed clip's first frame
+/// is its last source frame. The trim/roll/slip verbs of the speed-ramps gap
+/// are the first callers.
+#[allow(dead_code)]
+fn handles(item: &Value, rate: &Value) -> (i64, i64) {
+    let frames = item
+        .get("media_info")
+        .and_then(|info| info.get("frames"))
+        .and_then(Value::as_i64);
+    let frozen = item
+        .get("retime")
+        .and_then(|retime| retime.get("speed"))
+        .and_then(|speed| speed.get("num"))
+        .and_then(Value::as_i64)
+        == Some(0);
+    if item.get("type").and_then(Value::as_str) != Some("clip") || frames.is_none() || frozen {
+        return (INF, INF);
+    }
+    let frames = frames.unwrap_or(0);
+    let source_in = item.get("source_in_frame").and_then(Value::as_i64).unwrap_or(0);
+    let duration = item.get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
+    let reversed = item
+        .get("retime")
+        .and_then(|retime| retime.get("reverse"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    // effective rate = source rate times the clip's speed
+    let source_rate = item.get("source_rate").cloned().unwrap_or_else(|| rate.clone());
+    let mut effective = source_rate.clone();
+    if let Some(speed) = item.get("retime").and_then(|retime| retime.get("speed")) {
+        effective = json!({
+            "num": source_rate.get("num").and_then(Value::as_i64).unwrap_or(1)
+                * speed.get("num").and_then(Value::as_i64).unwrap_or(1),
+            "den": source_rate.get("den").and_then(Value::as_i64).unwrap_or(1)
+                * speed.get("den").and_then(Value::as_i64).unwrap_or(1),
+        });
+    }
+    let rec_floor = |frames: i64| -> i64 {
+        (frames
+            * effective.get("den").and_then(Value::as_i64).unwrap_or(1)
+            * rate.get("num").and_then(Value::as_i64).unwrap_or(1))
+            / (effective.get("num").and_then(Value::as_i64).unwrap_or(1)
+                * rate.get("den").and_then(Value::as_i64).unwrap_or(1))
+    };
+    let before = rec_floor(source_in);
+    let after = rec_floor(frames - source_in) - duration;
+    if reversed {
+        (after, before)
+    } else {
+        (before, after)
+    }
+}
+
+#[allow(dead_code)]
+fn head_of(item: &Value, rate: &Value) -> i64 {
+    if moving(item) {
+        handles(item, rate).0
+    } else {
+        INF
+    }
+}
+
+#[allow(dead_code)]
+fn tail_of(item: &Value, rate: &Value) -> i64 {
+    if moving(item) {
+        handles(item, rate).1
+    } else {
+        INF
+    }
+}
+
+fn retimed(item: &Value) -> bool {
+    item.get("type").and_then(Value::as_str) == Some("clip") && item.get("retime").is_some()
+}
+
+/// `_all_ids`: every id in the document (slots, cuts, markers, transitions,
+/// tracks and items) — the id space `new_id` counts past.
+fn all_ids_full(state: &Value) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for slot in state.get("slots").and_then(Value::as_array).into_iter().flatten() {
+        if let Some(id) = slot.get("id").and_then(Value::as_str) {
+            out.insert(id.to_string());
+        }
+    }
+    for timeline in state.get("timelines").and_then(Value::as_array).into_iter().flatten() {
+        if let Some(id) = timeline.get("id").and_then(Value::as_str) {
+            out.insert(id.to_string());
+        }
+        for marker in timeline.get("markers").and_then(Value::as_array).into_iter().flatten() {
+            if let Some(id) = marker.get("id").and_then(Value::as_str) {
+                out.insert(id.to_string());
+            }
+        }
+        for transition in timeline.get("transitions").and_then(Value::as_array).into_iter().flatten() {
+            if let Some(id) = transition.get("id").and_then(Value::as_str) {
+                out.insert(id.to_string());
+            }
+        }
+        for track in timeline.get("tracks").and_then(Value::as_array).into_iter().flatten() {
+            if let Some(id) = track.get("id").and_then(Value::as_str) {
+                out.insert(id.to_string());
+            }
+            for item in track.get("items").and_then(Value::as_array).into_iter().flatten() {
+                if let Some(id) = item.get("id").and_then(Value::as_str) {
+                    out.insert(id.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `new_id` with a reserved set: one past the highest `<prefix><n>` in use.
+fn new_id_reserved(state: &Value, prefix: &str, reserved: &BTreeSet<String>) -> String {
+    let mut highest = 0_u64;
+    for id in all_ids_full(state).union(reserved) {
+        if let Some(number) = id
+            .strip_prefix(prefix)
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|_| id.len() <= prefix.len() + 9)
+        {
+            highest = highest.max(number);
+        }
+    }
+    format!("{prefix}{}", highest + 1)
+}
+
+/// `_make_clip`: build the clip item from a placement spec. `media_info` must
+/// already be resolved (the enrich step fills a nested cut's from the document).
+fn make_clip(
+    state: &Value,
+    timeline: &Value,
+    spec: &Value,
+    overlay: bool,
+    start: i64,
+    reserved: &mut BTreeSet<String>,
+) -> Result<Value, TimelineError> {
+    let Some(spec) = spec.as_object() else {
+        return Err(bad("clip must be an object".to_string()));
+    };
+    let allowed = [
+        "id", "source", "source_in_frame", "duration_frames", "source_rate", "media_info", "audio",
+        "enabled", "label", "note",
+    ];
+    for key in spec.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(bad(format!("clip: unknown field {key}")));
+        }
+    }
+    for key in ["source", "media_info"] {
+        if spec.get(key).is_none() {
+            return Err(bad(format!("clip: missing field {key}")));
+        }
+    }
+    let timeline_rate = timeline.get("rate").cloned().unwrap_or_else(|| json!({"num": 24, "den": 1}));
+    // `spec.get("id") or new_id(...)`: a falsy id (None or "") falls back to the counter.
+    let ident = match spec.get("id").and_then(Value::as_str) {
+        Some(id) if !id.is_empty() => id.to_string(),
+        _ => new_id_reserved(state, "c", reserved),
+    };
+    if all_ids_full(state).contains(&ident) || reserved.contains(&ident) {
+        return Err(bad(format!("clip id {ident} is already used")));
+    }
+    // `spec.get("source_in_frame", 0)`, then a strict int type check (a float or a
+    // string refuses; the reference's `type(...) is not int` rejects bools too).
+    let source_in = match spec.get("source_in_frame") {
+        None => 0,
+        Some(Value::Number(number)) if number.is_i64() => number.as_i64().unwrap_or(0),
+        Some(_) => {
+            return Err(bad(
+                "clip: media_info, source_in_frame or source_rate is invalid".to_string(),
+            ))
+        }
+    };
+    let source_rate = spec
+        .get("source_rate")
+        .cloned()
+        .unwrap_or_else(|| timeline_rate.clone());
+    let media_info = spec.get("media_info").cloned().unwrap_or(Value::Null);
+    let rate_ok = source_rate.is_object()
+        && ["num", "den"].iter().all(|key| match source_rate.get(*key) {
+            Some(Value::Number(number)) if number.is_i64() => number.as_i64().is_some_and(|value| value >= 1),
+            _ => false,
+        });
+    if !rate_ok || !media_info.is_object() {
+        return Err(bad("clip: media_info, source_in_frame or source_rate is invalid".to_string()));
+    }
+    let frames = media_info.get("frames");
+    let duration = if let Some(duration) = spec.get("duration_frames") {
+        // the reference stores whatever was given (validate_state refuses the rest)
+        duration.clone()
+    } else if let Some(frames) = frames.filter(|frames| frames.is_i64()) {
+        let probe = json!({"source_rate": source_rate});
+        Value::from(to_rec(
+            frames.as_i64().unwrap_or(0) - source_in,
+            &probe,
+            &timeline_rate,
+        ))
+    } else {
+        return Err(bad("clip: a still needs duration_frames".to_string()));
+    };
+    let mut item = json!({
+        "id": ident,
+        "type": "clip",
+        "duration_frames": duration,
+        "source": spec.get("source").cloned().unwrap_or(Value::Null),
+        "source_in_frame": source_in,
+        "source_rate": source_rate,
+        "media_info": media_info,
+        "audio": spec.get("audio").and_then(Value::as_str).unwrap_or("off"),
+        "enabled": spec.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+        "label": spec.get("label").and_then(Value::as_str).unwrap_or(""),
+        "note": spec.get("note").and_then(Value::as_str).unwrap_or(""),
+        "anchors": {"in": null, "out": null}
+    });
+    if overlay {
+        item["record_start_frame"] = Value::from(start);
+    }
+    reserved.insert(ident);
+    Ok(item)
+}
+
+/// `frozen`: a retimed clip at speed 0.
+fn frozen(item: &Value) -> bool {
+    item.get("retime")
+        .and_then(|retime| retime.get("speed"))
+        .and_then(|speed| speed.get("num"))
+        .and_then(Value::as_i64)
+        == Some(0)
+}
+
+/// `reversed_clip`: a retimed clip playing backwards.
+fn reversed_clip(item: &Value) -> bool {
+    item.get("retime")
+        .and_then(|retime| retime.get("reverse"))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+/// `effective_rate`: the source rate times the clip's speed.
+fn effective_rate(item: &Value) -> Value {
+    let rate = item.get("source_rate").cloned().unwrap_or_else(|| json!({"num": 1, "den": 1}));
+    let Some(speed) = item.get("retime").and_then(|retime| retime.get("speed")) else {
+        return rate;
+    };
+    json!({
+        "num": rate.get("num").and_then(Value::as_i64).unwrap_or(1)
+            * speed.get("num").and_then(Value::as_i64).unwrap_or(1),
+        "den": rate.get("den").and_then(Value::as_i64).unwrap_or(1)
+            * speed.get("den").and_then(Value::as_i64).unwrap_or(1),
+    })
+}
+
+/// `_edge_moved`: after a retimed clip's `edge` moved (its duration is already
+/// new) the source end that edge shows follows, the other end stays. A forward
+/// clip's in edge shows its lowest source frame, a reversed clip's out edge
+/// does; a freeze keeps its one frame.
+fn edge_moved(item: &mut Value, edge: &str, old_duration: i64, rate: &Value) {
+    if !moving(item) || frozen(item) {
+        return;
+    }
+    if (edge == "in") != reversed_clip(item) {
+        let mut probe = item.clone();
+        probe["duration_frames"] = Value::from(old_duration);
+        let source_in = item.get("source_in_frame").and_then(Value::as_i64).unwrap_or(0);
+        let high = source_in + clip_source_frames(&probe, rate);
+        item["source_in_frame"] = Value::from(high - clip_source_frames(item, rate));
+    }
+}
+
+/// `_shift_in`: the in edge moved `applied` record frames later and the
+/// duration shrank by it.
+fn shift_in(item: &mut Value, applied: i64, rate: &Value) {
+    if retimed(item) {
+        let duration = item.get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
+        item["duration_frames"] = Value::from(duration - applied);
+        edge_moved(item, "in", duration, rate);
+        return;
+    }
+    if moving(item) {
+        let source_in = item.get("source_in_frame").and_then(Value::as_i64).unwrap_or(0);
+        item["source_in_frame"] = Value::from(source_in + to_src(applied, item, rate));
+    }
+    let duration = item.get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
+    item["duration_frames"] = Value::from(duration - applied);
+}
+
+/// `_shift_out`: the out edge moved `applied` record frames later (the duration
+/// grew by it).
+fn shift_out(item: &mut Value, applied: i64, rate: &Value) {
+    let duration = item.get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
+    item["duration_frames"] = Value::from(duration + applied);
+    if retimed(item) {
+        edge_moved(item, "out", duration, rate);
+    }
+}
+
+/// `_split_retimed`: source ranges of the two parts of a retimed clip
+/// (durations already set): a forward clip's right part starts where the left
+/// part's frames run to; a reversed clip's right part keeps the lowest frames
+/// and the left part keeps the highest end.
+fn split_retimed(left: &mut Value, right: &mut Value, whole: i64, rate: &Value) {
+    if frozen(left) || !moving(left) {
+        return;
+    }
+    if reversed_clip(left) {
+        let mut probe = left.clone();
+        probe["duration_frames"] = Value::from(whole);
+        let source_in = left.get("source_in_frame").and_then(Value::as_i64).unwrap_or(0);
+        let high = source_in + clip_source_frames(&probe, rate);
+        left["source_in_frame"] = Value::from(high - clip_source_frames(left, rate));
+    } else {
+        let eff = effective_rate(left);
+        let probe = json!({"source_rate": eff});
+        let duration = left.get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
+        let source_in = left.get("source_in_frame").and_then(Value::as_i64).unwrap_or(0);
+        right["source_in_frame"] = Value::from(source_in + to_src(duration, &probe, rate));
+    }
+}
+
+/// `split_prefix`: the id prefix `_split_item` gives the right part (a gap
+/// stays a gap, a sound track's clip is an `a` id, a picture's a `c` id).
+fn split_prefix(item: &Value, track: &Value) -> &'static str {
+    if item.get("type").and_then(Value::as_str) == Some("gap") {
+        "g"
+    } else if track.get("kind").and_then(Value::as_str) == Some("audio") {
+        "a"
+    } else {
+        "c"
+    }
+}
+
+/// `_split_item`: blade one item at record frame `at` (strictly inside). The
+/// right part's id is precomputed by the caller (the track it splits sits
+/// outside `state` while the blade runs, so the counter must see the whole
+/// document). Returns the right part's id.
+fn split_item(
+    state: &mut Value,
+    timeline_index: usize,
+    rate: &Value,
+    track: &mut Value,
+    index: usize,
+    at: i64,
+    reserved: &mut BTreeSet<String>,
+    right_id: String,
+) -> Result<String, TimelineError> {
+    let track_starts = starts(track);
+    let start = track_starts.get(index).copied().unwrap_or(0);
+    let offset = at - start;
+    // capture the track's shape before the items borrow
+    let free = free_track(track);
+    let video = track.get("kind").and_then(Value::as_str) == Some("video");
+    let items = track.get_mut("items").and_then(Value::as_array_mut).expect("items");
+    let mut right = items[index].clone();
+    reserved.insert(right_id.clone());
+    right["id"] = Value::from(right_id.clone());
+    let duration = items[index].get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
+    right["duration_frames"] = Value::from(duration - offset);
+    items[index]["duration_frames"] = Value::from(offset);
+    if items[index].get("type").and_then(Value::as_str) == Some("clip") {
+        let whole = duration;
+        if retimed(&items[index]) {
+            split_retimed(&mut items[index], &mut right, whole, rate);
+        } else if moving(&items[index]) {
+            let source_in = items[index].get("source_in_frame").and_then(Value::as_i64).unwrap_or(0);
+            right["source_in_frame"] = Value::from(source_in + to_src(offset, &items[index], rate));
+        }
+        if items[index].get("anchors").is_some() {
+            let old_out = items[index]["anchors"]["out"].clone();
+            let old_in = items[index]["anchors"]["in"].clone();
+            right["anchors"] = json!({"in": null, "out": old_out});
+            items[index]["anchors"] = json!({"in": old_in, "out": null});
+        } else {
+            // a sound clip: the left part keeps the fade in, the right the fade out
+            let left_fade_in = items[index].get("fade_in_frames").and_then(Value::as_i64).unwrap_or(0);
+            let left_duration = items[index].get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
+            let right_fade_out = right.get("fade_out_frames").and_then(Value::as_i64).unwrap_or(0);
+            let right_duration = right.get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
+            right["fade_in_frames"] = Value::from(0);
+            items[index]["fade_out_frames"] = Value::from(0);
+            items[index]["fade_in_frames"] = Value::from(left_fade_in.min(left_duration));
+            right["fade_out_frames"] = Value::from(right_fade_out.min(right_duration));
+        }
+        if free {
+            right["record_start_frame"] = Value::from(at);
+            if let Some(attach) = right.get_mut("attach").filter(|attach| attach.is_object()) {
+                let offset_frames = attach.get("offset_frames").and_then(Value::as_i64).unwrap_or(0);
+                attach["offset_frames"] = Value::from(offset_frames + offset);
+            }
+        }
+    }
+    items.insert(index + 1, right);
+    // `split_linked`: a picture cut in two: each sound linked to it is cut too
+    // (the right part links the right picture).
+    if video && items[index].get("type").and_then(Value::as_str) == Some("clip") {
+        let left_id = items[index].get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let audio_tracks: Vec<usize> = state["timelines"][timeline_index]
+            .get("tracks")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter(|(_, track)| track.get("kind").and_then(Value::as_str) == Some("audio"))
+            .map(|(index, _)| index)
+            .collect();
+        for audio_index in audio_tracks {
+            let mut index = 0_usize;
+            while index < state["timelines"][timeline_index]["tracks"][audio_index]
+                .get("items")
+                .and_then(Value::as_array)
+                .map(|items| items.len())
+                .unwrap_or(0)
+            {
+                let links_to_left = state["timelines"][timeline_index]["tracks"][audio_index]["items"][index]
+                    .get("link")
+                    .and_then(|link| link.get("clip"))
+                    .and_then(Value::as_str)
+                    == Some(left_id.as_str());
+                if !links_to_left {
+                    index += 1;
+                    continue;
+                }
+                let new_id = new_id_reserved(state, "a", reserved);
+                reserved.insert(new_id.clone());
+                let mut piece = state["timelines"][timeline_index]["tracks"][audio_index]["items"][index].clone();
+                piece["id"] = Value::from(new_id);
+                if let Some(link) = piece.get_mut("link").filter(|link| link.is_object()) {
+                    link["clip"] = Value::from(right_id.clone());
+                }
+                piece["fade_in_frames"] = Value::from(0);
+                {
+                    let items = state["timelines"][timeline_index]["tracks"][audio_index]
+                        .get_mut("items")
+                        .and_then(Value::as_array_mut)
+                        .expect("items");
+                    items[index]["fade_out_frames"] = Value::from(0);
+                    items.insert(index + 1, piece);
+                }
+                index += 2;
+            }
+        }
+    }
+    Ok(right_id)
+}
+
+/// `_sort_overlay`: a free track's items sorted by their own record start.
+fn sort_overlay(track: &mut Value) {
+    if let Some(items) = track.get_mut("items").and_then(Value::as_array_mut) {
+        items.sort_by_key(|item| item.get("record_start_frame").and_then(Value::as_i64).unwrap_or(0));
+    }
+}
+
+/// `_insert`: place a clip on a video track (append at the end, or insert at
+/// `at_frame`). Returns the verb's result.
+fn insert_clip(state: &mut Value, op: &Value, append: bool) -> Result<Value, TimelineError> {
+    let verb = op.get("op").and_then(Value::as_str).unwrap_or("");
+    if append {
+        check_args(op, &["clip"], &["track", "attach"])?;
+    } else {
+        check_args(op, &["clip", "at_frame"], &["track", "attach"])?;
+    }
+    let timeline_index = active_timeline_index(state, op)?;
+    // `_track(timeline, args.get("track", _storyline(timeline)["id"]))`: the
+    // storyline when no track is named, then the locked check, then the kind.
+    let default_track = {
+        let timeline = &state["timelines"][timeline_index];
+        timeline
+            .get("tracks")
+            .and_then(Value::as_array)
+            .and_then(|tracks| {
+                tracks.iter().find(|track| {
+                    track.get("role").and_then(Value::as_str) == Some("storyline")
+                })
+            })
+            .and_then(|track| track.get("id").and_then(Value::as_str).map(ToString::to_string))
+            .unwrap_or_default()
+    };
+    let wanted_track = op
+        .get("track")
+        .and_then(Value::as_str)
+        .unwrap_or(default_track.as_str());
+    let track_index = {
+        let timeline = &state["timelines"][timeline_index];
+        let tracks = timeline.get("tracks").and_then(Value::as_array).expect("tracks");
+        tracks
+            .iter()
+            .position(|track| track.get("id").and_then(Value::as_str) == Some(wanted_track))
+            .ok_or_else(|| TimelineError::new("not_found", &format!("track {wanted_track} does not exist")))?
+    };
+    if state["timelines"][timeline_index]["tracks"][track_index]
+        .get("locked")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        let id = state["timelines"][timeline_index]["tracks"][track_index]["id"]
+            .as_str()
+            .unwrap_or("track");
+        return Err(TimelineError::new("locked", &format!("track {id} is locked")));
+    }
+    if state["timelines"][timeline_index]["tracks"][track_index]
+        .get("kind")
+        .and_then(Value::as_str)
+        != Some("video")
+    {
+        return Err(bad("clips go on a video track".to_string()));
+    }
+    let at = if append {
+        end_of(&state["timelines"][timeline_index]["tracks"][track_index])
+    } else {
+        int_arg(op, "at_frame", 0, INF)?
+    };
+    let role = state["timelines"][timeline_index]["tracks"][track_index]
+        .get("role")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let track_id = state["timelines"][timeline_index]["tracks"][track_index]["id"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let mut reserved: BTreeSet<String> = BTreeSet::new();
+    let mut result = json!({"op": verb});
+    if role == "storyline" {
+        if op.get("attach").is_some() {
+            return Err(bad("attach is for overlay clips".to_string()));
+        }
+        let end = end_of(&state["timelines"][timeline_index]["tracks"][track_index]);
+        if at > end {
+            return Err(TimelineError::new(
+                "out_of_range",
+                &format!("at_frame {at} is past the end ({end})"),
+            ));
+        }
+        let track_starts = starts(&state["timelines"][timeline_index]["tracks"][track_index]);
+        let items_len = state["timelines"][timeline_index]["tracks"][track_index]
+            .get("items")
+            .and_then(Value::as_array)
+            .map(|items| items.len())
+            .unwrap_or(0);
+        let mut index = items_len;
+        for (position, start) in track_starts.iter().enumerate() {
+            let duration = state["timelines"][timeline_index]["tracks"][track_index]["items"][position]
+                .get("duration_frames")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let end = start + duration;
+            if *start == at {
+                index = position;
+                break;
+            }
+            if *start < at && at < end {
+                // split the item the insert lands inside; the right part's id is
+                // precomputed while the track still sits in the document
+                let rate = state["timelines"][timeline_index]["rate"].clone();
+                let right_id = {
+                    let track = &state["timelines"][timeline_index]["tracks"][track_index];
+                    let prefix = split_prefix(&track["items"][position], track);
+                    new_id_reserved(state, prefix, &reserved)
+                };
+                let mut track = state["timelines"][timeline_index]["tracks"]
+                    .as_array_mut()
+                    .expect("tracks")
+                    .remove(track_index);
+                split_item(state, timeline_index, &rate, &mut track, position, at, &mut reserved, right_id.clone())?;
+                state["timelines"][timeline_index]["tracks"]
+                    .as_array_mut()
+                    .expect("tracks")
+                    .insert(track_index, track);
+                result["split"] = json!(right_id);
+                index = position + 1;
+                break;
+            }
+        }
+        let timeline_snapshot = state["timelines"][timeline_index].clone();
+        let spec = op.get("clip").cloned().unwrap_or(Value::Null);
+        let clip = make_clip(state, &timeline_snapshot, &spec, false, 0, &mut reserved)?;
+        result["created"] = json!([clip.get("id").and_then(Value::as_str).unwrap_or("")]);
+        state["timelines"][timeline_index]["tracks"][track_index]
+            .get_mut("items")
+            .and_then(Value::as_array_mut)
+            .expect("items")
+            .insert(index, clip);
+    } else {
+        // an overlay (free) track: the new clip must not overlap anything there
+        let timeline_snapshot = state["timelines"][timeline_index].clone();
+        let spec = op.get("clip").cloned().unwrap_or(Value::Null);
+        let mut clip = make_clip(state, &timeline_snapshot, &spec, true, at, &mut reserved)?;
+        let clip_id = clip.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        if let Some(attach) = op.get("attach").filter(|attach| !attach.is_null()) {
+            let attach_id = attach
+                .as_str()
+                .ok_or_else(|| bad("attach must name a clip".to_string()))?;
+            let (attach_track, attach_index, _) = find_clip(state, attach_id)?;
+            if state["timelines"][timeline_index]["tracks"][attach_track]
+                .get("role")
+                .and_then(Value::as_str)
+                != Some("storyline")
+            {
+                return Err(bad("attach names a storyline clip".to_string()));
+            }
+            let attach_start = starts(&state["timelines"][timeline_index]["tracks"][attach_track])
+                .get(attach_index)
+                .copied()
+                .unwrap_or(0);
+            clip["attach"] = json!({"clip": attach_id, "offset_frames": at - attach_start});
+        }
+        let clip_duration = clip.get("duration_frames").and_then(Value::as_i64);
+        let end = match clip_duration {
+            Some(duration) => at + duration,
+            None => at, // a non-int duration makes the overlap check degenerate
+        };
+        let items = state["timelines"][timeline_index]["tracks"][track_index]
+            .get("items")
+            .and_then(Value::as_array)
+            .expect("items");
+        for item in items {
+            let item_start = item.get("record_start_frame").and_then(Value::as_i64).unwrap_or(0);
+            let item_duration = item.get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
+            if item_start < end && at < item_start + item_duration {
+                let other = item.get("id").and_then(Value::as_str).unwrap_or("");
+                return Err(TimelineError::new(
+                    "overlap",
+                    &format!("{clip_id} would overlap {other} on {track_id}"),
+                ));
+            }
+        }
+        state["timelines"][timeline_index]["tracks"][track_index]
+            .get_mut("items")
+            .and_then(Value::as_array_mut)
+            .expect("items")
+            .push(clip);
+        sort_overlay(&mut state["timelines"][timeline_index]["tracks"][track_index]);
+        result["created"] = json!([clip_id]);
+    }
+    Ok(result)
+}
+
+/// `op_overwrite`: place a clip on an overlay track, cutting away whatever it
+/// covers.
+fn op_overwrite(state: &mut Value, op: &Value) -> Result<Value, TimelineError> {
+    check_args(op, &["clip", "at_frame"], &["track"])?;
+    let timeline_index = active_timeline_index(state, op)?;
+    let wanted_track = op.get("track").and_then(Value::as_str).unwrap_or("V2");
+    let track_index = {
+        let timeline = &state["timelines"][timeline_index];
+        timeline
+            .get("tracks")
+            .and_then(Value::as_array)
+            .expect("tracks")
+            .iter()
+            .position(|track| track.get("id").and_then(Value::as_str) == Some(wanted_track))
+            .ok_or_else(|| TimelineError::new("not_found", &format!("track {wanted_track} does not exist")))?
+    };
+    if state["timelines"][timeline_index]["tracks"][track_index]
+        .get("locked")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        let id = state["timelines"][timeline_index]["tracks"][track_index]["id"]
+            .as_str()
+            .unwrap_or("track");
+        return Err(TimelineError::new("locked", &format!("track {id} is locked")));
+    }
+    let kind = state["timelines"][timeline_index]["tracks"][track_index]
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let role = state["timelines"][timeline_index]["tracks"][track_index]
+        .get("role")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if kind != "video" || role != "overlay" {
+        return Err(TimelineError::new(
+            "not_on_storyline",
+            "overwrite places on an overlay track; the storyline is always rippled",
+        ));
+    }
+    let at = int_arg(op, "at_frame", 0, INF)?;
+    let timeline_rate = state["timelines"][timeline_index]["rate"].clone();
+    let mut reserved: BTreeSet<String> = BTreeSet::new();
+    let timeline_snapshot = state["timelines"][timeline_index].clone();
+    let spec = op.get("clip").cloned().unwrap_or(Value::Null);
+    let clip = make_clip(state, &timeline_snapshot, &spec, true, at, &mut reserved)?;
+    let created = clip.get("id").and_then(Value::as_str).map(ToString::to_string);
+    // `end = at + _int(clip["duration_frames"], "duration_frames", 1)`
+    let clip_duration = match clip.get("duration_frames") {
+        Some(Value::Number(number)) if number.is_i64() => number.as_i64().unwrap_or(0),
+        _ => {
+            return Err(bad(format!(
+                "duration_frames must be an integer in 1..{INF}"
+            )))
+        }
+    };
+    if clip_duration < 1 {
+        return Err(bad(format!(
+            "duration_frames must be an integer in 1..{INF}"
+        )));
+    }
+    let end = at + clip_duration;
+    let mut removed: Vec<String> = Vec::new();
+    let mut index = 0_usize;
+    while index < state["timelines"][timeline_index]["tracks"][track_index]
+        .get("items")
+        .and_then(Value::as_array)
+        .map(|items| items.len())
+        .unwrap_or(0)
+    {
+        let item_start = state["timelines"][timeline_index]["tracks"][track_index]["items"][index]
+            .get("record_start_frame")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let item_duration = state["timelines"][timeline_index]["tracks"][track_index]["items"][index]
+            .get("duration_frames")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let stop = item_start + item_duration;
+        if stop <= at || item_start >= end {
+            index += 1;
+            continue;
+        }
+        if item_start >= at && stop <= end {
+            let id = state["timelines"][timeline_index]["tracks"][track_index]["items"][index]
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            removed.push(id);
+            state["timelines"][timeline_index]["tracks"][track_index]
+                .get_mut("items")
+                .and_then(Value::as_array_mut)
+                .expect("items")
+                .remove(index);
+            continue;
+        }
+        if item_start < at && stop > end {
+            // the left part now ends at `end` and is cut next round; the right
+            // part's id is precomputed while the track still sits in the document
+            let right_id = {
+                let track = &state["timelines"][timeline_index]["tracks"][track_index];
+                let prefix = split_prefix(&track["items"][index], track);
+                new_id_reserved(state, prefix, &reserved)
+            };
+            let mut track = state["timelines"][timeline_index]["tracks"]
+                .as_array_mut()
+                .expect("tracks")
+                .remove(track_index);
+            split_item(state, timeline_index, &timeline_rate, &mut track, index, end, &mut reserved, right_id)?;
+            state["timelines"][timeline_index]["tracks"]
+                .as_array_mut()
+                .expect("tracks")
+                .insert(track_index, track);
+            continue;
+        }
+        if item_start < at {
+            let applied = (at - item_start) - item_duration;
+            let items = state["timelines"][timeline_index]["tracks"][track_index]
+                .get_mut("items")
+                .and_then(Value::as_array_mut)
+                .expect("items");
+            shift_out(&mut items[index], applied, &timeline_rate);
+            items[index]["anchors"]["out"] = Value::Null;
+        } else {
+            let cut = end - item_start;
+            let items = state["timelines"][timeline_index]["tracks"][track_index]
+                .get_mut("items")
+                .and_then(Value::as_array_mut)
+                .expect("items");
+            shift_in(&mut items[index], cut, &timeline_rate);
+            items[index]["record_start_frame"] = Value::from(end);
+            items[index]["anchors"]["in"] = Value::Null;
+            if let Some(attach) = items[index].get_mut("attach").filter(|attach| attach.is_object()) {
+                let offset_frames = attach.get("offset_frames").and_then(Value::as_i64).unwrap_or(0);
+                attach["offset_frames"] = Value::from(offset_frames + cut);
+            }
+        }
+        index += 1;
+    }
+    state["timelines"][timeline_index]["tracks"][track_index]
+        .get_mut("items")
+        .and_then(Value::as_array_mut)
+        .expect("items")
+        .push(clip);
+    sort_overlay(&mut state["timelines"][timeline_index]["tracks"][track_index]);
+    Ok(json!({"op": "overwrite", "created": [created.unwrap_or_default()], "removed": removed}))
+}
+
+/// Locate a clip (not a gap) by id: (timeline, track, item) indices. A gap
+/// refuses like the reference's `_clip` ("is a gap, not a clip").
+fn find_clip(state: &Value, id: &str) -> Result<(usize, usize, usize), TimelineError> {
+    let (timeline_index, track_index, item_index) = item_position(state, id, &json!({}))?;
+    if state["timelines"][timeline_index]["tracks"][track_index]["items"][item_index]
+        .get("type")
+        .and_then(Value::as_str)
+        != Some("clip")
+    {
+        return Err(bad(format!("{id} is a gap, not a clip")));
+    }
+    Ok((timeline_index, track_index, item_index))
+}
+
 pub fn apply_ops(
     state: &Value,
     ops: &[Value],
@@ -770,16 +1732,53 @@ fn apply_one(next: &mut Value, op: &Value) -> Result<Value, TimelineError> {
                 json!({"op": "delete", "removed": ids})
             }
             "set_active" => {
-                let id = op
-                    .get("timeline")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| TimelineError::new("invalid_op", "timeline is required"))?;
-                let index = active_timeline_index(next, &json!({"timeline": id}))?;
-                next["active"] = next["timelines"][index]["id"].clone();
+                // The reference reads `id` (ops.py op_set_active: _args(args, ("id",))
+                // then _timeline(state, {"timeline": args["id"]})), not `timeline`.
+                check_args(op, &["id"], &[])?;
+                let id = op.get("id").cloned().unwrap_or(Value::Null);
+                let wanted = match &id {
+                    Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                };
+                let timelines = next
+                    .get("timelines")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| TimelineError::new("invalid_timeline", "timelines is missing"))?;
+                if !timelines.iter().any(|timeline| timeline.get("id") == Some(&id)) {
+                    return Err(TimelineError::new(
+                        "not_found",
+                        &format!("timeline {wanted} does not exist"),
+                    ));
+                }
+                next["active"] = id;
                 json!({"op": "set_active"})
             }
             "place_audio" => place_audio(next, op)?,
             "place_music" => place_music(next, op)?,
+            // The placement verbs and delete_timeline: the reference validates
+            // every result (validate_state runs nest.check_state), so a
+            // placement may not create a cycle, a rate mismatch or a dangling
+            // cut reference.
+            "append" => {
+                let result = insert_clip(next, op, true)?;
+                check_nest_state(next)?;
+                result
+            }
+            "insert" => {
+                let result = insert_clip(next, op, false)?;
+                check_nest_state(next)?;
+                result
+            }
+            "overwrite" => {
+                let result = op_overwrite(next, op)?;
+                check_nest_state(next)?;
+                result
+            }
+            "delete_timeline" => {
+                let result = nest::op_delete_timeline(next, op)?;
+                check_nest_state(next)?;
+                result
+            }
             "set_volume_key" => volume::op_set_volume_key(next, op)?,
             "remove_volume_key" => volume::op_remove_volume_key(next, op)?,
             "clear_volume_keys" => volume::op_clear_volume_keys(next, op)?,

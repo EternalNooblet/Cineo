@@ -4,6 +4,31 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.83.0] - 2026-12-12
+
+### Added
+
+- Nested cuts end to end. The timeline crate now carries the reference's nest
+  rules (`dashboard/timeline/nest.py`): `nested_refs`, `timeline_length`,
+  `users`, `check_state`, `media_info` and `op_delete_timeline`, plus the
+  edit-algebra helpers the placement verbs need (`make_clip`, split/ripple
+  math, `insert_clip`, `op_overwrite`, `find_clip`, `split_item` with
+  `split_linked`, overlay sort) and the `check_nest_state` self-check after
+  every append/insert/overwrite/delete_timeline — matching the reference's
+  `validate_state` → `nest.check_state`. `set_active` now reads `id` like the
+  reference (`ops.py op_set_active`), not `timeline`. The export crate ports
+  `export_nest.py` in full (`flatten_document`, `build_plan` nesting, the
+  `nested_overlay`/`nested_sound_overlap`/`nested_retime_cut`/
+  `nested_transition`/`invalid_timeline` refusals) and `Plan` now carries
+  `nests`/`nest_ids`; clip and track gain defaults match the reference's
+  `raw.get("gain_db", 0)` (missing key → 0, present-but-invalid refuses).
+  `timeline_duck`'s enrich resolves cut sources through `nest.media_info`
+  like the reference route layer. Two cross-check suites pin the port to the
+  Python reference byte-for-byte: 18 export cases
+  (`rust/fixtures/nest-cases.json`) and 16 verb-layer cases
+  (`rust/fixtures/verb-cases.json`) covering nested-clip append/insert/
+  overwrite, delete_timeline reassignment and every nest refusal code.
+
 ## [0.82.0] - 2026-12-12
 
 ### Added
