@@ -209,6 +209,34 @@ fn fit_chain(width: i64, height: i64, pad: bool, fit: &str) -> String {
     }
 }
 
+/// `_picture_chain`: the fit chain of one clip: the cut's fit, or the clip's own frame
+/// (lane w46-d, frame_chain.py) whose move is counted from record offset `first` of this
+/// piece. A clip without `frame` gets exactly the cut-wide chain.
+fn picture_chain(plan: &Plan, clip: &PlanClip, pad: bool, first: i64) -> String {
+    let Some(frame) = clip.frame.as_ref() else {
+        return fit_chain(plan.width, plan.height, pad, &plan.fit);
+    };
+    if !crate::frame_chain::moves(Some(frame)) {
+        return fit_chain(
+            plan.width,
+            plan.height,
+            pad,
+            &crate::frame_chain::clip_fit(Some(frame), &plan.fit),
+        );
+    }
+    let info = clip.info.as_ref().expect("framed clip has info");
+    crate::frame_chain::chain_for(
+        plan.width,
+        plan.height,
+        info.width,
+        info.height,
+        frame,
+        &plan.fit,
+        clip.frame_offset + first,
+        clip.frame_whole.unwrap_or(clip.duration),
+    )
+}
+
 fn clip_input(clip: &PlanClip, rate: Rational) -> Vec<String> {
     let info = clip.info.as_ref().expect("info");
     if info.is_still() {
@@ -289,7 +317,7 @@ fn segment_command(
     let mut chain = format!(
         "{},fps={rate},{}",
         conform(clip),
-        fit_chain(plan.width, plan.height, pad, &plan.fit)
+        picture_chain(plan, clip, pad, 0)
     );
     if !clip.source_rate.is_some_and(|rate| rate == plan.rate) && !clip.is_still() {
         chain.push_str(",setpts=PTS-STARTPTS");
@@ -328,7 +356,7 @@ fn freeze_command(
         clip.duration.saturating_sub(1),
         plan.rate.den,
         plan.rate.num,
-        fit_chain(plan.width, plan.height, pad, &plan.fit)
+        picture_chain(plan, clip, pad, 0)
     );
     let info = clip.info.as_ref().expect("info");
     vec![
@@ -385,7 +413,7 @@ fn retimed_command(
     } else {
         seek
     };
-    let fit = fit_chain(plan.width, plan.height, pad, &plan.fit);
+    let fit = picture_chain(plan, clip, pad, first);
     let r = ffmpeg_rate(rate);
     let q = clip.step(rate);
     let (n, d) = (q.num, q.den);
@@ -440,15 +468,21 @@ fn range_command(
     if first == 0 && count == clip.duration {
         return segment_command(ffmpeg, clip, plan, out, true);
     }
+    // A piece keeps the whole clip's move (lane w46-d): its first frame is offset
+    // `first` of the clip.
     if clip.kind == "gap" || clip.info.is_none() || !clip.enabled || clip.is_still() {
         let mut piece = clip.clone();
         piece.duration = count;
+        piece.frame_offset = clip.frame_offset + first;
+        piece.frame_whole = Some(clip.frame_whole.unwrap_or(clip.duration));
         return segment_command(ffmpeg, &piece, plan, out, true);
     }
     if let Some(retime) = &clip.retime {
         if retime.freeze() {
             let mut piece = clip.clone();
             piece.duration = count;
+            piece.frame_offset = clip.frame_offset + first;
+            piece.frame_whole = Some(clip.frame_whole.unwrap_or(clip.duration));
             return freeze_command(ffmpeg, &piece, plan, out, true);
         }
         if retime.speed != Rational::whole(1) || retime.reverse {
@@ -458,6 +492,8 @@ fn range_command(
     let mut piece = clip.clone();
     piece.source_in = clip.source_frame_at(first, plan.rate);
     piece.duration = count;
+    piece.frame_offset = clip.frame_offset + first;
+    piece.frame_whole = Some(clip.frame_whole.unwrap_or(clip.duration));
     segment_command(ffmpeg, &piece, plan, out, true)
 }
 

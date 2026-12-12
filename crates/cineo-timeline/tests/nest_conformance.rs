@@ -22,7 +22,7 @@ fn nested_cut_verbs_match_the_python_reference() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../rust/fixtures/verb-cases.json");
     let raw = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
     let cases: Vec<Value> = serde_json::from_str(&raw).expect("fixture parses");
-    assert_eq!(cases.len(), 78, "fixture has 78 cases");
+    assert_eq!(cases.len(), 105, "fixture has 105 cases");
 
     for case in &cases {
         let name = case["name"].as_str().unwrap_or("?");

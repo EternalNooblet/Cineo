@@ -8,6 +8,8 @@ use num_traits::Zero;
 use serde_json::{json, Value};
 
 mod nest;
+pub mod frame;
+pub mod frame_math;
 pub mod retime;
 pub mod speed_curve;
 mod volume;
@@ -1112,6 +1114,8 @@ fn edge_moved(item: &mut Value, edge: &str, old_duration: i64, rate: &Value) {
 /// `_shift_in`: the in edge moved `applied` record frames later and the
 /// duration shrank by it.
 fn shift_in(item: &mut Value, applied: i64, rate: &Value) {
+    // Lane w47-p3: a part of a split move keeps its frames of the move.
+    crate::frame::shift_part(item, applied);
     if retimed(item) {
         let duration = item.get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
         item["duration_frames"] = Value::from(duration - applied);
@@ -1319,6 +1323,8 @@ fn split_item(
     items[index]["duration_frames"] = Value::from(offset);
     if items[index].get("type").and_then(Value::as_str) == Some("clip") {
         let whole = duration;
+        // Lane w47-p3: both parts keep the original move (move.part).
+        crate::frame::split_frame(&mut items[index], &mut right, whole);
         if retimed(&items[index]) {
             split_retimed(&mut items[index], &mut right, whole, rate);
         } else if moving(&items[index]) {
@@ -1785,6 +1791,10 @@ pub fn apply_ops(
                 error.op_index = Some(index);
                 error
             })?;
+            // Lane w47-p3: a part that an edit pushed outside its move becomes the clip's own move.
+            if let Ok(target) = active_timeline_index(&next, op) {
+                frame::fix_parts(&mut next["timelines"][target]);
+            }
         }
         results.push(result);
     }
@@ -1973,57 +1983,138 @@ fn apply_one(next: &mut Value, op: &Value) -> Result<Value, TimelineError> {
             "add_hold" => retime::op_add_hold(next, op)?,
             "snap_speed_key" => retime::op_snap_speed_key(next, op)?,
             "trim" => op_trim(next, op)?,
+            "set_frame" => frame::op_set_frame(next, op)?,
             "split" => {
-                let frame = op
-                    .get("at_frame")
-                    .and_then(Value::as_u64)
-                    .ok_or_else(|| TimelineError::new("invalid_op", "at_frame is required"))?;
-                let mut created = Vec::new();
-                let mut taken = all_ids(next);
-                let timeline_index = active_timeline_index(next, op)?;
-                let tracks = next["timelines"][timeline_index]["tracks"]
-                    .as_array_mut()
-                    .expect("tracks");
-                for track in tracks {
-                    let Some(items) = track.get_mut("items").and_then(Value::as_array_mut) else {
-                        continue;
-                    };
-                    let mut at = 0_u64;
-                    let mut new_items = Vec::new();
-                    for item in items.drain(..) {
-                        let start = item
-                            .get("record_start_frame")
-                            .and_then(Value::as_u64)
-                            .unwrap_or(at);
-                        let duration = item
-                            .get("duration_frames")
-                            .and_then(Value::as_u64)
-                            .unwrap_or(0);
-                        let end = start + duration;
-                        if frame > start && frame < end {
-                            let left = frame - start;
-                            let right = end - frame;
-                            let mut first = item.clone();
-                            first["duration_frames"] = Value::from(left);
-                            let mut second = item;
-                            let mut number = 1_u64;
-                            while taken.contains(&format!("c{number}")) {
-                                number += 1;
-                            }
-                            let id = format!("c{number}");
-                            taken.insert(id.clone());
-                            second["id"] = Value::String(id.clone());
-                            second["record_start_frame"] = Value::from(frame);
-                            second["duration_frames"] = Value::from(right);
-                            new_items.push(first);
-                            new_items.push(second);
-                            created.push(id);
-                        } else {
-                            new_items.push(item);
-                        }
-                        at = end;
+                crate::check_args(op, &["at_frame"], &["tracks"])?;
+                if let Some(tracks_arg) = op.get("tracks") {
+                    let distinct = tracks_arg
+                        .as_array()
+                        .is_some_and(|ids| {
+                            !ids.is_empty()
+                                && ids.iter().all(|id| id.is_string())
+                                && {
+                                    let mut seen = BTreeSet::new();
+                                    ids.iter().all(|id| seen.insert(id.as_str().unwrap_or("").to_string()))
+                                }
+                        });
+                    if !distinct {
+                        return Err(bad("tracks must be a non-empty list of distinct ids".to_string()));
                     }
-                    *items = new_items;
+                }
+                let at = int_arg(op, "at_frame", 1, i64::MAX)?;
+                let timeline_index = active_timeline_index(next, op)?;
+                let rate = next["timelines"][timeline_index]["rate"].clone();
+                let tracks_len = next["timelines"][timeline_index]["tracks"]
+                    .as_array()
+                    .map(|tracks| tracks.len())
+                    .unwrap_or(0);
+                // `op_split`: the named tracks (each unlocked), or every unlocked picture/sound track.
+                let mut selected: Vec<usize> = Vec::new();
+                if let Some(ids) = op.get("tracks").and_then(Value::as_array) {
+                    for id in ids {
+                        let wanted = crate::render_value(id);
+                        let position = {
+                            let tracks = next["timelines"][timeline_index]["tracks"]
+                                .as_array()
+                                .expect("tracks");
+                            tracks.iter().position(|track| {
+                                track.get("id").and_then(Value::as_str) == Some(wanted.as_str())
+                            })
+                        };
+                        let position = position.ok_or_else(|| {
+                            TimelineError::new("not_found", &format!("track {wanted} does not exist"))
+                        })?;
+                        if next["timelines"][timeline_index]["tracks"][position]
+                            .get("locked")
+                            .and_then(Value::as_bool)
+                            == Some(true)
+                        {
+                            let track_id = next["timelines"][timeline_index]["tracks"][position]["id"]
+                                .as_str()
+                                .unwrap_or("track");
+                            return Err(TimelineError::new(
+                                "locked",
+                                &format!("track {track_id} is locked"),
+                            ));
+                        }
+                        selected.push(position);
+                    }
+                } else {
+                    for position in 0..tracks_len {
+                        let track = &next["timelines"][timeline_index]["tracks"][position];
+                        let kind = track.get("kind").and_then(Value::as_str).unwrap_or("");
+                        if kind != "video" && kind != "audio" {
+                            continue;
+                        }
+                        if track.get("locked").and_then(Value::as_bool) == Some(true) {
+                            continue;
+                        }
+                        selected.push(position);
+                    }
+                }
+                let mut created: Vec<String> = Vec::new();
+                let mut reserved: BTreeSet<String> = BTreeSet::new();
+                for track_index in selected {
+                    let kind = next["timelines"][timeline_index]["tracks"][track_index]
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    if kind != "video" && kind != "audio" {
+                        return Err(bad("split cuts picture and sound tracks".to_string()));
+                    }
+                    let track_starts = starts(&next["timelines"][timeline_index]["tracks"][track_index]);
+                    let items_len = next["timelines"][timeline_index]["tracks"][track_index]
+                        .get("items")
+                        .and_then(Value::as_array)
+                        .map(|items| items.len())
+                        .unwrap_or(0);
+                    for index in 0..items_len {
+                        let item = &next["timelines"][timeline_index]["tracks"][track_index]["items"][index];
+                        if item.get("link").is_some() {
+                            continue; // a linked sound is cut with its picture
+                        }
+                        let duration = item.get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
+                        let start = track_starts.get(index).copied().unwrap_or(0);
+                        if item.get("type").and_then(Value::as_str) == Some("clip")
+                            && start < at
+                            && at < start + duration
+                        {
+                            let right_id = {
+                                let prefix = split_prefix(
+                                    item,
+                                    &next["timelines"][timeline_index]["tracks"][track_index],
+                                );
+                                new_id_reserved(next, prefix, &reserved)
+                            };
+                            let mut track = next["timelines"][timeline_index]["tracks"]
+                                .as_array_mut()
+                                .expect("tracks")
+                                .remove(track_index);
+                            split_item(
+                                next,
+                                timeline_index,
+                                &rate,
+                                &mut track,
+                                index,
+                                at,
+                                &mut reserved,
+                                right_id.clone(),
+                            )?;
+                            next["timelines"][timeline_index]["tracks"]
+                                .as_array_mut()
+                                .expect("tracks")
+                                .insert(track_index, track);
+                            created.push(right_id);
+                            break;
+                        }
+                    }
+                }
+                if created.is_empty() {
+                    return Err(TimelineError::new(
+                        "nothing_to_split",
+                        &format!("no clip runs across frame {at}"),
+                    ));
                 }
                 json!({"op": "split", "created": created})
             }

@@ -58,7 +58,13 @@ pub struct PlanClip {
     pub enabled: bool,
     pub label: String,
     pub retime: Option<Retime>,
-    pub has_frame: bool,
+    /// The clip's `frame` (lane w46-d); None when it carries no framing.
+    pub frame: Option<Value>,
+    /// The piece's first record frame's index in the whole move (a cut, transition
+    /// handle or split part keeps the whole clip's move: lane w47-p3).
+    pub frame_offset: i64,
+    /// The whole clip's length in frames of the move; None = this clip's duration.
+    pub frame_whole: Option<i64>,
 }
 
 impl PlanClip {
@@ -428,7 +434,9 @@ fn clip(
             enabled: true,
             label: text(raw.get("label"), 400),
             retime: None,
-            has_frame: false,
+            frame: None,
+            frame_offset: 0,
+            frame_whole: None,
         });
     }
     if raw.get("type").and_then(Value::as_str) != Some("clip") {
@@ -474,7 +482,9 @@ fn clip(
             enabled,
             label: text(raw.get("label"), 400),
             retime: None,
-            has_frame: false,
+            frame: None,
+            frame_offset: 0,
+            frame_whole: None,
         });
     };
     let source_in = frame(
@@ -504,12 +514,32 @@ fn clip(
     } else {
         None
     };
-    let has_frame = raw.get("frame").is_some_and(|value| !value.is_null());
-    if has_frame && !storyline {
+    let frame = crate::frame_chain::read_frame(raw.get("frame"), &item_id)
+        .map_err(|why| invalid(&why))?;
+    if frame.is_some() && !storyline {
         return Err(invalid(&format!(
             "{item_id}.frame: framing is for clips on the storyline (V1)."
         )));
     }
+    // Lane w47-p3: a split clip shows frames at.. of the original move.
+    let part = frame
+        .as_ref()
+        .and_then(|frame| frame.get("move"))
+        .and_then(|move_| move_.get("part"));
+    let span = raw
+        .get("__frame_span")
+        .and_then(Value::as_array)
+        .filter(|span| span.len() == 2);
+    let (offset, whole) = if let Some(span) = span {
+        (
+            span[0].as_i64().unwrap_or(0),
+            Some(span[1].as_i64().unwrap_or(0)),
+        )
+    } else if let Some(part) = part {
+        (part.get("at").and_then(Value::as_i64).unwrap_or(0), Some(part.get("of").and_then(Value::as_i64).unwrap_or(0)))
+    } else {
+        (0, None)
+    };
     let clip = PlanClip {
         id: item_id.to_string(),
         kind: "clip".to_string(),
@@ -524,7 +554,9 @@ fn clip(
         enabled,
         label: text(raw.get("label"), 400),
         retime,
-        has_frame,
+        frame,
+        frame_offset: offset,
+        frame_whole: whole,
     };
     if let Some(frames) = info.frames {
         if clip.source_in + clip.source_frames_used(rate, None) > frames {
@@ -936,7 +968,9 @@ pub fn build_plan(
             enabled: true,
             label: "Black".to_string(),
             retime: None,
-            has_frame: false,
+            frame: None,
+            frame_offset: 0,
+            frame_whole: None,
         });
     }
     let total: i64 = storyline.iter().map(|clip| clip.duration).sum();
@@ -1029,14 +1063,6 @@ pub fn build_plan(
         });
     }
     markers.sort_by_key(|marker| (marker.frame, marker.id.clone()));
-    for clip in storyline.iter().chain(ordered_overlays.iter()) {
-        if clip.has_frame {
-            warnings.push(format!(
-                "clip_frame: {} carries framing (zoom, position or move) that the Rust export does not render yet.",
-                if clip.label.is_empty() { &clip.id } else { &clip.label }
-            ));
-        }
-    }
     let state = envelope.get("state").unwrap_or(&envelope);
     Ok(Plan {
         timeline_id: timeline

@@ -7,6 +7,7 @@ pub mod edl;
 pub mod fcp7;
 pub mod fcpxml;
 pub mod film;
+mod frame_chain;
 pub mod mix;
 pub mod model;
 pub mod nest;

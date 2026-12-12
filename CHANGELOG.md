@@ -4,6 +4,30 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.85.0] - 2026-12-12
+
+### Added
+
+- Clip framing (lane w46-d, issue #4), end to end. `cineo-timeline` ports the
+  reference's `frame_math.py` (`check_frame`, `value_at` half-up rounding,
+  `progress`, `part_span`, `values_at`, `progress_of`, `rebase`, `part_fits`)
+  and `ops_frame.py`: the `set_frame` verb (fit/zoom/x/y/move on V1 picture
+  clips, `not_framable` for overlays and nested cuts, `_tidy` dropping frames
+  that say nothing), `split_frame` (both parts keep the original move via
+  `move.part {at, of}`), `shift_part` (a trim of a part's in edge moves its
+  frames with it) and `fix_parts` after every targeted edit (a part an edit
+  pushed outside the original move is rebased onto the clip). `split` itself is
+  rewritten to the reference's `op_split` (named tracks, linked sounds cut with
+  their picture, `nothing_to_split`), and `split_item` now keeps the framing.
+  On the export side `cineo-export` ports `timeline_export/frame_chain.py`
+  (`read_frame`, `moves`, `fitted_size`, `pre_chain`, `post_chain` perspective
+  chain, `clip_fit`, `chain_for`): `PlanClip` carries `frame`, `frame_offset`
+  and `frame_whole`, `render_film` draws the per-clip fit/move chain on
+  segments, frozen and retimed clips and range pieces, and the package reports
+  `frame_warnings` per format that drops framing. The verb conformance fixture
+  grows 78 -> 105 cases (set_frame refusals, split/trim part maintenance,
+  fix_parts rebases), all matching the Python reference.
+
 ## [0.84.0] - 2026-12-12
 
 ### Added

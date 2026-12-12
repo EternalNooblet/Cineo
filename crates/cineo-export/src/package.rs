@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::model::Plan;
+use crate::model::{Plan, PlanClip};
 use crate::timebase::{timecode, Rational};
 use crate::ExportError;
 
@@ -497,6 +497,95 @@ fn verify_light(kind: &str, path: &Path, plan: &Plan) -> Value {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Lane w46-d (issue #4): one warning per format of the package that drops a
+/// clip's zoom, position or move, naming the clips (a clip with only its own fit
+/// is exact in FCPXML; the other formats name it too). `frame_warnings(plan, None)`
+/// names every format (the agent's check); the package always passes its kind.
+fn frame_formats(kind: Option<&str>) -> Vec<(&'static str, &'static str)> {
+    let all: Vec<(&str, &str)> = vec![
+        ("FCPXML", "its own fit is written; the transform is not"),
+        ("FCP7 XML", "clip framing is not written"),
+        ("OTIO", "framing is stored only as custom metadata"),
+        ("EDL", "CMX 3600 has no picture transform"),
+    ];
+    let wanted: Vec<&str> = match kind {
+        None => all.iter().map(|(format, _)| *format).collect(),
+        Some("fcpxml") => vec!["FCPXML", "EDL"],
+        Some("fcp7") => vec!["FCP7 XML", "EDL"],
+        Some("otio") => vec!["OTIO", "EDL"],
+        Some("edl") => vec!["EDL"],
+        _ => Vec::new(), // the film renders every frame; no format drops it
+    };
+    all.into_iter().filter(|(format, _)| wanted.contains(format)).collect()
+}
+
+pub fn frame_warnings(plan: &Plan, kind: Option<&str>) -> Vec<String> {
+    let named: Vec<&PlanClip> = plan
+        .storyline
+        .iter()
+        .filter(|clip| clip.kind == "clip" && clip.frame.is_some())
+        .collect();
+    if named.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (format, why) in frame_formats(kind) {
+        let clips: Vec<&&PlanClip> = named
+            .iter()
+            .filter(|clip| {
+                crate::frame_chain::moves(clip.frame.as_ref()) || format != "FCPXML"
+            })
+            .collect();
+        if clips.is_empty() {
+            continue;
+        }
+        let names: Vec<String> = clips
+            .iter()
+            .map(|clip| {
+                if !clip.label.is_empty() {
+                    clip.label.clone()
+                } else if !clip.id.is_empty() {
+                    clip.id.clone()
+                } else {
+                    "clip".to_string()
+                }
+            })
+            .collect();
+        let listed: Vec<String> = names.iter().take(5).cloned().collect();
+        let listed = listed.join(", ");
+        let listed = if names.len() > 5 {
+            format!("{listed} …")
+        } else {
+            listed
+        };
+        let has_moves = clips
+            .iter()
+            .any(|clip| crate::frame_chain::moves(clip.frame.as_ref()));
+        let has_fit = format != "FCPXML"
+            && clips.iter().any(|clip| {
+                clip.frame
+                    .as_ref()
+                    .and_then(|frame| frame.get("fit"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|fit| !fit.is_empty())
+            });
+        let mut features = if has_moves {
+            "zoom, position or move"
+        } else {
+            "fit"
+        }
+        .to_string();
+        if has_moves && has_fit {
+            features.push_str(" and fit");
+        }
+        out.push(format!(
+            "{format} does not apply all clip framing as standard picture controls ({why}). It affects {features} on {} clip(s) ({listed}). Export a film separately to see the framing.",
+            clips.len()
+        ));
+    }
+    out
+}
+
 pub fn export_package(
     plan: &Plan,
     export_root: &Path,
@@ -545,6 +634,8 @@ pub fn export_package(
         .map_err(|_| ExportError::new("export_failed", "The export folder could not be made."))?;
     let mut files: Vec<(String, PathBuf)> = Vec::new();
     let mut warnings = plan.warnings.clone();
+    // Lane w46-d (issue #4): name every format of the package that drops a clip's framing.
+    warnings.extend(frame_warnings(plan, Some(kind)));
     let mut master = Value::Null;
     let mut loudness = Value::Null;
     let mut verification = Value::Null;
