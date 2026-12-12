@@ -30,6 +30,7 @@ hex.workspace = true
 hmac.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff", "webp"] }
 http-body-util.workspace = true
+libc.workspace = true
 mime_guess.workspace = true
 rand.workspace = true
 percent-encoding = "2"

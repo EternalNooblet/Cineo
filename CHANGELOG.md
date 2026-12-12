@@ -4,6 +4,29 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.78.0] - 2026-12-12
+
+### Added
+
+- Export-queue persistence (lane p12-cut / w20-dlv): the render queue now lives
+  in the project's `state/export-queue.json` (`studio.timeline-export-queue-
+  store/1`), the one queue of the project for every process. Every job row
+  carries its `<pid>:<token>` owner, its full request and settings, and a wall
+  clock `started_at`; numbers continue from the store's `last_number`, so two
+  processes never hand out the same number. Admission fails closed: a job whose
+  waiting row cannot be written is never queued (`queue_write_failed`). A row
+  left running by a dead owner comes back `failed` / `app_closed` (elapsed from
+  `started_at`); a corrupted store is renamed `<name>.corrupt-<stamp>-<hex6>`
+  and starts fresh. Status, Stop, Show in folder, Render again, Remove and
+  Clear finished all answer from the stored row after a restart or from another
+  process; a Stop that cannot reach the other process's store says so ("The job
+  was not stopped."). Cross-process semantics ride an fs2 lock file and
+  `kill(pid, 0)` liveness. A waiting exporter is woken only once its final
+  answer is in the store, so a waiter never reads a store older than its
+  answer. The queue route lists the project's whole queue with live positions
+  and `files_missing` checked on every list; `not_waiting` refusals name the
+  job number, not its id.
+
 ## [0.77.0] - 2026-12-12
 
 ### Added

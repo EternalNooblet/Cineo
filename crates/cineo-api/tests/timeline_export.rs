@@ -984,6 +984,254 @@ async fn timeline_export_cancels_a_waiting_job() {
     assert!(blocker_cancelled["state"].is_string());
 }
 
+#[tokio::test]
+async fn timeline_export_persists_the_queue_store() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let projects = tempfile::tempdir().unwrap();
+    let folder = projects.path().join("Store film");
+    std::fs::create_dir_all(&folder).unwrap();
+    let created = cineo_store::project::create_project(home.path(), &folder, "Store film").unwrap();
+    let project_id = created.project_id.clone();
+    let media = folder.join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    let video = media.join("clip.mp4");
+    ffmpeg(&[
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=size=64x48:rate=10:duration=1",
+        "-pix_fmt",
+        "yuv420p",
+        "-y",
+        video.to_str().unwrap(),
+    ]);
+
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let project_ref = json!({"project_id": project_id, "directory": folder.to_string_lossy()});
+    let (status, footage) = post(
+        &app,
+        &cookie,
+        "/api/projects/timeline/footage/add",
+        json!({"project_ref": project_ref, "paths": [video.to_string_lossy()]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{footage}");
+    let video_ref = footage["footage"][0]["ref"].as_str().unwrap().to_string();
+    let document = json!({
+        "schema": "studio.timeline/1",
+        "project_id": project_id,
+        "revision": 0,
+        "state": {
+            "active": "tl_1",
+            "timelines": [{
+                "id": "tl_1",
+                "name": "Stored cut",
+                "rate": {"num": 24, "den": 1},
+                "format": {"width": 64, "height": 48, "fit": "fit"},
+                "start_tc_frame": 0,
+                "tracks": [{
+                    "id": "V1", "kind": "video", "role": "storyline",
+                    "enabled": true, "locked": false,
+                    "items": [{
+                        "id": "c1", "type": "clip", "duration_frames": 24,
+                        "source": {"kind": "media", "ref": video_ref},
+                        "source_in_frame": 0, "source_rate": {"num": 10, "den": 1},
+                        "media_info": {"frames": 10, "width": 64, "height": 48, "has_audio": false},
+                        "record_start_frame": 0, "gain_db": 0, "fade_in_frames": 0, "fade_out_frames": 0,
+                        "enabled": true, "audio": "off", "label": "Clip"
+                    }]
+                }],
+                "transitions": [],
+                "markers": []
+            }],
+            "slots": []
+        }
+    });
+    let store_path = folder.join("state").join("export-queue.json");
+
+    // One film export: the queue is written to the project's store, every row
+    // naming its owner, with the request and the settings (Render again).
+    let request = json!({
+        "schema": "studio.timeline-export-request/1",
+        "project_ref": project_ref,
+        "kind": "film",
+        "document": document,
+        "name": "First",
+        "wait_ms": 20000
+    });
+    let (status, exported) = post(&app, &cookie, "/api/projects/timeline/export", request.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{exported}");
+    assert_eq!(exported["state"], "done", "{exported}");
+    assert_eq!(exported["number"], 1, "{exported}");
+    let job_id = exported["job_id"].as_str().unwrap().to_string();
+    assert!(store_path.is_file(), "the queue was not written to the project");
+    let store: Value = serde_json::from_str(&std::fs::read_to_string(&store_path).unwrap()).unwrap();
+    assert_eq!(store["schema"], "studio.timeline-export-queue-store/1", "{store}");
+    assert_eq!(store["last_number"], 1, "{store}");
+    let rows = store["jobs"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{store}");
+    let row = &rows[0];
+    assert_eq!(row["job_id"], job_id);
+    assert_eq!(row["state"], "done");
+    assert_eq!(row["number"], 1);
+    assert!(
+        row["owner"].as_str().unwrap().starts_with(&format!("{}:", std::process::id())),
+        "{row}"
+    );
+    assert!(row["request"].is_object(), "{row}");
+    assert!(row["settings"].is_object(), "{row}");
+    assert!(row["started_at"].as_f64().unwrap() > 0.0, "{row}");
+    assert_eq!(row["cancel_requested"], false, "{row}");
+
+    // A row another process (or a restart) left running: its owner is gone, so
+    // it comes back failed / app_closed — and status finds it through the store.
+    let ghost_id = "tlexp_a1b2c3d4e5f60718293a4b5c6d7e8f90";
+    let wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let ghost = json!({
+        "job_id": ghost_id,
+        "key": "ghost-key",
+        "kind": "film",
+        "state": "running",
+        "number": 2,
+        "label": "Ghost",
+        "progress": 0.5,
+        "stage": "rendering",
+        "result": null,
+        "error": null,
+        "request": request,
+        "settings": {"kind": "film"},
+        "owner": "99999999:deadbeefdead",
+        "started_at": wall - 5.0,
+        "cancel_requested": false
+    });
+    let mut store = store.clone();
+    store["jobs"] = json!([rows[0].clone(), ghost]);
+    store["last_number"] = json!(2);
+    std::fs::write(&store_path, serde_json::to_string(&store).unwrap()).unwrap();
+
+    let (status, ghost_status) = post(
+        &app,
+        &cookie,
+        "/api/projects/timeline/export/status",
+        json!({"job_id": ghost_id}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ghost_status}");
+    assert_eq!(ghost_status["schema"], "studio.timeline-export-job/1", "{ghost_status}");
+    assert_eq!(ghost_status["state"], "failed", "{ghost_status}");
+    assert_eq!(ghost_status["error"]["code"], "app_closed", "{ghost_status}");
+    assert_eq!(ghost_status["number"], 2, "{ghost_status}");
+    assert!(ghost_status["elapsed_ms"].as_u64().unwrap() >= 5000, "{ghost_status}");
+    // The normalised row is written back to the store.
+    let store: Value = serde_json::from_str(&std::fs::read_to_string(&store_path).unwrap()).unwrap();
+    let ghost_row = store["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["job_id"] == ghost_id)
+        .expect("the ghost row stays in the store");
+    assert_eq!(ghost_row["state"], "failed", "{ghost_row}");
+    assert_eq!(ghost_row["error"]["code"], "app_closed", "{ghost_row}");
+
+    // The queue lists the project's whole queue — every process's jobs.
+    let (status, queue) = post(
+        &app,
+        &cookie,
+        "/api/projects/timeline/export/queue",
+        json!({"project_ref": project_ref}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{queue}");
+    let jobs = queue["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 2, "{queue}");
+    assert!(
+        jobs.iter().any(|row| row["job_id"] == ghost_id && row["state"] == "failed"),
+        "{queue}"
+    );
+    assert!(
+        jobs.iter().any(|row| row["job_id"] == job_id && row["state"] == "done"),
+        "{queue}"
+    );
+
+    // Numbers come from the store: the next export is job 3.
+    let second_request = json!({
+        "schema": "studio.timeline-export-request/1",
+        "project_ref": project_ref,
+        "kind": "film",
+        "document": document,
+        "name": "Second",
+        "wait_ms": 20000
+    });
+    let (status, second) = post(&app, &cookie, "/api/projects/timeline/export", second_request).await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(second["state"], "done", "{second}");
+    assert_eq!(second["number"], 3, "{second}");
+    let second_id = second["job_id"].as_str().unwrap().to_string();
+
+    // Render again from the stored row: the ghost exists only in the store.
+    let (status, again) = post(
+        &app,
+        &cookie,
+        "/api/projects/timeline/export/queue",
+        json!({"project_ref": project_ref, "action": "again", "job_id": ghost_id}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    let again_id = again["again"].as_str().unwrap().to_string();
+    assert_ne!(again_id, ghost_id, "{again}");
+    let mut final_state = Value::Null;
+    for _ in 0..200 {
+        let (_, status) = post(
+            &app,
+            &cookie,
+            "/api/projects/timeline/export/status",
+            json!({"job_id": again_id}),
+        )
+        .await;
+        final_state = status;
+        if !matches!(final_state["state"].as_str(), Some("waiting") | Some("running")) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(final_state["state"], "done", "{final_state}");
+
+    // Clear finished drops done / failed jobs from this process and the store.
+    let (status, cleared) = post(
+        &app,
+        &cookie,
+        "/api/projects/timeline/export/queue",
+        json!({"project_ref": project_ref, "action": "clear_finished"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    let cleared = cleared["cleared"].as_array().unwrap();
+    for id in [
+        job_id.as_str(),
+        ghost_id,
+        second_id.as_str(),
+        again_id.as_str(),
+    ] {
+        assert!(
+            cleared.iter().any(|row| row.as_str() == Some(id)),
+            "{cleared:?}"
+        );
+    }
+    let store: Value = serde_json::from_str(&std::fs::read_to_string(&store_path).unwrap()).unwrap();
+    assert_eq!(store["jobs"].as_array().unwrap().len(), 0, "{store}");
+}
+
 fn subtitles_document() -> Value {
     json!({
         "schema": "studio.subtitles/1",

@@ -6,17 +6,19 @@
 #![allow(clippy::result_large_err)]
 
 use std::collections::HashMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use base64::Engine as _;
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -37,6 +39,12 @@ const QUEUE_SCHEMA: &str = "studio.timeline-export-queue/1";
 
 fn refusal(code: &str, message: &str) -> Response {
     Json(json!({"error": {"code": code, "message": message, "retryable": false}})).into_response()
+}
+
+/// The export routes' own error shape: retryable and next are part of the answer.
+fn export_refusal(code: &str, message: &str, retryable: bool, next: &str) -> Response {
+    Json(json!({"error": {"code": code, "message": message, "retryable": retryable, "next": next}}))
+        .into_response()
 }
 
 fn project_failure(error: cineo_store::project::ProjectError) -> Response {
@@ -1285,13 +1293,42 @@ struct ExportJob {
     cancel: Arc<AtomicBool>,
     folder: Option<PathBuf>,
     work: Option<Work>,
+    /// Wall clock (unix seconds) the job started: another process reads it for elapsed.
+    started_at: f64,
+    /// Its row reached the project's queue store once (lane w20-dlv).
+    stored: bool,
+    /// Another process took it out of the queue while it waited.
+    removed: bool,
+    /// Set once the job's final answer is in the store (lane w20-dlv): a waiter
+    /// is woken only then, so it never reads a store older than its answer.
+    finished: bool,
+    /// Monotonic time of the last progress write to the store (throttled).
+    written: Option<Instant>,
 }
 
 struct JobStore {
     jobs: HashMap<String, Arc<Mutex<ExportJob>>>,
     order: Vec<String>,
     running: Option<String>,
-    next_number: u64,
+    /// project_id -> its `state/export-queue.json` (lane w20-dlv: the store is
+    /// the one queue of the project for every process).
+    stores: HashMap<String, PathBuf>,
+    /// project_id -> the highest job number handed out for it (numbers come
+    /// from the store, so they never collide).
+    next_number: HashMap<String, u64>,
+    /// `<pid>:<token>` — every stored row names its owner.
+    owner: String,
+}
+
+impl JobStore {
+    fn last_number(&self, project_id: &str) -> u64 {
+        self.next_number.get(project_id).copied().unwrap_or(0)
+    }
+
+    fn bump_number(&mut self, project_id: &str, last: u64) {
+        let highest = self.last_number(project_id).max(last);
+        self.next_number.insert(project_id.to_string(), highest);
+    }
 }
 
 fn job_store() -> &'static Mutex<JobStore> {
@@ -1301,9 +1338,479 @@ fn job_store() -> &'static Mutex<JobStore> {
             jobs: HashMap::new(),
             order: Vec::new(),
             running: None,
-            next_number: 0,
+            next_number: HashMap::new(),
+            stores: HashMap::new(),
+            owner: format!(
+                "{}:{}",
+                std::process::id(),
+                &uuid::Uuid::new_v4().simple().to_string()[..12]
+            ),
         })
     })
+}
+
+// --- the queue store (state/export-queue.json) --------------------------------
+//
+// Lane p12-cut (CUT-006) and w20-dlv (HER-031/HER-047): the queue is written to
+// the project so it survives a restart, and the store is the ONE queue of the
+// project for every process. Every row names its owner (pid + token); a row
+// whose owner is gone comes back failed / app_closed; numbers come from the
+// store, so they never collide; one job renders at a time across processes (the
+// turn is claimed inside the store lock). Every read and write holds the store's
+// lock file, so a replace never meets a reader. A store write that fails is an
+// error, never "the queue still works in memory": a job is admitted only once
+// its waiting row is on disk.
+
+const STORE_SCHEMA: &str = "studio.timeline-export-queue-store/1";
+const STORE_MAX_JOBS: usize = 32;
+const STORE_WRITE_FAILED: &str = "The render queue could not be saved.";
+const STORE_UNREADABLE: &str = "The render queue file could not be read.";
+const NOT_ADDED: &str = " The job was not added.";
+const STORE_POLL: Duration = Duration::from_millis(200);
+const PROGRESS_WRITE: Duration = Duration::from_millis(250);
+
+struct QueueStoreError {
+    code: &'static str,
+    message: &'static str,
+}
+
+impl QueueStoreError {
+    fn write_failed() -> Self {
+        Self { code: "queue_write_failed", message: STORE_WRITE_FAILED }
+    }
+
+    fn unreadable() -> Self {
+        Self { code: "queue_unreadable", message: STORE_UNREADABLE }
+    }
+
+    /// The error an admission answers (the reason the job was not queued).
+    fn not_added(&self) -> ExportError {
+        let mut message = String::from(self.message);
+        message.push_str(NOT_ADDED);
+        ExportError::new(self.code, &message)
+    }
+}
+
+fn wall_now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs_f64())
+        .unwrap_or_default()
+}
+
+fn app_closed() -> Value {
+    json!({"code": "app_closed", "message": "App closed while rendering"})
+}
+
+fn pid_alive(pid: u32) -> bool {
+    if pid == std::process::id() {
+        return true;
+    }
+    // Signal 0 only checks existence; EPERM means the process is there.
+    // SAFETY: kill(2) with signal 0 touches no memory.
+    let killed = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    killed == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+fn owner_str_alive(owner: Option<&str>, me: &str) -> bool {
+    let Some(text) = owner else {
+        return false;
+    };
+    if text == me {
+        return true;
+    }
+    let Some((pid, _)) = text.split_once(':') else {
+        return false;
+    };
+    let Ok(pid) = pid.parse::<u32>() else {
+        return false;
+    };
+    // This process holds exactly one queue, so a row written by our own pid is
+    // alive; another process counts while its pid runs.
+    pid_alive(pid)
+}
+
+fn active_state(state: Option<&str>) -> bool {
+    matches!(state, Some("waiting") | Some("running"))
+}
+
+fn row_active(row: &Value) -> bool {
+    active_state(row.get("state").and_then(Value::as_str))
+}
+
+fn number_of(row: &Value) -> u64 {
+    match row.get("number") {
+        Some(Value::Number(number)) => number.as_u64().unwrap_or(0),
+        Some(Value::String(text)) => text.trim().parse().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn job_row(job: &ExportJob, old: Option<&Value>, owner: &str) -> Value {
+    let cancel_requested = old
+        .and_then(|old| old.get("cancel_requested"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        && active_state(Some(job.state.as_str()));
+    json!({
+        "job_id": job.id,
+        "key": job.key,
+        "kind": job.kind,
+        "state": job.state,
+        "number": job.number,
+        "label": job.label,
+        "progress": (job.progress * 10_000.0).round() / 10_000.0,
+        "stage": job.stage,
+        "result": job.result,
+        "error": job.error,
+        "request": job.request,
+        "settings": job.settings,
+        "owner": owner,
+        "started_at": job.started_at,
+        "cancel_requested": cancel_requested,
+    })
+}
+
+/// A stored job another process renders, read as a status answer.
+fn row_snapshot(row: &Value) -> Value {
+    let started = row.get("started_at").and_then(Value::as_f64);
+    let elapsed = started.map(|started| (wall_now() - started).max(0.0) * 1000.0).unwrap_or(0.0);
+    let mut out = json!({
+        "job_id": row.get("job_id").cloned().unwrap_or(Value::Null),
+        "kind": row.get("kind").and_then(Value::as_str).unwrap_or_default(),
+        "state": row.get("state").and_then(Value::as_str).unwrap_or_default(),
+        "number": number_of(row),
+        "progress": round_f64(row.get("progress").and_then(Value::as_f64).unwrap_or(0.0), 4),
+        "stage": row.get("stage").and_then(Value::as_str).unwrap_or_default(),
+        "elapsed_ms": elapsed as u64,
+    });
+    if let Some(result) = row.get("result") {
+        if !result.is_null() {
+            out["result"] = result.clone();
+        }
+    }
+    if let Some(error) = row.get("error") {
+        if !error.is_null() {
+            out["error"] = error.clone();
+        }
+    }
+    out
+}
+
+/// An active row whose owner is gone (not one of this process's live jobs).
+fn normalize_rows(rows: &mut [Value], jobs: &HashMap<String, Arc<Mutex<ExportJob>>>, me: &str) -> bool {
+    let mut changed = false;
+    for row in rows.iter_mut() {
+        if !row_active(row) {
+            continue;
+        }
+        let closed = match row.get("owner").and_then(Value::as_str) {
+            Some(owner) if owner == me => {
+                let id = row.get("job_id").and_then(Value::as_str).unwrap_or_default();
+                !jobs.contains_key(id)
+            }
+            owner => !owner_str_alive(owner, me),
+        };
+        if closed {
+            row["state"] = json!("failed");
+            row["error"] = app_closed();
+            row["cancel_requested"] = json!(false);
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn store_file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "export-queue.json".to_string())
+}
+
+/// Rename a damaged queue file to `<name>.corrupt-<stamp>` (bytes kept for recovery);
+/// refuse when it cannot be moved.
+fn keep_aside(path: &Path) -> Result<(), QueueStoreError> {
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let aside = path.with_file_name(format!(
+        "{}.corrupt-{}-{}",
+        store_file_name(path),
+        stamp,
+        &uuid::Uuid::new_v4().simple().to_string()[..6]
+    ));
+    match std::fs::rename(path, &aside) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(QueueStoreError::unreadable()),
+    }
+}
+
+fn read_store(path: &Path) -> Result<(Vec<Value>, u64), QueueStoreError> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),
+        // Not text: damaged, kept aside below.
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => None,
+        // Denied, locked: never replaced by an empty queue.
+        Err(_) => return Err(QueueStoreError::unreadable()),
+    };
+    let saved = match text {
+        Some(text) => serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
+        None => {
+            keep_aside(path)?;
+            return Ok((Vec::new(), 0));
+        }
+    };
+    let valid = saved.is_object()
+        && saved.get("schema").and_then(Value::as_str) == Some(STORE_SCHEMA)
+        && saved.get("jobs").and_then(Value::as_array).is_some();
+    if !valid {
+        keep_aside(path)?;
+        return Ok((Vec::new(), 0));
+    }
+    let mut last = match saved.get("last_number") {
+        Some(Value::Number(number)) => number.as_u64().unwrap_or(0),
+        Some(Value::String(text)) => text.trim().parse().unwrap_or(0),
+        _ => 0,
+    };
+    let mut rows = Vec::new();
+    if let Some(jobs) = saved.get("jobs").and_then(Value::as_array) {
+        for row in jobs {
+            if row.is_object() && row.get("job_id").and_then(Value::as_str).is_some() {
+                last = last.max(number_of(row));
+                rows.push(row.clone());
+            }
+        }
+    }
+    Ok((rows, last))
+}
+
+fn write_store(path: &Path, rows: &mut Vec<Value>, last: u64) -> Result<(), QueueStoreError> {
+    rows.sort_by_key(|row| number_of(row));
+    while rows.len() > STORE_MAX_JOBS {
+        match rows.iter().position(|row| !row_active(row)) {
+            Some(index) => {
+                rows.remove(index);
+            }
+            None => break,
+        }
+    }
+    let tmp = path.with_file_name(format!("{}.tmp", store_file_name(path)));
+    let body = json!({"schema": STORE_SCHEMA, "last_number": last, "jobs": rows});
+    let written = std::fs::File::create(&tmp).and_then(|mut file| {
+        file.write_all(body.to_string().as_bytes())?;
+        file.sync_all()?;
+        Ok(())
+    });
+    match written.and_then(|()| std::fs::rename(&tmp, path)) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(QueueStoreError::write_failed())
+        }
+    }
+}
+
+/// Exclusive lock on `<store>.lock` across processes (blocks until it is free).
+fn lock_store(path: &Path) -> Option<std::fs::File> {
+    let lock = path.with_file_name(format!("{}.lock", store_file_name(path)));
+    let file = std::fs::OpenOptions::new().create(true).write(true).open(lock).ok()?;
+    let _ = file.lock_exclusive();
+    Some(file)
+}
+
+/// Put this process's jobs of the project into `rows`; a stored own job whose row
+/// another process deleted (Remove / Clear finished) leaves here too (a waiting
+/// one is cancelled and never runs).
+fn sync_own(store: &mut JobStore, project_id: &str, rows: &mut Vec<Value>) {
+    let mut dropped = Vec::new();
+    for id in store.order.clone() {
+        let Some(handle) = store.jobs.get(&id).cloned() else {
+            continue;
+        };
+        let mut job = handle.lock().expect("job lock");
+        if job.project_id != project_id {
+            continue;
+        }
+        let index = rows
+            .iter()
+            .position(|row| row.get("job_id").and_then(Value::as_str) == Some(job.id.as_str()));
+        match index {
+            Some(index) => {
+                let old_cancel = rows[index]
+                    .get("cancel_requested")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if old_cancel && active_state(Some(job.state.as_str())) {
+                    job.cancel.store(true, Ordering::SeqCst);
+                }
+                rows[index] = job_row(&job, Some(&rows[index]), &store.owner);
+            }
+            None if job.stored && job.state != "running" => {
+                if job.state == "waiting" {
+                    job.removed = true;
+                    job.cancel.store(true, Ordering::SeqCst);
+                }
+                dropped.push(job.id.clone());
+            }
+            None if job.removed => continue,
+            None => rows.push(job_row(&job, None, &store.owner)),
+        }
+    }
+    for id in dropped {
+        store.jobs.remove(&id);
+        store.order.retain(|kept| kept != &id);
+    }
+}
+
+/// Read-modify-write one project's store under its lock; this process's jobs are
+/// written as they are now. Answers the stored rows (this process's jobs
+/// overlaid), sorted by number.
+fn sync_store(store: &mut JobStore, project_id: &str) -> Result<Vec<Value>, QueueStoreError> {
+    let Some(path) = store.stores.get(project_id).cloned() else {
+        return Ok(Vec::new());
+    };
+    // Lane w22-cut (CUT-176): a project folder that is gone reads like no store:
+    // no file, no folder.
+    if !path.parent().and_then(Path::parent).is_some_and(|root| root.is_dir()) {
+        return Ok(Vec::new());
+    }
+    let _lock = lock_store(&path);
+    let (mut rows, last_file) = read_store(&path)?;
+    let before = (serde_json::to_string(&rows).unwrap_or_default(), last_file);
+    sync_own(store, project_id, &mut rows);
+    normalize_rows(&mut rows, &store.jobs, &store.owner);
+    let last = last_file.max(store.last_number(project_id));
+    sync_own(store, project_id, &mut rows);
+    let changed =
+        (serde_json::to_string(&rows).unwrap_or_default(), last) != before || !path.is_file();
+    if changed {
+        write_store(&path, &mut rows, last)?;
+    }
+    store.bump_number(project_id, last);
+    let on_disk: Vec<String> = rows
+        .iter()
+        .filter_map(|row| row.get("job_id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    for handle in store.jobs.values() {
+        let mut job = handle.lock().expect("job lock");
+        if job.project_id == project_id && on_disk.iter().any(|id| id == &job.id) {
+            job.stored = true;
+        }
+    }
+    rows.sort_by_key(|row| number_of(row));
+    Ok(rows)
+}
+
+/// Bind `project_id`'s jobs to its store (the one queue of the project); a job an
+/// earlier process left waiting or running is marked failed / app_closed. A store
+/// that cannot be read stays bound: every admission answers the reason until the
+/// file is readable again.
+fn bind_store(project_id: &str, directory: &Path) {
+    let path = directory.join("state").join("export-queue.json");
+    let mut store = job_store().lock().expect("job store");
+    if store.stores.contains_key(project_id) {
+        return;
+    }
+    store.stores.insert(project_id.to_string(), path);
+    let _ = sync_store(&mut store, project_id);
+}
+
+fn find_row_in(store: &mut JobStore, job_id: &str) -> Option<(String, Value)> {
+    for (project_id, _) in store.stores.clone() {
+        let Ok(rows) = sync_store(store, &project_id) else {
+            continue;
+        };
+        if let Some(row) = rows
+            .iter()
+            .find(|row| row.get("job_id").and_then(Value::as_str) == Some(job_id))
+        {
+            return Some((project_id, row.clone()));
+        }
+    }
+    None
+}
+
+fn find_row(job_id: &str) -> Option<(String, Value)> {
+    let mut store = job_store().lock().expect("job store");
+    find_row_in(&mut store, job_id)
+}
+
+/// The full export request of a job, from this process or from a stored row
+/// (Render again after a restart).
+fn request_of(job_id: &str) -> Option<Value> {
+    if let Some(handle) = find_job(job_id) {
+        let request = handle.lock().expect("job lock").request.clone();
+        return (!request.is_null()).then_some(request);
+    }
+    let (_, row) = find_row(job_id)?;
+    let request = row.get("request").cloned()?;
+    request.is_object().then_some(request)
+}
+
+/// (project_id, the job's row as stored: state, kind, result) for a job of this
+/// process or of the stores it knows (Show in folder across a restart).
+fn stored_of(job_id: &str) -> Option<(String, Value)> {
+    if let Some(handle) = find_job(job_id) {
+        let job = handle.lock().expect("job lock");
+        return Some((
+            job.project_id.clone(),
+            json!({"state": job.state, "kind": job.kind, "result": job.result}),
+        ));
+    }
+    let (project_id, row) = find_row(job_id)?;
+    Some((
+        project_id,
+        json!({"state": row.get("state"), "kind": row.get("kind"), "result": row.get("result")}),
+    ))
+}
+
+/// Lane w20-dlv (HER-031): the queue that knows `job_id`. A job id alone (status,
+/// Stop) may name a job another process renders: bind the stored queues of the
+/// recent projects, then look again.
+fn jobs_knowing(job_id: &str, home: &Path) -> bool {
+    if find_job(job_id).is_some() || find_row(job_id).is_some() {
+        return true;
+    }
+    let Some(registry) = cineo_store::project::recent_registry(home) else {
+        return false;
+    };
+    let Ok(raw) = std::fs::read_to_string(&registry) else {
+        return find_row(job_id).is_some();
+    };
+    let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(&raw) else {
+        return find_row(job_id).is_some();
+    };
+    for entry in entries {
+        let Some(directory) = entry.get("directory").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(project_id) = entry.get("project_id").and_then(Value::as_str) else {
+            continue;
+        };
+        let store = Path::new(directory).join("state").join("export-queue.json");
+        if store.is_file() {
+            bind_store(project_id, Path::new(directory));
+        }
+    }
+    find_row(job_id).is_some()
+}
+
+fn trim_finished(store: &mut JobStore) {
+    while store.jobs.len() > STORE_MAX_JOBS {
+        match store.order.iter().position(|id| {
+            store
+                .jobs
+                .get(id)
+                .and_then(|handle| handle.lock().ok())
+                .is_some_and(|job| !active_state(Some(job.state.as_str())))
+        }) {
+            Some(index) => {
+                let id = store.order.remove(index);
+                store.jobs.remove(&id);
+            }
+            None => return,
+        }
+    }
 }
 
 fn job_snapshot(job: &ExportJob) -> Value {
@@ -1354,6 +1861,14 @@ fn job_unknown() -> Response {
         .into_response()
 }
 
+enum Started {
+    /// A job of this process: its live handle.
+    Live(Arc<Mutex<ExportJob>>),
+    /// The same settings already in the queue of another process: that job's
+    /// stored row (Deliver: "Show Job N").
+    Foreign(Value),
+}
+
 fn start_job(
     key: String,
     kind: String,
@@ -1362,45 +1877,111 @@ fn start_job(
     request: Value,
     settings: Value,
     work: Work,
-) -> Arc<Mutex<ExportJob>> {
+) -> Result<Started, ExportError> {
     let mut store = job_store().lock().expect("job store");
     if let Some(existing) = store.jobs.values().find(|job| {
         let job = job.lock().expect("job lock");
-        job.key == key && matches!(job.state.as_str(), "waiting" | "running")
+        job.key == key && active_state(Some(job.state.as_str()))
     }) {
-        return existing.clone();
+        return Ok(Started::Live(existing.clone()));
     }
-    store.next_number += 1;
-    let number = store.next_number;
     let id = format!("tlexp_{}", &uuid::Uuid::new_v4().simple().to_string()[..32]);
-    let handle = Arc::new(Mutex::new(ExportJob {
-        id: id.clone(),
-        key,
-        kind,
-        label,
-        project_id,
-        number,
-        created: Instant::now(),
-        state: "waiting".to_string(),
-        progress: 0.0,
-        stage: String::new(),
-        result: None,
-        error: None,
-        request,
-        settings,
-        cancel: Arc::new(AtomicBool::new(false)),
-        folder: None,
-        work: Some(work),
-    }));
-    store.jobs.insert(id.clone(), handle.clone());
-    store.order.push(id);
+    let store_path = store.stores.get(&project_id).cloned();
+    let number;
+    let handle = if let Some(path) = store_path {
+        let _lock = lock_store(&path);
+        let (mut rows, last_file) = read_store(&path).map_err(|error| error.not_added())?;
+        // The same settings already in the queue of another process: that job.
+        if !key.is_empty() {
+            if let Some(row) = rows.iter().find(|row| {
+                row.get("key").and_then(Value::as_str) == Some(key.as_str()) && row_active(row)
+            }) {
+                return Ok(Started::Foreign(row_snapshot(row)));
+            }
+        }
+        normalize_rows(&mut rows, &store.jobs, &store.owner);
+        let last = last_file.max(store.last_number(&project_id)) + 1;
+        number = last;
+        let handle = Arc::new(Mutex::new(ExportJob {
+            id: id.clone(),
+            key,
+            kind,
+            label,
+            project_id: project_id.clone(),
+            number,
+            created: Instant::now(),
+            state: "waiting".to_string(),
+            progress: 0.0,
+            stage: String::new(),
+            result: None,
+            error: None,
+            request,
+            settings,
+            cancel: Arc::new(AtomicBool::new(false)),
+            folder: None,
+            work: Some(work),
+            started_at: wall_now(),
+            stored: false,
+            removed: false,
+            finished: false,
+            written: None,
+        }));
+        store.jobs.insert(id.clone(), handle.clone());
+        store.order.push(id.clone());
+        sync_own(&mut store, &project_id, &mut rows);
+        if let Err(error) = write_store(&path, &mut rows, last) {
+            // Admission fails closed: a job whose waiting row is not on disk is
+            // never queued.
+            store.jobs.remove(&id);
+            store.order.retain(|kept| kept != &id);
+            return Err(error.not_added());
+        }
+        store.bump_number(&project_id, last);
+        handle.lock().expect("job lock").stored = true;
+        handle
+    } else {
+        let last = store.last_number(&project_id) + 1;
+        number = last;
+        store.bump_number(&project_id, last);
+        let handle = Arc::new(Mutex::new(ExportJob {
+            id: id.clone(),
+            key,
+            kind,
+            label,
+            project_id,
+            number,
+            created: Instant::now(),
+            state: "waiting".to_string(),
+            progress: 0.0,
+            stage: String::new(),
+            result: None,
+            error: None,
+            request,
+            settings,
+            cancel: Arc::new(AtomicBool::new(false)),
+            folder: None,
+            work: Some(work),
+            started_at: wall_now(),
+            stored: false,
+            removed: false,
+            finished: false,
+            written: None,
+        }));
+        store.jobs.insert(id.clone(), handle.clone());
+        store.order.push(id);
+        handle
+    };
+    trim_finished(&mut store);
     drop(store);
     let worker = handle.clone();
     std::thread::spawn(move || run_job(worker));
-    handle
+    Ok(Started::Live(handle))
 }
 
 fn run_job(handle: Arc<Mutex<ExportJob>>) {
+    let project_id = handle.lock().expect("job lock").project_id.clone();
+    // Wait for the turn (FIFO by number). Another process may have stopped or
+    // removed this job through the store; the poll below picks that up.
     loop {
         let id = handle.lock().expect("job lock").id.clone();
         let cancelled = handle
@@ -1412,6 +1993,8 @@ fn run_job(handle: Arc<Mutex<ExportJob>>) {
             let mut job = handle.lock().expect("job lock");
             job.state = "cancelled".to_string();
             job.error = Some(json!({"code": "cancelled", "message": "The export was cancelled."}));
+            drop(job);
+            save_project(&project_id);
             return;
         }
         let runnable = {
@@ -1428,7 +2011,7 @@ fn run_job(handle: Arc<Mutex<ExportJob>>) {
                     })
                     .min_by_key(|(number, _)| *number)
                     .map(|(_, candidate)| candidate);
-                if next.as_deref() == Some(id.as_str()) {
+                if next.as_deref() == Some(id.as_str()) && claim_turn(&mut store, &id) {
                     store.running = Some(id.clone());
                     true
                 } else {
@@ -1441,7 +2024,8 @@ fn run_job(handle: Arc<Mutex<ExportJob>>) {
         if runnable {
             break;
         }
-        std::thread::sleep(Duration::from_millis(50));
+        refresh_store(&project_id);
+        std::thread::sleep(STORE_POLL);
     }
     let work = {
         let mut job = handle.lock().expect("job lock");
@@ -1449,26 +2033,58 @@ fn run_job(handle: Arc<Mutex<ExportJob>>) {
         job.stage = "starting".to_string();
         job.work.take()
     };
+    save_project(&project_id);
     let progress_handle = handle.clone();
+    let progress_project = project_id.clone();
+    let progress_id = handle.lock().expect("job lock").id.clone();
     let progress = move |fraction: f64, stage: &str| {
-        if let Ok(mut job) = progress_handle.lock() {
+        let write = {
+            let mut job = progress_handle.lock().expect("job lock");
+            let moved = stage != job.stage;
             job.progress = job.progress.max(fraction.clamp(0.0, 1.0));
             job.stage = stage.to_string();
+            moved || job.written.is_none_or(|written| written.elapsed() >= PROGRESS_WRITE)
+        };
+        if write {
+            if let Ok(mut store) = job_store().lock() {
+                if let Some(job) = store.jobs.get(&progress_id) {
+                    job.lock().expect("job lock").written = Some(Instant::now());
+                }
+                let _ = sync_store(&mut store, &progress_project);
+            }
         }
     };
     let cancel_handle = handle.clone();
+    let cancel_project = project_id.clone();
+    let checked = std::cell::Cell::new(None::<Instant>);
     let cancelled = move || {
+        if cancel_handle
+            .lock()
+            .expect("job lock")
+            .cancel
+            .load(Ordering::SeqCst)
+        {
+            return true;
+        }
+        // Stop from another process arrives as cancel_requested in the store
+        // (read at most every STORE_POLL); sync_own applies it to the job.
+        let now = Instant::now();
+        if checked.get().is_none_or(|at| now.duration_since(at) >= STORE_POLL) {
+            checked.set(Some(now));
+            refresh_store(&cancel_project);
+        }
         cancel_handle
             .lock()
-            .map(|job| job.cancel.load(Ordering::SeqCst))
-            .unwrap_or(true)
+            .expect("job lock")
+            .cancel
+            .load(Ordering::SeqCst)
     };
     let result = match work {
         Some(work) => work(&progress, &cancelled),
         None => Err(ExportError::new("export_failed", "The export failed.")),
     };
     let mut folder = None;
-    {
+    let removed = {
         let mut job = handle.lock().expect("job lock");
         match result {
             Ok(mut value) => {
@@ -1493,27 +2109,111 @@ fn run_job(handle: Arc<Mutex<ExportJob>>) {
                 job.error = Some(error.as_dict());
             }
         }
-        job.folder = folder;
+        job.folder = folder.clone();
+        job.removed
+    };
+    let mut store = job_store().lock().expect("job store");
+    if store.running.as_deref() == Some(handle.lock().expect("job lock").id.as_str()) {
+        store.running = None;
     }
-    if let Ok(mut store) = job_store().lock() {
-        if store.running.as_deref() == Some(handle.lock().expect("job lock").id.as_str()) {
-            store.running = None;
+    // Stored before anyone woken by `finished` reads the store.
+    if !removed {
+        let _ = sync_store(&mut store, &project_id);
+    }
+    handle.lock().expect("job lock").finished = true;
+}
+
+/// May `id` render now (no running job of a live owner, no earlier waiting one)?
+/// If so it becomes running in the store at once. Call with the store lock held.
+fn claim_turn(store: &mut JobStore, id: &str) -> bool {
+    let project_id = store.jobs.get(id).map(|job| job.lock().expect("job lock").project_id.clone());
+    let Some(project_id) = project_id else {
+        return true;
+    };
+    let number = store.jobs.get(id).map(|job| job.lock().expect("job lock").number);
+    let Some(path) = store.stores.get(&project_id).cloned() else {
+        return true;
+    };
+    let _lock = lock_store(&path);
+    let (mut rows, last) = read_store(&path).unwrap_or((Vec::new(), store.last_number(&project_id)));
+    normalize_rows(&mut rows, &store.jobs, &store.owner);
+    for row in &rows {
+        if row.get("job_id").and_then(Value::as_str) == Some(id) {
+            continue;
+        }
+        match row.get("state").and_then(Value::as_str) {
+            Some("running") if owner_str_alive(row.get("owner").and_then(Value::as_str), &store.owner) => {
+                return false;
+            }
+            Some("waiting")
+                if number_of(row) < number.unwrap_or(u64::MAX)
+                    && !row.get("cancel_requested").and_then(Value::as_bool).unwrap_or(false) =>
+            {
+                return false;
+            }
+            _ => {}
         }
     }
+    if let Some(handle) = store.jobs.get(id) {
+        let mut job = handle.lock().expect("job lock");
+        job.state = "running".to_string();
+        job.stage = "starting".to_string();
+    }
+    sync_own(store, &project_id, &mut rows);
+    let _ = write_store(&path, &mut rows, last.max(store.last_number(&project_id)));
+    true
+}
+
+/// Re-read this project's store (another process may have stopped or removed the
+/// job); this process's jobs are written as they are now.
+fn refresh_store(project_id: &str) {
+    let mut store = job_store().lock().expect("job store");
+    if store.stores.contains_key(project_id) {
+        let _ = sync_store(&mut store, project_id);
+    }
+}
+
+/// Write this process's jobs of one project to its store (a background write that
+/// fails keeps the render going; the next write tries again).
+fn save_project(project_id: &str) {
+    let mut store = job_store().lock().expect("job store");
+    let _ = sync_store(&mut store, project_id);
 }
 
 async fn wait_job(handle: &Arc<Mutex<ExportJob>>, wait_ms: u64) -> Value {
     let deadline = Instant::now() + Duration::from_millis(wait_ms.min(WAIT_MS_MAX));
     loop {
-        let (snapshot, active) = {
+        let (snapshot, settled) = {
             let job = handle.lock().expect("job lock");
             let active = matches!(job.state.as_str(), "waiting" | "running");
-            (job_answer(&job), active)
+            // The store holds the job's final answer only once it is finished
+            // (stored before anyone woken by `finished` reads the store).
+            (job_answer(&job), !active && job.finished)
         };
-        if !active || wait_ms == 0 || Instant::now() >= deadline {
+        if settled || wait_ms == 0 || Instant::now() >= deadline {
             return snapshot;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// The job's answer whether this process renders it or another one does: a
+/// long-poll on the live job, else a poll of the project's store until it
+/// finishes or the wait ends. None when no queue holds the job.
+async fn wait_by_id(job_id: &str, wait_ms: u64) -> Option<Value> {
+    if let Some(handle) = find_job(job_id) {
+        return Some(wait_job(&handle, wait_ms).await);
+    }
+    let deadline = Instant::now() + Duration::from_millis(wait_ms.min(WAIT_MS_MAX));
+    loop {
+        let (_, row) = find_row(job_id)?;
+        let active = row_active(&row);
+        let mut value = row_snapshot(&row);
+        value["schema"] = Value::String(JOB_SCHEMA.to_string());
+        if !active || wait_ms == 0 || Instant::now() >= deadline {
+            return Some(value);
+        }
+        tokio::time::sleep(STORE_POLL).await;
     }
 }
 
@@ -1916,6 +2616,10 @@ async fn begin_export(state: Arc<AppState>, body: TimelineExportBody) -> Result<
         ));
     }
     let project_id = body.project_ref.project_id.clone();
+    // Lane p12-cut (CUT-006): the project's queue store — jobs are written to
+    // state/export-queue.json and read back after a restart (the manifest was
+    // validated by project_directory above, like the original's store check).
+    bind_store(&project_id, &directory);
     let delivery = cineo_export::mix::Delivery::from_request(body.loudness.as_ref())
         .map_err(|_| refusal("invalid_request", "The timeline request is invalid"))?;
     let manifest_roots = project_roots(&directory, &project_id)?;
@@ -2157,17 +2861,26 @@ async fn begin_export(state: Arc<AppState>, body: TimelineExportBody) -> Result<
         }
         Ok(answer)
     });
-    let handle = start_job(
-        key,
-        kind_for_job,
-        label,
-        project_id,
-        request,
-        settings,
-        work,
-    );
+    let started = start_job(key, kind_for_job, label, project_id, request, settings, work)
+        .map_err(|error| Json(json!({"schema": JOB_SCHEMA, "error": error.as_dict()})).into_response())?;
     let wait = body.wait_ms.unwrap_or(0);
-    Ok(wait_job(&handle, wait).await)
+    match started {
+        Started::Live(handle) => Ok(wait_job(&handle, wait).await),
+        Started::Foreign(snapshot) => {
+            let job_id = snapshot
+                .get("job_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            Ok(wait_by_id(&job_id, wait)
+                .await
+                .unwrap_or_else(|| {
+                    let mut value = snapshot;
+                    value["schema"] = Value::String(JOB_SCHEMA.to_string());
+                    value
+                }))
+        }
+    }
 }
 
 pub async fn export(
@@ -2202,7 +2915,7 @@ fn valid_job_id(job_id: &str) -> bool {
 }
 
 pub async fn export_status(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Json(body): Json<TimelineExportStatusBody>,
 ) -> Response {
     if !valid_job_id(&body.job_id) || body.wait_ms.unwrap_or(0) > WAIT_MS_MAX {
@@ -2212,10 +2925,16 @@ pub async fn export_status(
             "The timeline request is invalid",
         );
     }
-    let Some(handle) = find_job(&body.job_id) else {
+    // Lane w20-dlv (HER-031): a job id alone may name a job another process
+    // renders; the recent projects' stores are bound, then the job is looked up
+    // again (and long-polled through its store).
+    if !jobs_knowing(&body.job_id, &state.layout.home) {
         return job_unknown();
-    };
-    Json(wait_job(&handle, body.wait_ms.unwrap_or(0)).await).into_response()
+    }
+    match wait_by_id(&body.job_id, body.wait_ms.unwrap_or(0)).await {
+        Some(value) => Json(value).into_response(),
+        None => job_unknown(),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -2225,7 +2944,7 @@ pub struct TimelineExportJobBody {
 }
 
 pub async fn export_cancel(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Json(body): Json<TimelineExportJobBody>,
 ) -> Response {
     if !valid_job_id(&body.job_id) {
@@ -2235,20 +2954,60 @@ pub async fn export_cancel(
             "The timeline request is invalid",
         );
     }
-    let Some(handle) = find_job(&body.job_id) else {
+    if !jobs_knowing(&body.job_id, &state.layout.home) {
+        return job_unknown();
+    }
+    if let Some(handle) = find_job(&body.job_id) {
+        handle
+            .lock()
+            .expect("job lock")
+            .cancel
+            .store(true, Ordering::SeqCst);
+        let job = handle.lock().expect("job lock");
+        return Json(job_answer(&job)).into_response();
+    }
+    // Another process renders it: the Stop arrives as cancel_requested in the
+    // store, which its render reads through its cancelled() callable.
+    let Some((project_id, row)) = find_row(&body.job_id) else {
         return job_unknown();
     };
-    handle
-        .lock()
-        .expect("job lock")
-        .cancel
-        .store(true, Ordering::SeqCst);
-    let job = handle.lock().expect("job lock");
-    Json(job_answer(&job)).into_response()
+    let mut answer = row_snapshot(&row);
+    if row_active(&row) {
+        let mut store = job_store().lock().expect("job store");
+        let Some(path) = store.stores.get(&project_id).cloned() else {
+            drop(store);
+            answer["schema"] = Value::String(JOB_SCHEMA.to_string());
+            return Json(answer).into_response();
+        };
+        let _lock = lock_store(&path);
+        match read_store(&path) {
+            Ok((mut rows, last)) => {
+                for row in rows.iter_mut() {
+                    if row.get("job_id").and_then(Value::as_str) == Some(body.job_id.as_str())
+                        && row_active(row)
+                    {
+                        row["cancel_requested"] = json!(true);
+                    }
+                }
+                match write_store(&path, &mut rows, last.max(store.last_number(&project_id))) {
+                    Ok(()) => store.bump_number(&project_id, last),
+                    Err(error) => {
+                        // The Stop did not reach the other process: say so, never pretend.
+                        answer["error"] = json!({"code": error.code, "message": format!("{} The job was not stopped.", error.message)});
+                    }
+                }
+            }
+            Err(error) => {
+                answer["error"] = json!({"code": error.code, "message": format!("{} The job was not stopped.", error.message)});
+            }
+        }
+    }
+    answer["schema"] = Value::String(JOB_SCHEMA.to_string());
+    Json(answer).into_response()
 }
 
 pub async fn export_reveal(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Json(body): Json<TimelineExportJobBody>,
 ) -> Response {
     if !valid_job_id(&body.job_id) {
@@ -2258,15 +3017,56 @@ pub async fn export_reveal(
             "The timeline request is invalid",
         );
     }
-    let Some((handle, folder)) = job_and_folder(&body.job_id) else {
+    if !jobs_knowing(&body.job_id, &state.layout.home) {
+        return job_unknown();
+    }
+    let Some((project_id, stored)) = stored_of(&body.job_id) else {
         return job_unknown();
     };
-    let state = handle.lock().expect("job lock").state.clone();
-    let Some(folder) = folder else {
-        return refusal("not_done", "The export has no folder to show.");
+    let done = stored.get("state").and_then(Value::as_str) == Some("done");
+    // Lane w20-dlv: a done job of the queue keeps Show in folder after a restart
+    // and from another process — the folder is the stored answer's, relative to
+    // the project (or the artist's chosen folder), confined to the project and
+    // its approved folders.
+    let folder_text = stored
+        .get("result")
+        .and_then(Value::as_object)
+        .and_then(|result| result.get("folder"))
+        .and_then(Value::as_str)
+        .filter(|folder| !folder.is_empty())
+        .map(str::to_string);
+    let directory = {
+        let store = job_store().lock().expect("job store");
+        store
+            .stores
+            .get(&project_id)
+            .and_then(|path| path.parent().and_then(Path::parent))
+            .map(Path::to_path_buf)
     };
-    if state != "done" || !folder.is_dir() {
-        return refusal("not_done", "The export has no folder to show.");
+    let folder = match folder_text {
+        Some(folder) => match directory {
+            Some(directory) => {
+                let roots = match project_roots(&directory, &project_id) {
+                    Ok(roots) => roots,
+                    Err(_) => {
+                        return export_refusal("not_done", "The export has no folder to show.", false, "The export is not done.")
+                    }
+                };
+                confined(&folder, &roots).ok()
+            }
+            None => None,
+        },
+        None => {
+            // The job's own record when this process rendered it.
+            find_job(&body.job_id)
+                .and_then(|handle| handle.lock().expect("job lock").folder.clone())
+        }
+    };
+    let Some(folder) = folder else {
+        return export_refusal("not_done", "The export has no folder to show.", false, "The export is not done.");
+    };
+    if !done || !folder.is_dir() {
+        return export_refusal("not_done", "The export has no folder to show.", false, "The export is not done.");
     }
     let opener = if cfg!(target_os = "windows") {
         "explorer"
@@ -2277,7 +3077,7 @@ pub async fn export_reveal(
     };
     match Command::new(opener).arg(&folder).spawn() {
         Ok(_) => Json(json!({"ok": true, "job_id": body.job_id, "shown": true})).into_response(),
-        Err(_) => refusal("reveal_failed", "The folder could not be shown."),
+        Err(_) => export_refusal("reveal_failed", "The folder could not be shown.", true, ""),
     }
 }
 
@@ -2349,6 +3149,9 @@ pub async fn export_queue(
         Err(response) => return response,
     };
     let project_id = body.project_ref.project_id.clone();
+    // Lane p12-cut (CUT-006): the project's stored queue is read back on the
+    // first look after a start.
+    bind_store(&project_id, &directory);
     let mut answer = json!({
         "schema": QUEUE_SCHEMA,
         "action": body.action
@@ -2357,13 +3160,12 @@ pub async fn export_queue(
         let Some(job_id) = body.job_id.as_deref() else {
             return job_unknown();
         };
-        let request =
-            find_job(job_id).map(|handle| handle.lock().expect("job lock").request.clone());
-        let Some(request) = request else {
+        // The full export request of the job — this process's, or a stored row
+        // (Render again after a restart).
+        let Some(request) = request_of(job_id) else {
             return job_unknown();
         };
-        let parsed: Option<TimelineExportBody> = serde_json::from_value(request).ok();
-        let Some(mut parsed) = parsed else {
+        let Ok(mut parsed) = serde_json::from_value::<TimelineExportBody>(request) else {
             return job_unknown();
         };
         parsed.wait_ms = Some(0);
@@ -2374,106 +3176,228 @@ pub async fn export_queue(
     }
     if body.action == "remove" {
         let Some(job_id) = body.job_id.as_deref() else {
-            return refusal("invalid_request", "remove needs job_id.");
+            return export_refusal("invalid_request", "remove needs job_id.", false, "No job_id.");
         };
-        let remove = {
-            let mut store = job_store().lock().expect("job store");
-            let Some(handle) = store.jobs.get(job_id).cloned() else {
-                return job_unknown();
-            };
-            let state = handle.lock().expect("job lock").state.clone();
-            if state != "waiting" {
-                return refusal(
-                    "not_waiting",
-                    &format!("Job {job_id} is {state}; only a waiting job can be removed."),
-                );
-            }
-            handle
-                .lock()
-                .expect("job lock")
-                .cancel
-                .store(true, Ordering::SeqCst);
-            store.jobs.remove(job_id);
-            store.order.retain(|id| id != job_id);
-            true
-        };
-        if remove {
-            answer["removed"] = json!([job_id]);
+        match remove_job(job_id) {
+            Ok(()) => answer["removed"] = json!([job_id]),
+            Err(response) => return response,
         }
     } else if body.action == "clear_finished" {
-        let cleared: Vec<String>;
-        {
-            let mut store = job_store().lock().expect("job store");
-            let finished: Vec<String> = store
+        answer["cleared"] = json!(clear_finished(&project_id));
+    }
+    // The render queue lists the project's whole queue (every process) from the
+    // store, this process's jobs overlaid live; a done job whose written folder
+    // or files are gone reads files_missing, checked now on every list.
+    let (rows, running, waiting) = queue_rows(&directory, &project_id);
+    answer["jobs"] = Value::Array(rows);
+    answer["running"] = running.map(Value::String).unwrap_or(Value::Null);
+    answer["waiting"] = Value::from(waiting);
+    Json(answer).into_response()
+}
+
+/// Take a waiting job out of the queue: it never runs and leaves the list, in
+/// this process or in the project's store.
+fn remove_job(job_id: &str) -> Result<(), Response> {
+    let mut store = job_store().lock().expect("job store");
+    if let Some(handle) = store.jobs.get(job_id).cloned() {
+        let (state, number) = {
+            let job = handle.lock().expect("job lock");
+            (job.state.clone(), job.number)
+        };
+        if state != "waiting" {
+            return Err(export_refusal(
+                "not_waiting",
+                &format!("Job {number} is {state}; only a waiting job can be removed."),
+                false,
+                "A running job is not removed; continuo_timeline_export_cancel cancels it.",
+            ));
+        }
+        let project_id = handle.lock().expect("job lock").project_id.clone();
+        handle.lock().expect("job lock").cancel.store(true, Ordering::SeqCst);
+        handle.lock().expect("job lock").removed = true;
+        store.jobs.remove(job_id);
+        store.order.retain(|id| id != job_id);
+        // The stored row leaves too (the job never runs).
+        if store.stores.contains_key(&project_id) {
+            let _ = drop_rows(&mut store, &project_id, job_id);
+        }
+        return Ok(());
+    }
+    // A stored row (another process, or before a restart).
+    let Some((project_id, row)) = find_row_in(&mut store, job_id) else {
+        return Err(job_unknown());
+    };
+    if row.get("state").and_then(Value::as_str) != Some("waiting") {
+        let state = row.get("state").and_then(Value::as_str).unwrap_or_default();
+        return Err(export_refusal(
+            "not_waiting",
+            &format!("Job {} is {state}; only a waiting job can be removed.", number_of(&row)),
+            false,
+            "A running job is not removed; continuo_timeline_export_cancel cancels it.",
+        ));
+    }
+    match drop_rows(&mut store, &project_id, job_id) {
+        Ok(()) => Ok(()),
+        Err(error) => Err(export_refusal(
+            error.code,
+            error.message,
+            false,
+            "A running job is not removed; continuo_timeline_export_cancel cancels it.",
+        )),
+    }
+}
+
+fn drop_rows(store: &mut JobStore, project_id: &str, job_id: &str) -> Result<(), QueueStoreError> {
+    let Some(path) = store.stores.get(project_id).cloned() else {
+        return Ok(());
+    };
+    let _lock = lock_store(&path);
+    let (mut rows, last) = read_store(&path)?;
+    rows.retain(|row| row.get("job_id").and_then(Value::as_str) != Some(job_id));
+    write_store(&path, &mut rows, last.max(store.last_number(project_id)))?;
+    store.bump_number(project_id, last);
+    Ok(())
+}
+
+/// Drop done / failed / cancelled jobs of one project, in this process and in its
+/// store; answers their ids.
+fn clear_finished(project_id: &str) -> Vec<String> {
+    let mut store = job_store().lock().expect("job store");
+    let mut gone: Vec<String> = Vec::new();
+    let finished: Vec<String> = store
+        .order
+        .iter()
+        .filter_map(|id| {
+            let handle = store.jobs.get(id)?;
+            let job = handle.lock().ok()?;
+            (job.project_id == project_id && !active_state(Some(job.state.as_str())))
+                .then_some(id.clone())
+        })
+        .collect();
+    for id in &finished {
+        store.jobs.remove(id);
+    }
+    store.order.retain(|id| !finished.contains(id));
+    gone.extend(finished);
+    if store.stores.contains_key(project_id) {
+        // The stored finished rows go too; a store that cannot be read keeps
+        // them (the next Clear tries again).
+        if let Some(path) = store.stores.get(project_id).cloned() {
+            let _lock = lock_store(&path);
+            if let Ok((mut rows, last)) = read_store(&path) {
+                let dropped: Vec<String> = rows
+                    .iter()
+                    .filter(|row| !row_active(row))
+                    .filter_map(|row| {
+                        row.get("job_id").and_then(Value::as_str).map(str::to_string)
+                    })
+                    .collect();
+                rows.retain(|row| row_active(row));
+                if write_store(&path, &mut rows, last.max(store.last_number(project_id))).is_ok() {
+                    store.bump_number(project_id, last);
+                    let fresh: Vec<String> =
+                        dropped.into_iter().filter(|id| !gone.contains(id)).collect();
+                    gone.extend(fresh);
+                }
+            }
+        }
+    }
+    gone
+}
+
+/// The project's whole queue: stored rows (every process) with this process's
+/// jobs overlaid live; a waiting job has `position` (1 = runs next).
+fn queue_rows(directory: &Path, project_id: &str) -> (Vec<Value>, Option<String>, usize) {
+    let rows: Vec<Value> = {
+        let mut store = job_store().lock().expect("job store");
+        let stored = if store.stores.contains_key(project_id) {
+            Some(sync_store(&mut store, project_id))
+        } else {
+            None
+        };
+        match stored {
+            // Lane w32-rel: an unreadable store lists this process's own jobs
+            // (admission says why).
+            Some(Ok(rows)) => rows,
+            _ => store
                 .order
                 .iter()
                 .filter_map(|id| {
                     let handle = store.jobs.get(id)?;
                     let job = handle.lock().ok()?;
-                    (job.project_id == project_id
-                        && matches!(job.state.as_str(), "done" | "failed" | "cancelled"))
-                    .then_some(id.clone())
+                    (job.project_id == project_id).then(|| job_row(&job, None, &store.owner))
                 })
-                .collect();
-            for id in &finished {
-                store.jobs.remove(id);
-            }
-            store.order.retain(|id| !finished.contains(id));
-            cleared = finished;
+                .collect(),
         }
-        answer["cleared"] = json!(cleared);
-    }
-    let handles: Vec<Arc<Mutex<ExportJob>>> = {
-        let store = job_store().lock().expect("job store");
-        store
-            .order
-            .iter()
-            .filter_map(|id| store.jobs.get(id).cloned())
-            .collect()
     };
-    let waiting: Vec<String> = handles
-        .iter()
-        .filter_map(|handle| {
-            let job = handle.lock().ok()?;
-            (job.project_id == project_id
-                && job.state == "waiting"
-                && !job.cancel.load(Ordering::SeqCst))
-            .then_some(job.id.clone())
-        })
-        .collect();
-    let mut rows = Vec::new();
-    for handle in &handles {
-        let job = handle.lock().expect("job lock");
-        if job.project_id != project_id {
-            continue;
+    let mut waiting: Vec<String> = Vec::new();
+    let mut answers: Vec<(Value, String)> = Vec::new();
+    for row in &rows {
+        let id = row
+            .get("job_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let mut stopped = row.get("cancel_requested").and_then(Value::as_bool).unwrap_or(false);
+        let mut snapshot = if let Some(handle) = find_job(&id) {
+            let job = handle.lock().expect("job lock");
+            stopped = stopped || job.cancel.load(Ordering::SeqCst);
+            let mut snapshot = job_snapshot(&job);
+            snapshot["label"] = Value::String(job.label.clone());
+            snapshot["settings"] = job.settings.clone();
+            snapshot
+        } else {
+            let mut snapshot = row_snapshot(row);
+            snapshot["label"] = row
+                .get("label")
+                .cloned()
+                .unwrap_or_else(|| Value::String(String::new()));
+            snapshot["settings"] = row.get("settings").cloned().unwrap_or(Value::Null);
+            snapshot
+        };
+        let state = snapshot
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if state == "waiting" && !stopped {
+            waiting.push(id);
         }
-        let mut row = job_snapshot(&job);
-        row["label"] = Value::String(job.label.clone());
-        row["settings"] = job.settings.clone();
-        row["position"] = if job.state == "waiting" {
+        if state == "done" {
+            let result = snapshot
+                .get("result")
+                .cloned()
+                .filter(|result| result.is_object());
+            snapshot["files_missing"] = Value::Bool(
+                result
+                    .as_ref()
+                    .is_some_and(|result| files_missing(directory, result, project_id)),
+            );
+        }
+        answers.push((snapshot, state));
+    }
+    let mut rows_out = Vec::new();
+    for (mut snapshot, state) in answers {
+        snapshot["position"] = if state == "waiting" {
             waiting
                 .iter()
-                .position(|id| id == &job.id)
+                .position(|id| {
+                    id == snapshot.get("job_id").and_then(Value::as_str).unwrap_or_default()
+                })
                 .map(|index| Value::from(index + 1))
                 .unwrap_or(Value::Null)
         } else {
             Value::Null
         };
-        if job.state == "done" {
-            row["files_missing"] = Value::Bool(
-                job.result
-                    .as_ref()
-                    .is_some_and(|result| files_missing(&directory, result, &project_id)),
-            );
-        }
-        rows.push(row);
+        rows_out.push(snapshot);
     }
-    answer["jobs"] = Value::Array(rows);
-    let running = handles.iter().find_map(|handle| {
-        let job = handle.lock().ok()?;
-        (job.project_id == project_id && job.state == "running").then_some(job.id.clone())
-    });
-    answer["running"] = running.map(Value::String).unwrap_or(Value::Null);
-    answer["waiting"] = Value::from(waiting.len());
-    Json(answer).into_response()
+    let running = rows_out
+        .iter()
+        .find(|row| row.get("state").and_then(Value::as_str) == Some("running"))
+        .and_then(|row| row.get("job_id").and_then(Value::as_str).map(str::to_string));
+    let waiting_count = rows_out
+        .iter()
+        .filter(|row| row.get("state").and_then(Value::as_str) == Some("waiting"))
+        .count();
+    (rows_out, running, waiting_count)
 }
