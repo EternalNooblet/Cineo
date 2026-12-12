@@ -4,6 +4,33 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.84.0] - 2026-12-12
+
+### Added
+
+- Speed ramps (lane w6-tempo), the timeline side. `cineo-timeline` ports the
+  reference's `speed_curve.py` in full on exact rationals (`num-rational`
+  `BigRational`, matching Python `Fraction` at any length): `keys_of`, `q_of`,
+  `position`, `speed_at`, `source_frames`, `duration_for`, `offsets`,
+  `constant_keys`, `average_speed`, `check_keys`, `source_map`, `key_rows`,
+  `normalise` and `fraction_text`. Nine verbs join `apply_ops`
+  (`ops_pro.py`): `set_retime`, `fit_to_fill`, `freeze_frame`,
+  `set_speed_curve`, `add_speed_key`, `move_speed_key`, `remove_speed_key`,
+  `add_hold` and `snap_speed_key` (with the reference's `song_of` /
+  `music_event_frames` beat grid, exact rational frame math and residual ppm),
+  plus the curve guard (`curve_heads`/`curve_guard`, `CURVE_VERBS`/
+  `CURVE_NEW_OK`) that refuses any edit moving a curved clip's first frame,
+  and the schema-side curve branches: `clip_source_frames` maps through the
+  curve, `handles` runs at edge speeds, and `active_timeline_index` matches
+  `_timeline` exactly (raw id comparison, no index fallback). `trim` is now a
+  full port of `op_trim` (handle clamps, neighbour clamps on free tracks,
+  anchor drop, `_shift_in`/`_shift_out`/`_edge_moved` ripple) — it was a
+  duration-only stub before. Two cross-check suites pin the port to the
+  Python reference byte-for-byte: 106 curve-core cases
+  (`rust/fixtures/curve-cases.json`) and 78 verb-layer cases
+  (`rust/fixtures/verb-cases.json`, up from 16) covering every retime/curve
+  verb, its refusals, the guard and trim.
+
 ## [0.83.0] - 2026-12-12
 
 ### Added

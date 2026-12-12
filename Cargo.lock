@@ -269,7 +269,7 @@ dependencies = [
 
 [[package]]
 name = "cineo"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "cineo-cli",
  "clap",
@@ -278,7 +278,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-api"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-bridge"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "regex",
  "serde_json",
@@ -338,7 +338,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-chain"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "hex",
  "rand 0.9.5",
@@ -349,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-cli"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "axum",
  "cineo-api",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-comfy"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "hex",
  "serde",
@@ -378,7 +378,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-contracts"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-domain"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "chrono",
  "serde",
@@ -397,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-export"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "chrono",
  "cineo-subtitles",
@@ -412,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-generation"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "cineo-store",
  "hex",
@@ -428,7 +428,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-media"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "chrono",
  "hex",
@@ -444,7 +444,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-plan"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "base64 0.22.1",
  "rand 0.9.5",
@@ -456,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-review"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "rand 0.9.5",
  "serde_json",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-script"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "quick-xml",
  "rand 0.9.5",
@@ -477,7 +477,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-store"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -498,7 +498,7 @@ dependencies = [
 
 [[package]]
 name = "cineo-subtitles"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "ab_glyph",
  "hex",
@@ -511,15 +511,19 @@ dependencies = [
 
 [[package]]
 name = "cineo-timeline"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
+ "num-bigint",
+ "num-integer",
+ "num-rational",
+ "num-traits",
  "serde_json",
  "thiserror",
 ]
 
 [[package]]
 name = "cineo-voice"
-version = "0.83.0"
+version = "0.84.0"
 dependencies = [
  "cineo-media",
  "hex",
@@ -1379,6 +1383,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "num-bigint"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
+dependencies = [
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
+name = "num-integer"
+version = "0.1.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "num-rational"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
+dependencies = [
+ "num-bigint",
+ "num-integer",
+ "num-traits",
 ]
 
 [[package]]

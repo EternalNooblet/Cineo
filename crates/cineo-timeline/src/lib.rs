@@ -4,12 +4,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use num_traits::Zero;
 use serde_json::{json, Value};
 
 mod nest;
+pub mod retime;
+pub mod speed_curve;
 mod volume;
 
 pub use nest::{check_state as check_nest_state, media_info as nest_media_info, nested_refs, timeline_length};
+pub use speed_curve::{
+    average_speed, check_keys, constant_keys, duration_for, keys_of, key_rows, normalise, offsets,
+    position, q_of, source_frames, source_map, speed_at, Fract, Key,
+};
 pub use volume::{duck_inputs, duck_on, key_sources, reduck, KeySource};
 
 #[derive(Debug, thiserror::Error)]
@@ -58,17 +65,30 @@ fn active_timeline_index(state: &Value, op: &Value) -> Result<usize, TimelineErr
         .get("timelines")
         .and_then(Value::as_array)
         .ok_or_else(|| TimelineError::new("invalid_timeline", "timelines is missing"))?;
-    if let Some(wanted) = op.get("timeline").and_then(Value::as_str) {
-        return timelines
-            .iter()
-            .position(|timeline| timeline.get("id").and_then(Value::as_str) == Some(wanted))
-            .ok_or_else(|| TimelineError::new("not_found", "timeline is not in this document"));
-    }
-    let active = state.get("active").and_then(Value::as_str);
-    Ok(timelines
+    // `ops._timeline`: the wanted id is the raw `timeline` argument or the active id, compared
+    // against the timeline ids; a miss refuses.
+    let wanted = match op.get("timeline") {
+        Some(value) => value.clone(),
+        None => state.get("active").cloned().unwrap_or(Value::Null),
+    };
+    timelines
         .iter()
-        .position(|timeline| timeline.get("id").and_then(Value::as_str) == active)
-        .unwrap_or(0))
+        .position(|timeline| timeline.get("id") == Some(&wanted))
+        .ok_or_else(|| {
+            TimelineError::new("not_found", &format!("timeline {} does not exist", render_value(&wanted)))
+        })
+}
+
+/// Render a value the way the reference's f-strings do (a string renders bare; Python's
+/// `True`/`False`/`None` keep their capitalisation).
+pub(crate) fn render_value(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Bool(true) => "True".to_string(),
+        Value::Bool(false) => "False".to_string(),
+        Value::Null => "None".to_string(),
+        other => other.to_string(),
+    }
 }
 
 fn item_position(
@@ -766,14 +786,20 @@ fn used_source_frames(duration: i64, source_rate: &Value, rate: &Value) -> i64 {
     (numerator + denominator - 1) / denominator // ceiling division
 }
 
-/// `clip_source_frames`: source frames a picture clip reads (a constant-speed
-/// clip reads `duration * speed`; stills and freezes read none/one).
+/// `clip_source_frames`: source frames a picture clip reads (a freeze reads one; a speed
+/// curve integrates the keys; a constant-speed clip reads `duration * speed`; stills read none).
 fn clip_source_frames(item: &Value, rate: &Value) -> i64 {
     let retime = item.get("retime");
     if let Some(retime) = retime {
         let speed = retime.get("speed");
         if speed.and_then(|speed| speed.get("num")).and_then(Value::as_i64) == Some(0) {
             return 1; // a freeze reads one frame
+        }
+        if let Some(keys) = speed_curve::keys_of(item) {
+            let source_rate = item.get("source_rate").cloned().unwrap_or_else(|| rate.clone());
+            let q = speed_curve::q_of(&source_rate, rate);
+            let duration = item.get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
+            return speed_curve::source_frames(&keys, &q, duration);
         }
         if let Some(speed) = speed {
             let effective = json!({
@@ -795,7 +821,6 @@ fn clip_source_frames(item: &Value, rate: &Value) -> i64 {
 /// its last (`INF` for stills, gaps and freezes). A reversed clip's first frame
 /// is its last source frame. The trim/roll/slip verbs of the speed-ramps gap
 /// are the first callers.
-#[allow(dead_code)]
 fn handles(item: &Value, rate: &Value) -> (i64, i64) {
     let frames = item
         .get("media_info")
@@ -818,6 +843,30 @@ fn handles(item: &Value, rate: &Value) -> (i64, i64) {
         .and_then(|retime| retime.get("reverse"))
         .and_then(Value::as_bool)
         == Some(true);
+    // A curve's handles run at its edge speeds (a hold at an edge repeats that frame).
+    if let Some(keys) = speed_curve::keys_of(item) {
+        let source_rate = item.get("source_rate").cloned().unwrap_or_else(|| rate.clone());
+        let q = speed_curve::q_of(&source_rate, rate);
+        let used = clip_source_frames(item, rate);
+        let low = source_in;
+        let high = frames - source_in - used;
+        let first = keys.first().map(|key| key.percent.clone()).unwrap_or_default();
+        let last = keys.last().map(|key| key.percent.clone()).unwrap_or_default();
+        let position = speed_curve::position(&keys, &q, speed_curve::fract(duration));
+        let rest = speed_curve::fract(high + used) - position;
+        let hundred = speed_curve::fract(100);
+        let b = if first.is_zero() {
+            INF
+        } else {
+            speed_curve::floor_value(&(speed_curve::fract(low) * hundred.clone() / (q.clone() * first)))
+        };
+        let a = if last.is_zero() {
+            INF
+        } else {
+            speed_curve::floor_value(&(rest * hundred / (q * last)))
+        };
+        return if reversed { (a, b) } else { (b, a) };
+    }
     // effective rate = source rate times the clip's speed
     let source_rate = item.get("source_rate").cloned().unwrap_or_else(|| rate.clone());
     let mut effective = source_rate.clone();
@@ -845,7 +894,6 @@ fn handles(item: &Value, rate: &Value) -> (i64, i64) {
     }
 }
 
-#[allow(dead_code)]
 fn head_of(item: &Value, rate: &Value) -> i64 {
     if moving(item) {
         handles(item, rate).0
@@ -854,7 +902,6 @@ fn head_of(item: &Value, rate: &Value) -> i64 {
     }
 }
 
-#[allow(dead_code)]
 fn tail_of(item: &Value, rate: &Value) -> i64 {
     if moving(item) {
         handles(item, rate).1
@@ -1087,6 +1134,125 @@ fn shift_out(item: &mut Value, applied: i64, rate: &Value) {
     if retimed(item) {
         edge_moved(item, "out", duration, rate);
     }
+}
+
+/// `_clamp`: the reference clamps into `[lo, max(lo, hi)]`.
+fn clamp(value: i64, lo: i64, hi: i64) -> i64 {
+    lo.max(value.min(lo.max(hi)))
+}
+
+/// `op_trim`: move a clip's in or out edge. The applied delta is clamped to the
+/// media handles (and, on a free track, to the neighbouring items); an edge the
+/// artist moves leaves its beat anchor.
+fn op_trim(next: &mut Value, op: &Value) -> Result<Value, TimelineError> {
+    check_args(op, &["clip", "edge", "delta"], &[])?;
+    let clip = op.get("clip").cloned().unwrap_or(Value::Null);
+    let timeline_index = active_timeline_index(next, op)?;
+    let timeline = &next["timelines"][timeline_index];
+    let rate = timeline.get("rate").cloned().unwrap_or_default();
+    let tracks = timeline
+        .get("tracks")
+        .and_then(Value::as_array)
+        .ok_or_else(|| TimelineError::new("invalid_timeline", "tracks is missing"))?;
+    // `_find` over the item tracks (video + audio kinds, in document order).
+    let mut found: Option<(usize, usize)> = None;
+    for (track_index, track) in tracks.iter().enumerate() {
+        let kind = track.get("kind").and_then(Value::as_str).unwrap_or("");
+        if kind != "video" && kind != "audio" {
+            continue;
+        }
+        for (item_index, item) in track
+            .get("items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            if item.get("id") == Some(&clip) {
+                found = Some((track_index, item_index));
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+    }
+    let (track_index, item_index) = found.ok_or_else(|| {
+        TimelineError::new("not_found", &format!("clip {} does not exist", render_value(&clip)))
+    })?;
+    let track = &tracks[track_index];
+    if track.get("locked").and_then(Value::as_bool) == Some(true) {
+        let id = track.get("id").and_then(Value::as_str).unwrap_or("track");
+        return Err(TimelineError::new("locked", &format!("track {id} is locked")));
+    }
+    let item = &track["items"][item_index];
+    // `_not_linked`: a linked sound is cut, trimmed and moved with its picture.
+    if let Some(link) = item.get("link") {
+        let owner = link.get("clip").and_then(Value::as_str).unwrap_or("?");
+        let id = item.get("id").and_then(Value::as_str).unwrap_or("?");
+        return Err(TimelineError::new("linked", &format!("{id} is the linked sound of {owner}")));
+    }
+    let edge = op.get("edge").and_then(Value::as_str).unwrap_or("");
+    if edge != "in" && edge != "out" {
+        return Err(bad("edge must be in or out".to_string()));
+    }
+    let delta = int_arg(op, "delta", -INF, INF)?;
+    let overlay = free_track(track);
+    let duration = item.get("duration_frames").and_then(Value::as_i64).unwrap_or(0);
+    let record_start = item.get("record_start_frame").and_then(Value::as_i64).unwrap_or(0);
+    let applied = if edge == "in" {
+        let mut lo = -head_of(item, &rate);
+        if overlay {
+            let items = track.get("items").and_then(Value::as_array);
+            let prev_end = if item_index == 0 {
+                0
+            } else {
+                let prev = &items.expect("items")[item_index - 1];
+                prev.get("record_start_frame").and_then(Value::as_i64).unwrap_or(0)
+                    + prev.get("duration_frames").and_then(Value::as_i64).unwrap_or(0)
+            };
+            lo = lo.max(-(record_start - prev_end));
+        }
+        clamp(delta, lo, duration - 1)
+    } else {
+        let mut hi = tail_of(item, &rate);
+        if overlay {
+            let items = track.get("items").and_then(Value::as_array);
+            let next_start = match items {
+                Some(items) if item_index + 1 < items.len() => items[item_index + 1]
+                    .get("record_start_frame")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
+                _ => INF,
+            };
+            hi = hi.min(next_start - (record_start + duration));
+        }
+        clamp(delta, -(duration - 1), hi)
+    };
+    let item = &mut next["timelines"][timeline_index]["tracks"][track_index]["items"][item_index];
+    // An edge the artist moves leaves its beat.
+    if applied != 0
+        && item.get("type").and_then(Value::as_str) == Some("clip")
+        && item.get("anchors").is_some()
+    {
+        if let Some(anchors) = item.get_mut("anchors").and_then(Value::as_object_mut) {
+            anchors.insert(edge.to_string(), Value::Null);
+        }
+    }
+    if edge == "in" {
+        shift_in(item, applied, &rate);
+        if overlay {
+            let start = item.get("record_start_frame").and_then(Value::as_i64).unwrap_or(0);
+            item["record_start_frame"] = Value::from(start + applied);
+            if let Some(attach) = item.get_mut("attach") {
+                let offset = attach.get("offset_frames").and_then(Value::as_i64).unwrap_or(0);
+                attach["offset_frames"] = Value::from(offset + applied);
+            }
+        }
+    } else {
+        shift_out(item, applied, &rate);
+    }
+    Ok(json!({"op": "trim", "requested": delta, "applied": applied}))
 }
 
 /// `_split_retimed`: source ranges of the two parts of a retimed clip
@@ -1602,10 +1768,24 @@ pub fn apply_ops(
     let mut next = state.clone();
     let mut results = Vec::new();
     for (index, op) in ops.iter().enumerate() {
+        // Lane w6-tempo: speed keys count from a clip's first frame, so the reference snapshots
+        // the curved clips before the edit and refuses an edit that would move that frame's source.
+        let name = op.get("op").and_then(Value::as_str).unwrap_or("");
+        let heads = if retime::has_target(name) {
+            retime::curve_heads(&next, op)
+        } else {
+            Vec::new()
+        };
         let result = apply_one(&mut next, op).map_err(|mut error| {
             error.op_index = Some(index);
             error
         })?;
+        if retime::has_target(name) {
+            retime::curve_guard(&heads, &next, name, op).map_err(|mut error| {
+                error.op_index = Some(index);
+                error
+            })?;
+        }
         results.push(result);
     }
     if dry_run {
@@ -1783,20 +1963,16 @@ fn apply_one(next: &mut Value, op: &Value) -> Result<Value, TimelineError> {
             "remove_volume_key" => volume::op_remove_volume_key(next, op)?,
             "clear_volume_keys" => volume::op_clear_volume_keys(next, op)?,
             "auto_duck" => volume::op_auto_duck(next, op)?,
-            "trim" => {
-                let id = op
-                    .get("clip")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| TimelineError::new("invalid_op", "clip is required"))?;
-                let delta = op.get("delta").and_then(Value::as_i64).unwrap_or(0);
-                let item = item_mut(next, id, op)?.as_object_mut().expect("item");
-                let duration = item
-                    .get("duration_frames")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(1);
-                item["duration_frames"] = Value::from((duration + delta).max(1));
-                json!({"op": "trim", "requested": delta, "applied": delta})
-            }
+            "set_retime" => retime::op_set_retime(next, op)?,
+            "fit_to_fill" => retime::op_fit_to_fill(next, op)?,
+            "freeze_frame" => retime::op_freeze_frame(next, op)?,
+            "set_speed_curve" => retime::op_set_speed_curve(next, op)?,
+            "add_speed_key" => retime::op_add_speed_key(next, op)?,
+            "move_speed_key" => retime::op_move_speed_key(next, op)?,
+            "remove_speed_key" => retime::op_remove_speed_key(next, op)?,
+            "add_hold" => retime::op_add_hold(next, op)?,
+            "snap_speed_key" => retime::op_snap_speed_key(next, op)?,
+            "trim" => op_trim(next, op)?,
             "split" => {
                 let frame = op
                     .get("at_frame")
