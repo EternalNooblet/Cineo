@@ -779,6 +779,55 @@ async fn timeline_export_applies_delivery_loudness() {
     assert!((after + 14.0).abs() <= 1.5, "{loudness}");
     let peak = loudness["after"]["true_peak_dbtp"].as_f64().unwrap();
     assert!(peak <= -1.0, "{loudness}");
+
+    // music_dry: the same music without its automation lands as audio:music-dry,
+    // beside the mix and its stems.
+    let (status, dry) = post(
+        &app,
+        &cookie,
+        "/api/projects/timeline/export",
+        json!({
+            "schema": "studio.timeline-export-request/1",
+            "project_ref": project_ref,
+            "kind": "film",
+            "document": loudness_document(&project_id),
+            "sources": {"file:loud-video": video.to_string_lossy(), "file:loud-tone": tone.to_string_lossy()},
+            "music_dry": true,
+            "wait_ms": 20000
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{dry}");
+    assert_eq!(dry["state"], "done", "{dry}");
+    let files = dry["result"]["files"].as_object().expect("files");
+    for key in ["audio:mix", "audio:dialogue", "audio:music", "audio:effects", "audio:music-dry"] {
+        assert!(files.contains_key(key), "{dry}");
+    }
+    let package = film_path(&dry, &folder).parent().unwrap().to_path_buf();
+    let dry_file = package.join(files["audio:music-dry"].as_str().unwrap());
+    assert!(dry_file.is_file(), "{}", dry_file.display());
+    // Without music_dry the same export carries no music-dry file.
+    let (status, wet) = post(
+        &app,
+        &cookie,
+        "/api/projects/timeline/export",
+        json!({
+            "schema": "studio.timeline-export-request/1",
+            "project_ref": project_ref,
+            "kind": "film",
+            "document": loudness_document(&project_id),
+            "sources": {"file:loud-video": video.to_string_lossy(), "file:loud-tone": tone.to_string_lossy()},
+            "wait_ms": 20000
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{wet}");
+    assert!(
+        wet["result"]["files"]
+            .get("audio:music-dry")
+            .is_none_or(Value::is_null),
+        "{wet}"
+    );
 }
 
 #[tokio::test]
@@ -933,4 +982,243 @@ async fn timeline_export_cancels_a_waiting_job() {
     )
     .await;
     assert!(blocker_cancelled["state"].is_string());
+}
+
+fn subtitles_document() -> Value {
+    json!({
+        "schema": "studio.subtitles/1",
+        "revision": 1,
+        "timelines": {
+            "tl_1": {
+                "track": cineo_subtitles::default_track("classic"),
+                "cues": [{
+                    "id": "st-aabbccdd", "start": 2, "end": 8, "text": "Hello there",
+                    "words": [], "edited": false, "by": "artist"
+                }]
+            }
+        }
+    })
+}
+
+fn picture_document(project_id: &str, video_ref: &str, video_frames: i64) -> Value {
+    json!({
+        "schema": "studio.timeline/1",
+        "project_id": project_id,
+        "revision": 1,
+        "state": {
+            "active": "tl_1",
+            "timelines": [{
+                "id": "tl_1",
+                "name": "Subtitled cut",
+                "rate": {"num": 24, "den": 1},
+                "format": {"width": 64, "height": 48, "fit": "fit"},
+                "start_tc_frame": 0,
+                "tracks": [{
+                    "id": "V1", "kind": "video", "role": "storyline", "enabled": true, "locked": false,
+                    "items": [{
+                        "id": "c1", "type": "clip", "duration_frames": 24,
+                        "source": {"kind": "media", "ref": video_ref},
+                        "source_in_frame": 0, "source_rate": {"num": 10, "den": 1},
+                        "media_info": {"frames": video_frames, "width": 64, "height": 48, "has_audio": false},
+                        "record_start_frame": 0, "gain_db": 0, "fade_in_frames": 0, "fade_out_frames": 0,
+                        "enabled": true, "audio": "off", "label": "Clip"
+                    }]
+                }],
+                "transitions": [],
+                "markers": []
+            }],
+            "slots": []
+        }
+    })
+}
+
+#[tokio::test]
+async fn timeline_export_writes_the_stored_subtitles() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let projects = tempfile::tempdir().unwrap();
+    let folder = projects.path().join("Subtitle film");
+    std::fs::create_dir_all(&folder).unwrap();
+    let created = cineo_store::project::create_project(home.path(), &folder, "Subtitle film").unwrap();
+    let project_id = created.project_id.clone();
+    let media = folder.join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    let video = media.join("clip.mp4");
+    ffmpeg(&[
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=size=64x48:rate=10:duration=1",
+        "-pix_fmt",
+        "yuv420p",
+        "-y",
+        video.to_str().unwrap(),
+    ]);
+    // The cut's stored subtitle entry, as the subtitles routes would have written it.
+    std::fs::create_dir_all(folder.join("state")).unwrap();
+    std::fs::write(
+        folder.join("state").join("subtitles.json"),
+        serde_json::to_vec(&subtitles_document()).unwrap(),
+    )
+    .unwrap();
+
+    let state = state(home.path());
+    let app = build_app(state.clone());
+    let cookie = cookie(&app, &state).await;
+    let project_ref = json!({"project_id": project_id, "directory": folder.to_string_lossy()});
+    let (status, footage) = post(
+        &app,
+        &cookie,
+        "/api/projects/timeline/footage/add",
+        json!({"project_ref": project_ref, "paths": [video.to_string_lossy()]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{footage}");
+    let video_ref = footage["footage"][0]["ref"].as_str().unwrap().to_string();
+    let document = picture_document(&project_id, &video_ref, 10);
+
+    let export = |kind: String, subtitles: Option<String>| {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        let project_ref = project_ref.clone();
+        let document = document.clone();
+        async move {
+            post(
+                &app,
+                &cookie,
+                "/api/projects/timeline/export",
+                json!({
+                    "schema": "studio.timeline-export-request/1",
+                    "project_ref": project_ref,
+                    "kind": kind,
+                    "document": document,
+                    "subtitles": subtitles,
+                    "wait_ms": 20000
+                }),
+            )
+            .await
+        }
+    };
+
+    let package_of = |result: &Value| -> std::path::PathBuf {
+        let package = result["folder"].as_str().unwrap();
+        let package_path = if Path::new(package).is_absolute() {
+            std::path::PathBuf::from(package)
+        } else {
+            folder.join(package)
+        };
+        let manifest: Value =
+            serde_json::from_str(&std::fs::read_to_string(package_path.join("manifest.json")).unwrap())
+                .unwrap();
+        let present = result["files"]["fcpxml"]
+            .as_str()
+            .is_some_and(|name| package_path.join(name).is_file())
+            || result["files"]["film"]
+                .as_str()
+                .is_some_and(|name| package_path.join(name).is_file());
+        assert!(present, "{result}");
+        package_path
+    };
+
+    // FCPXML: the entry rides the document as iTT captions; the package also
+    // carries <base>.srt and <base>.vtt and the manifest's subtitle facts.
+    let (status, fcpxml) = export("fcpxml".to_string(), None).await;
+    assert_eq!(status, StatusCode::OK, "{fcpxml}");
+    assert_eq!(fcpxml["state"], "done", "{fcpxml}");
+    assert!(fcpxml["result"]["files"]["subtitles_srt"].is_string(), "{fcpxml}");
+    assert!(fcpxml["result"]["files"]["subtitles_vtt"].is_string(), "{fcpxml}");
+    let package = package_of(&fcpxml["result"]);
+    let srt = std::fs::read_to_string(
+        package.join(fcpxml["result"]["files"]["subtitles_srt"].as_str().unwrap()),
+    )
+    .unwrap();
+    assert!(srt.contains("1\n00:00:00,083 --> 00:00:00,333\nHello there"), "{srt}");
+    let vtt = std::fs::read_to_string(
+        package.join(fcpxml["result"]["files"]["subtitles_vtt"].as_str().unwrap()),
+    )
+    .unwrap();
+    assert!(vtt.contains("WEBVTT") && vtt.contains("00:00:00.083 --> 00:00:00.333"), "{vtt}");
+    let xml = std::fs::read_to_string(
+        package.join(fcpxml["result"]["files"]["fcpxml"].as_str().unwrap()),
+    )
+    .unwrap();
+    assert!(xml.contains("<caption lane=\"2\""), "{xml}");
+    assert!(xml.contains("role=\"iTT?captionFormat=ITT.en\""), "{xml}");
+    assert!(xml.contains("Hello there"), "{xml}");
+    let manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(package.join("manifest.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        manifest["subtitles"],
+        json!({"cues": 1, "burned_in": false, "fcpxml_captions": true, "preset": "classic"}),
+        "{manifest}"
+    );
+
+    // Film with "burn": the package renders with the subtitles laid in, and
+    // still carries the srt/vtt files.
+    let (status, burned) = export("film".to_string(), Some("burn".to_string())).await;
+    assert_eq!(status, StatusCode::OK, "{burned}");
+    assert_eq!(burned["state"], "done", "{burned}");
+    assert!(burned["result"]["files"]["film"].is_string(), "{burned}");
+    assert!(burned["result"]["files"]["subtitles_srt"].is_string(), "{burned}");
+    let package = package_of(&burned["result"]);
+    let film = package.join(burned["result"]["files"]["film"].as_str().unwrap());
+    assert!(film.is_file(), "{}", film.display());
+    let manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(package.join("manifest.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        manifest["subtitles"],
+        json!({"cues": 1, "burned_in": true, "fcpxml_captions": false, "preset": "classic"}),
+        "{manifest}"
+    );
+
+    // "off": no subtitle files and no facts, and the picture is untouched —
+    // frame 4 (inside the cue) differs from the burned film's frame 4.
+    let (status, off) = export("film".to_string(), Some("off".to_string())).await;
+    assert_eq!(status, StatusCode::OK, "{off}");
+    assert_eq!(off["state"], "done", "{off}");
+    assert!(off["result"]["files"]["subtitles_srt"].is_null(), "{off}");
+    let package = package_of(&off["result"]);
+    let manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(package.join("manifest.json")).unwrap())
+            .unwrap();
+    assert!(manifest["subtitles"].is_null(), "{manifest}");
+    let frame = |film: &Path, out: &Path| {
+        let status = Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                &film.to_string_lossy(),
+                "-vf",
+                "select=eq(n\\,4)",
+                "-frames:v",
+                "1",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "-y",
+                &out.to_string_lossy(),
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        std::fs::read(out).unwrap()
+    };
+    let burned_film = package_of(&burned["result"])
+        .join(burned["result"]["files"]["film"].as_str().unwrap());
+    let clean_film = package.join(off["result"]["files"]["film"].as_str().unwrap());
+    let out = home.path().join("frame4.raw");
+    let burned_frame = frame(&burned_film, &out);
+    let clean_frame = frame(&clean_film, &out);
+    assert_eq!(burned_frame.len(), clean_frame.len());
+    assert_ne!(burned_frame, clean_frame, "the burn-in changed no pixels");
 }

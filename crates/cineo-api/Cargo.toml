@@ -9,7 +9,6 @@ axum = { workspace = true, features = ["multipart"] }
 base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
-ab_glyph = "0.2"
 cineo-bridge = { path = "../cineo-bridge" }
 cineo-chain = { path = "../cineo-chain" }
 cineo-comfy = { path = "../cineo-comfy" }

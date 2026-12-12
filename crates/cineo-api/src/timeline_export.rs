@@ -1970,6 +1970,44 @@ async fn begin_export(state: Arc<AppState>, body: TimelineExportBody) -> Result<
         Ok(plan) => plan,
         Err(error) => return Err(Json(error.as_dict()).into_response()),
     };
+    // Lane w23-subs: the stored subtitles of the exported cut (None when the
+    // entry has no cues), cropped and rebased like the range.
+    let mut subtitles_entry: Option<Value> = None;
+    if body.subtitles.as_deref() != Some("off") {
+        let wanted = body
+            .timeline_id
+            .clone()
+            .or_else(|| {
+                body.document
+                    .get("state")
+                    .and_then(|state| state.get("active"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .or_else(|| Some(plan.timeline_id.clone()));
+        if let Some(wanted) = wanted {
+            if let Ok(document) = crate::subtitles::load_document(&directory) {
+                if let Some(entry) = document
+                    .get("timelines")
+                    .and_then(|timelines| timelines.get(&wanted))
+                {
+                    subtitles_entry = Some(entry.clone());
+                }
+            }
+        }
+    }
+    if let Some(entry) = subtitles_entry.as_mut() {
+        if let Some(range) = body.range.as_ref() {
+            *entry = cineo_subtitles::crop(entry, range.in_frame, range.out_frame);
+        }
+        if entry
+            .get("cues")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty)
+        {
+            subtitles_entry = None;
+        }
+    }
     let key = {
         let payload = json!([
             project_id,
@@ -1983,9 +2021,17 @@ async fn begin_export(state: Arc<AppState>, body: TimelineExportBody) -> Result<
             body.music_dry,
             body.name.clone(),
             body.loudness.clone(),
-            body.subtitles
-                .clone()
-                .unwrap_or_else(|| "files".to_string())
+            if subtitles_entry.is_some() {
+                json!([
+                    "subtitles",
+                    body.subtitles
+                        .clone()
+                        .unwrap_or_else(|| "files".to_string()),
+                    subtitles_entry.clone()
+                ])
+            } else {
+                Value::Null
+            }
         ]);
         let text = serde_json::to_string(&payload).unwrap_or_default();
         hex::encode(Sha256::digest(text.as_bytes()))
@@ -2006,10 +2052,9 @@ async fn begin_export(state: Arc<AppState>, body: TimelineExportBody) -> Result<
     let kind_for_job = kind.clone();
     let quality = body.quality.clone();
     let typed_name = body.name.clone();
-    let subtitles = body
-        .subtitles
-        .clone()
-        .unwrap_or_else(|| "files".to_string());
+    let burn_subtitles = body.subtitles.as_deref() == Some("burn");
+    let music_dry_work = body.music_dry;
+    let subtitles_work = subtitles_entry;
     let project_dir = directory.clone();
     let project_name = project.name.clone();
     let export_root_work = export_root.clone();
@@ -2046,8 +2091,10 @@ async fn begin_export(state: Arc<AppState>, body: TimelineExportBody) -> Result<
             folder_name.as_deref(),
             Some(cancel),
             delivery,
+            subtitles_work.as_ref(),
+            burn_subtitles,
+            music_dry_work,
         )?;
-        let _ = subtitles;
         progress(0.99, "manifest");
         let manifest = result.manifest;
         let files: Map<String, Value> = manifest

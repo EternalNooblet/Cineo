@@ -4,10 +4,12 @@
 //! source seeks are integer/rational; every segment is frame-counted and the
 //! film fails closed when the decoded count differs.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -620,6 +622,122 @@ fn frame_count(
     count_frames(ffprobe, path, cancel)
 }
 
+/// ffmpeg inputs for one RGBA picture stream of the whole film: a concat
+/// list with ONE entry per film frame (the state's PNG, or a transparent PNG
+/// where no subtitle shows) and no durations, so frame n of the stream is
+/// entry n; the input rate `-r` stamps entry n at n / rate where it is read
+/// (a frame counter inside the filter graph restarts when ffmpeg
+/// re-initialises it, and the cues would land on wrong frames). `None` when
+/// the cut has no subtitle state. Ported from `subtitle_raster.burn_inputs`.
+fn burn_inputs(
+    entry: &Value,
+    width: i64,
+    height: i64,
+    total: i64,
+    rate: Rational,
+    folder: &Path,
+) -> Result<Option<Vec<String>>, ExportError> {
+    let track = entry.get("track").cloned().unwrap_or(Value::Null);
+    let cues: Vec<Value> = entry
+        .get("cues")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let by_id: HashMap<&str, &Value> = cues
+        .iter()
+        .filter_map(|cue| {
+            cue.get("id")
+                .and_then(Value::as_str)
+                .map(|id| (id, cue))
+        })
+        .collect();
+    let all_states = cineo_subtitles::states(entry);
+    let states: Vec<&Value> = all_states
+        .iter()
+        .filter(|state| {
+            state
+                .get("start")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                < total
+        })
+        .collect();
+    if states.is_empty() {
+        return Ok(None);
+    }
+    std::fs::create_dir_all(folder)
+        .map_err(|_| ExportError::new("render_failed", "The subtitle folder could not be made."))?;
+    let blank = folder.join("blank.png");
+    if !blank.is_file() {
+        let image = RgbaImage::from_pixel(
+            width.max(1) as u32,
+            height.max(1) as u32,
+            Rgba([0, 0, 0, 0]),
+        );
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        let _ = image.write_to(&mut cursor, image::ImageFormat::Png);
+        std::fs::write(&blank, cursor.into_inner())
+            .map_err(|_| ExportError::new("render_failed", "A subtitle picture could not be written."))?;
+    }
+    let mut shown: Vec<String> = vec!["blank.png".to_string(); total.max(0) as usize];
+    for (number, state) in states.iter().enumerate() {
+        let start = state.get("start").and_then(Value::as_i64).unwrap_or(0).max(0);
+        let end = state.get("end").and_then(Value::as_i64).unwrap_or(0);
+        let cue_id = state.get("cue").and_then(Value::as_str).unwrap_or("");
+        let Some(cue) = by_id.get(cue_id) else {
+            continue;
+        };
+        let active = state
+            .get("active")
+            .and_then(Value::as_i64);
+        let png = cineo_subtitles::raster::png(
+            &track,
+            cue,
+            active,
+            width.max(1) as u32,
+            height.max(1) as u32,
+        );
+        let name = format!("st{number}.png");
+        std::fs::write(folder.join(&name), png).map_err(|_| {
+            ExportError::new("render_failed", "A subtitle picture could not be written.")
+        })?;
+        for frame in start..end.min(total).max(start) {
+            if (frame as usize) < shown.len() {
+                shown[frame as usize] = name.clone();
+            }
+        }
+    }
+    let mut lines = vec!["ffconcat version 1.0".to_string()];
+    lines.extend(shown.iter().map(|name| format!("file '{name}'")));
+    let listing = folder.join("burn.ffconcat");
+    std::fs::write(&listing, lines.join("\n") + "\n").map_err(|_| {
+        ExportError::new("render_failed", "The subtitle frame list could not be written.")
+    })?;
+    Ok(Some(vec![
+        "-r".to_string(),
+        ffmpeg_rate(rate),
+        "-f".to_string(),
+        "concat".to_string(),
+        "-safe".to_string(),
+        "0".to_string(),
+        "-i".to_string(),
+        listing.to_string_lossy().to_string(),
+    ]))
+}
+
+/// The burn stream as one picture per film frame in a time base of exactly
+/// one frame, converted to the film's own 4:2:0. Ported from
+/// `subtitle_raster.burn_filter` + `to_film_yuv`.
+fn burn_filter(index: usize, rate: Rational) -> String {
+    format!(
+        "[{index}:v:0]format=rgba,scale=out_color_matrix=bt709:out_range=tv:flags=bilinear+accurate_rnd+full_chroma_int,format=yuva420p,settb={}/{},setpts=round(PTS),fps={}/{}[subs]",
+        rate.den,
+        rate.num,
+        rate.num,
+        rate.den
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render_film(
     plan: &Plan,
@@ -630,6 +748,9 @@ pub fn render_film(
     work_dir: &Path,
     cancel: Option<&dyn Fn() -> bool>,
     delivery: Option<mix::Delivery>,
+    audio_dir: Option<&Path>,
+    subtitles: Option<&Value>,
+    music_dry: bool,
 ) -> Result<RenderResult, ExportError> {
     std::fs::create_dir_all(work_dir).map_err(|_| {
         ExportError::new("render_failed", "The render work folder could not be made.")
@@ -806,17 +927,42 @@ pub fn render_film(
         video = out_label;
         next_index += 1;
     }
+    if let Some(entry) = subtitles {
+        // Lane w23-subs (CUT-011, Resolve "Burn into video"): one RGBA stream
+        // of the subtitle states, each held for its exact frames, laid over the
+        // picture before the colour tag; frames without a subtitle stay
+        // bit-identical.
+        if let Some(burn) = burn_inputs(
+            entry,
+            plan.width,
+            plan.height,
+            total,
+            plan.rate,
+            &work_dir.join("subtitles"),
+        )? {
+            let index = next_index;
+            next_index += 1;
+            inputs.extend(burn);
+            graph.push(burn_filter(index, plan.rate));
+            graph.push(format!(
+                "[{video}][subs]overlay=x=0:y=0:eof_action=pass:format=yuv420[vsubs]"
+            ));
+            video = "vsubs".to_string();
+        }
+    }
     let total_samples = total_samples(total, plan.rate);
     let mut mixed = None;
     let mut loudness = None;
     if !plan.sound_tracks.is_empty() {
-        let mix_folder = work_dir.join("audio");
+        let work_audio = work_dir.join("audio");
+        let mix_folder = audio_dir.unwrap_or(&work_audio);
         let result = mix::render_mix(
             plan,
-            &mix_folder,
+            mix_folder,
             ffmpeg,
             cancel,
             delivery.unwrap_or_default(),
+            music_dry,
         )?;
         let mix_path = result.files[0].1.clone();
         inputs.push("-i".to_string());
@@ -988,6 +1134,20 @@ pub fn render_film(
             mix::check_ceiling(after, result.ceiling_dbtp)?;
         }
         loudness = Some(mix::report(result, after, applied.as_deref()));
+        if let Some(object) = loudness.as_mut().and_then(Value::as_object_mut) {
+            // The stems travel with the loudness report so the package can
+            // publish them as `audio:<name>` files (the mix's own files).
+            object.insert(
+                "stems".to_string(),
+                Value::Array(
+                    result
+                        .files
+                        .iter()
+                        .map(|(name, path)| json!([name, path.to_string_lossy()]))
+                        .collect(),
+                ),
+            );
+        }
     } else if let Some(settings) = delivery {
         let outcome = mix::normalise_file(
             ffmpeg,
@@ -1108,4 +1268,79 @@ pub fn clip_table(plan: &Plan) -> Vec<Value> {
         rows.push(row);
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry() -> Value {
+        json!({
+            "track": {"style": {"preset": "classic"}},
+            "cues": [
+                {"id": "st-1", "start": 0, "end": 4, "text": "One"},
+                {"id": "st-2", "start": 6, "end": 8, "text": "Two"}
+            ]
+        })
+    }
+
+    #[test]
+    fn burn_inputs_lists_one_frame_per_film_frame() {
+        let folder = std::env::temp_dir().join(format!("cineo-burn-{}", uuid::Uuid::new_v4()));
+        let rate = Rational::new(24, 1);
+        let inputs = burn_inputs(&entry(), 64, 64, 10, rate, &folder).expect("burn inputs");
+        let inputs = inputs.expect("states exist");
+        assert_eq!(inputs[0], "-r");
+        assert_eq!(inputs[1], "24/1");
+        assert!(inputs.windows(4).any(|w| w == ["-f", "concat", "-safe", "0"]));
+        assert!(inputs.windows(2).any(|w| w[0] == "-i" && std::path::Path::new(&w[1]).exists()));
+        let listing = std::path::Path::new(inputs.last().expect("listing path"));
+        let lines: Vec<String> = std::fs::read_to_string(listing)
+            .expect("listing")
+            .lines()
+            .map(|line| line.to_string())
+            .collect();
+        assert_eq!(lines[0], "ffconcat version 1.0");
+        assert_eq!(lines.len(), 11);
+        // Frames 0..4 show st0, 4..6 the blank, 6..8 st1, 8..10 the blank.
+        assert_eq!(lines[1], "file 'st0.png'");
+        assert_eq!(lines[4], "file 'st0.png'");
+        assert_eq!(lines[5], "file 'blank.png'");
+        assert_eq!(lines[7], "file 'st1.png'");
+        assert_eq!(lines[9], "file 'blank.png'");
+        assert!(folder.join("blank.png").is_file());
+        assert!(folder.join("st0.png").is_file());
+        assert!(folder.join("st1.png").is_file());
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    #[test]
+    fn burn_inputs_without_states_is_no_input() {
+        let folder = std::env::temp_dir().join(format!("cineo-burn-{}", uuid::Uuid::new_v4()));
+        let empty = json!({"track": {"style": {}}, "cues": []});
+        assert!(burn_inputs(&empty, 64, 64, 10, Rational::new(24, 1), &folder)
+            .expect("ok")
+            .is_none());
+        // Cues entirely past the end leave nothing to burn either.
+        let past = json!({
+            "track": {"style": {}},
+            "cues": [{"id": "st-1", "start": 40, "end": 50, "text": "Later"}]
+        });
+        assert!(burn_inputs(&past, 64, 64, 10, Rational::new(24, 1), &folder)
+            .expect("ok")
+            .is_none());
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    #[test]
+    fn burn_filter_restamps_the_stream_to_the_film_rate() {
+        let filter = burn_filter(3, Rational::new(30000, 1001));
+        assert!(filter.starts_with("[3:v:0]"));
+        assert!(filter.contains("format=rgba"));
+        assert!(filter.contains("out_color_matrix=bt709"));
+        assert!(filter.contains("settb=1001/30000"));
+        assert!(filter.contains("setpts=round(PTS)"));
+        assert!(filter.contains("fps=30000/1001"));
+        assert!(filter.ends_with("[subs]"));
+    }
 }

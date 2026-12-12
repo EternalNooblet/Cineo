@@ -8,7 +8,10 @@
 //! frames), edited, by}`. Frames against the cut's rate, so SRT / WebVTT times
 //! are frame-exact by construction (`frame * den / num` to the millisecond).
 //!
-//! No I/O here: the store, the routes and the rasteriser live in `cineo-api`.
+//! The rasteriser (`raster`) lives here so the viewer routes and the film's
+//! burn-in share one picture; the store and the routes live in `cineo-api`.
+
+pub mod raster;
 
 use std::collections::BTreeSet;
 

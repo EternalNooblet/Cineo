@@ -483,13 +483,16 @@ fn quiet_run(
     }
 }
 
-/// mix.wav + dialogue/music/effects.wav in `folder` (48 kHz, 24-bit).
+/// mix.wav + dialogue/music/effects.wav in `folder` (48 kHz, 24-bit); with
+/// `music_dry` the same music without volume automation is added as
+/// music-dry.wav, for a re-mix from scratch.
 pub fn render_mix(
     plan: &Plan,
     folder: &Path,
     ffmpeg: &Path,
     cancel: Option<&dyn Fn() -> bool>,
     delivery: Delivery,
+    music_dry: bool,
 ) -> Result<MixResult, ExportError> {
     std::fs::create_dir_all(folder).map_err(|_| {
         ExportError::new("render_failed", "The sound mix folder could not be made.")
@@ -503,6 +506,7 @@ pub fn render_mix(
         .collect();
     let mut warnings = Vec::new();
     let mut count = 0_usize;
+    let mut dry: Vec<String> = Vec::new();
     for (index, source) in sources(plan).iter().enumerate() {
         if !source.path.is_file() {
             return Err(ExportError::new(
@@ -540,17 +544,27 @@ pub fn render_mix(
         }
         graph.push(source_chain(source_index, source, &label, envelope_index));
         by_role.get_mut(&source.role).expect("role").push(label);
+        if music_dry && source.role == "music" {
+            // The same music without the automation envelope: a re-mixer's starting point.
+            let dry_label = format!("y{index}");
+            graph.push(source_chain(source_index, source, &dry_label, None));
+            dry.push(dry_label);
+        }
     }
     let silent_index = count;
     inputs.push("-f".to_string());
     inputs.push("lavfi".to_string());
     inputs.push("-i".to_string());
     inputs.push(format!("anullsrc=r={AUDIO_RATE}:cl=stereo"));
-    let empty: Vec<&str> = ROLES
+    let mut empty: Vec<String> = ROLES
         .iter()
         .copied()
         .filter(|role| by_role.get(*role).is_some_and(Vec::is_empty))
+        .map(|role| role.to_string())
         .collect();
+    if music_dry && dry.is_empty() {
+        empty.push("dry".to_string());
+    }
     if !empty.is_empty() {
         graph.push(
             format!(
@@ -589,7 +603,29 @@ pub fn render_mix(
             .map(|role| format!("[m{role}]"))
             .collect::<String>()
     ));
-    let names = ["mix", "dialogue", "music", "effects"];
+    if music_dry {
+        let pad = format!(
+            "apad=whole_len={total},atrim=end_sample={total},asetpts=N/SR/TB,aformat=sample_fmts=fltp:channel_layouts=stereo[music-dry]"
+        );
+        if dry.is_empty() {
+            graph.push(format!("[zdry]{pad}"));
+        } else if dry.len() == 1 {
+            graph.push(format!("[{}]{pad}", dry[0]));
+        } else {
+            let mixed = dry
+                .iter()
+                .map(|label| format!("[{label}]"))
+                .collect::<String>();
+            graph.push(format!(
+                "{mixed}amix=inputs={}:normalize=0:duration=longest,{pad}",
+                dry.len()
+            ));
+        }
+    }
+    let mut names: Vec<&str> = vec!["mix", "dialogue", "music", "effects"];
+    if music_dry {
+        names.push("music-dry");
+    }
     let mut files = Vec::new();
     for name in names {
         files.push((name.to_string(), folder.join(format!("{name}.wav"))));

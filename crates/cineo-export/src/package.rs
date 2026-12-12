@@ -508,6 +508,9 @@ pub fn export_package(
     folder_name: Option<&str>,
     cancel: Option<&dyn Fn() -> bool>,
     delivery: Option<crate::mix::Delivery>,
+    subtitles: Option<&Value>,
+    burn_subtitles: bool,
+    music_dry: bool,
 ) -> Result<ExportResult, ExportError> {
     if !KINDS.contains(&kind) {
         return Err(ExportError::new(
@@ -552,6 +555,11 @@ pub fn export_package(
                     ExportError::new("invalid_request", "The film quality is invalid.")
                 })?;
             let film_path = partial.join(format!("{base}{}", quality.suffix()));
+            let audio_dir = if plan.sound_tracks.is_empty() {
+                None
+            } else {
+                Some(partial.join("audio"))
+            };
             let rendered = crate::film::render_film(
                 plan,
                 &film_path,
@@ -561,6 +569,9 @@ pub fn export_package(
                 &partial.join(".work"),
                 cancel,
                 delivery,
+                audio_dir.as_deref(),
+                if burn_subtitles { subtitles } else { None },
+                music_dry,
             )?;
             if let Some(audio) = &rendered.loudness {
                 let mut audio = audio.clone();
@@ -571,6 +582,25 @@ pub fn export_package(
                 }
                 if let Some(object) = audio.as_object_mut() {
                     object.remove("warnings");
+                    // The mix's own files travel with the report; the package
+                    // publishes them as `audio:<name>` entries.
+                    if let Some(Value::Array(stems)) = object.remove("stems") {
+                        for stem in stems {
+                            if let Some(pair) = stem.as_array() {
+                                if pair.len() == 2 {
+                                    if let (Some(name), Some(path)) = (
+                                        pair[0].as_str(),
+                                        pair[1].as_str(),
+                                    ) {
+                                        files.push((
+                                            format!("audio:{name}"),
+                                            PathBuf::from(path),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 loudness = audio;
             }
@@ -643,6 +673,7 @@ pub fn export_package(
                         &remuxes,
                         &plan.name,
                         &plan.name,
+                        subtitles,
                     );
                     let path = partial.join(format!("{base}.fcpxml"));
                     std::fs::write(&path, document.as_bytes()).map_err(|_| {
@@ -690,6 +721,47 @@ pub fn export_package(
                 .map(|(kind, path)| verify_light(kind, path, plan))
                 .unwrap_or(Value::Null);
         }
+        // Lane w23-subs: every package carries the cut's subtitles as
+        // <base>.srt and <base>.vtt, frame-exact against the plan.
+        let mut subtitle_facts = Value::Null;
+        if let Some(entry) = subtitles {
+            if entry.get("cues").and_then(Value::as_array).is_some_and(|cues| !cues.is_empty()) {
+                let rate_doc = json!({"num": plan.rate.num, "den": plan.rate.den});
+                let track = entry.get("track").cloned().unwrap_or(Value::Null);
+                let rules = track.get("rules").cloned().unwrap_or(Value::Null);
+                let style = track.get("style").cloned();
+                let all_cues: Vec<Value> = entry
+                    .get("cues")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let in_plan: Vec<Value> = all_cues
+                    .into_iter()
+                    .filter(|cue| {
+                        cue.get("start")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0)
+                            < plan.total_frames()
+                    })
+                    .collect();
+                for (suffix, written) in [
+                    ("srt", cineo_subtitles::srt(&in_plan, &rate_doc, &rules, style.as_ref())),
+                    ("vtt", cineo_subtitles::vtt(&in_plan, &rate_doc, &rules, style.as_ref())),
+                ] {
+                    let path = partial.join(format!("{base}.{suffix}"));
+                    std::fs::write(&path, written.as_bytes()).map_err(|_| {
+                        ExportError::new("export_failed", "The subtitle file could not be written.")
+                    })?;
+                    files.push((format!("subtitles_{suffix}"), path));
+                }
+                subtitle_facts = json!({
+                    "cues": in_plan.len(),
+                    "burned_in": kind == "film" && burn_subtitles,
+                    "fcpxml_captions": kind == "fcpxml",
+                    "preset": style.as_ref().and_then(|style| style.get("preset")).cloned().unwrap_or(Value::Null)
+                });
+            }
+        }
         let mut file_rows = serde_json::Map::new();
         for (key, path) in &files {
             let relative = relative_name(&partial, path);
@@ -734,6 +806,9 @@ pub fn export_package(
             },
             "sound_tracks": if plan.sound_tracks.is_empty() { Value::Null } else { crate::mix::sound_tracks_manifest(plan) }
         });
+        if !subtitle_facts.is_null() {
+            manifest["subtitles"] = subtitle_facts;
+        }
         if let Some(object) = manifest.as_object_mut() {
             if object.get("master").is_some_and(Value::is_null) {
                 object.remove("master");

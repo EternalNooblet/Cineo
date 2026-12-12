@@ -6,7 +6,9 @@ license.workspace = true
 
 [dependencies]
 chrono.workspace = true
+cineo-subtitles = { path = "../cineo-subtitles" }
 hex.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

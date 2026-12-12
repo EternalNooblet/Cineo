@@ -4,6 +4,37 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.77.0] - 2026-12-12
+
+### Added
+
+- Export subtitles (lane w23-subs): the timeline export reads the cut's stored
+  `state/subtitles.json` entry (the requested timeline, else the document's
+  active one; `subtitles: "off"` skips it), crops and rebases it with the
+  export range, and carries it into every package kind. Each package writes
+  `<base>.srt` and `<base>.vtt` (frame-exact, cues filtered to the plan) and
+  the manifest's `subtitles` facts (`cues`, `burned_in`, `fcpxml_captions`,
+  `preset`); FCPXML writes the entry as iTT captions (lane 2, anchored like a
+  connected clip, placed top/bottom by the style's `y`); `subtitles: "burn"`
+  lays the rasterised states into the film through a one-entry-per-frame
+  concat stream, so frames without a subtitle stay bit-identical. The job key
+  changes when the stored entry changes.
+- `music_dry` on the film export: the same music without its volume automation
+  renders as `audio/music-dry.wav` beside the mix and its stems, published as
+  `audio:<name>` manifest files (silent when the cut has no music track).
+- The subtitle rasteriser moved to `cineo-subtitles` so the viewer and the
+  film's burn-in share one picture; Linux font lookup now also searches the
+  subdirectories of `/usr/share/fonts`, so a machine with the font installed
+  draws with it instead of the fallback.
+
+### Notes
+
+- Tests: 6 new unit tests (iTT caption anchoring, burn-in frame listing, burn
+  filter) and 2 integration tests (the stored-subtitle package with a
+  pixel-level burn-in check, and `music_dry` files); cargo 302 passed /
+  0 failed / 1 ignored, pytest 44 passed, conformance unchanged (23 PASS +
+  the one intentional `$.features.sse` diff).
+
 ## [0.76.0] - 2026-12-12
 
 ### Added
