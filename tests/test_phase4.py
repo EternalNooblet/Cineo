@@ -59,6 +59,10 @@ def test_timeline_canvas_ops_and_audio_mix(signed_in, tmp_path):
     )
     assert read.status_code == 200, read.text
     data = read.json()
+    # Lane p12-cutb: the read names the sample's music track's ducking switch;
+    # the sample has no dialogue under it, so there is no notice.
+    assert data["ducking"]["tracks"]["A1"]["on"] is True
+    assert "notice" not in data["ducking"]
     cut = data["state"]["timelines"][0]
     audio = next(track for track in cut["tracks"] if track["id"] == "A1")
     clip = audio["items"][0]
@@ -111,6 +115,10 @@ def test_timeline_canvas_ops_and_audio_mix(signed_in, tmp_path):
     )
     assert trimmed.status_code == 200, trimmed.text
     assert trimmed.json().get("error") is None, trimmed.text
+    # Lane p12-cutb: trimming the music changes the duck inputs, so the
+    # re-duck runs; the sample has no dialogue, so no key lands and the
+    # answer names the track it re-keyed.
+    assert trimmed.json()["ducking"] == {"tracks": ["A1"], "changed": []}
     after_trim = signed_in.post(
         "/api/projects/timeline/read",
         json={"project_ref": {"project_id": pid}, "detail": "full"},

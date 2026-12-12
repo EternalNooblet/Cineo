@@ -6,18 +6,26 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
+mod volume;
+
+pub use volume::{duck_inputs, duck_on, key_sources, reduck, KeySource};
+
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct TimelineError {
     pub code: String,
     pub message: String,
+    /// The batch position of the op that refused (lane parity: every refusal of an
+    /// `apply_ops` batch answers `op_index`).
+    pub op_index: Option<usize>,
 }
 
 impl TimelineError {
-    fn new(code: &str, message: &str) -> Self {
+    pub fn new(code: &str, message: &str) -> Self {
         Self {
             code: code.to_string(),
             message: message.to_string(),
+            op_index: None,
         }
     }
 }
@@ -631,12 +639,25 @@ pub fn apply_ops(
 ) -> Result<(Value, Vec<Value>), TimelineError> {
     let mut next = state.clone();
     let mut results = Vec::new();
-    for op in ops {
-        let name = op
-            .get("op")
-            .and_then(Value::as_str)
-            .ok_or_else(|| TimelineError::new("invalid_op", "op is required"))?;
-        let result = match name {
+    for (index, op) in ops.iter().enumerate() {
+        let result = apply_one(&mut next, op).map_err(|mut error| {
+            error.op_index = Some(index);
+            error
+        })?;
+        results.push(result);
+    }
+    if dry_run {
+        return Ok((state.clone(), results));
+    }
+    Ok((next, results))
+}
+
+fn apply_one(next: &mut Value, op: &Value) -> Result<Value, TimelineError> {
+    let name = op
+        .get("op")
+        .and_then(Value::as_str)
+        .ok_or_else(|| TimelineError::new("invalid_op", "op is required"))?;
+    let result = match name {
             "set_gain" => {
                 let id = op
                     .get("clip")
@@ -646,7 +667,7 @@ pub fn apply_ops(
                     .get("gain_db")
                     .and_then(Value::as_f64)
                     .ok_or_else(|| TimelineError::new("invalid_op", "gain_db is required"))?;
-                item_mut(&mut next, id, op)?.as_object_mut().expect("item")["gain_db"] =
+                item_mut(next, id, op)?.as_object_mut().expect("item")["gain_db"] =
                     Value::from(gain);
                 json!({"op": "set_gain"})
             }
@@ -655,7 +676,7 @@ pub fn apply_ops(
                     .get("clip")
                     .and_then(Value::as_str)
                     .ok_or_else(|| TimelineError::new("invalid_op", "clip is required"))?;
-                let item = item_mut(&mut next, id, op)?.as_object_mut().expect("item");
+                let item = item_mut(next, id, op)?.as_object_mut().expect("item");
                 if let Some(value) = op.get("fade_in_frames").and_then(Value::as_u64) {
                     item["fade_in_frames"] = Value::from(value);
                 }
@@ -669,7 +690,7 @@ pub fn apply_ops(
                     .get("track")
                     .and_then(Value::as_str)
                     .ok_or_else(|| TimelineError::new("invalid_op", "track is required"))?;
-                let track = track_mut(&mut next, id, op)?
+                let track = track_mut(next, id, op)?
                     .as_object_mut()
                     .expect("track");
                 for key in ["gain_db", "mute", "solo", "locked"] {
@@ -688,8 +709,8 @@ pub fn apply_ops(
                     .get("id")
                     .and_then(Value::as_str)
                     .map(ToString::to_string)
-                    .unwrap_or_else(|| next_id(&next, "m"));
-                let timeline_index = active_timeline_index(&next, op)?;
+                    .unwrap_or_else(|| next_id(next, "m"));
+                let timeline_index = active_timeline_index(next, op)?;
                 let marker = json!({
                     "id": id, "frame": frame, "duration_frames": op.get("duration_frames").and_then(Value::as_u64).unwrap_or(0),
                     "name": op.get("name").and_then(Value::as_str).unwrap_or(""),
@@ -714,7 +735,7 @@ pub fn apply_ops(
                     .cloned()
                     .unwrap_or_default();
                 for id in ids.iter().filter_map(Value::as_str) {
-                    let item = item_mut(&mut next, id, op)?.as_object_mut().expect("item");
+                    let item = item_mut(next, id, op)?.as_object_mut().expect("item");
                     if let Some(delta) = op.get("delta").and_then(Value::as_i64) {
                         let start = item
                             .get("record_start_frame")
@@ -734,7 +755,7 @@ pub fn apply_ops(
                     .filter_map(Value::as_str)
                     .map(ToString::to_string)
                     .collect();
-                let timeline_index = active_timeline_index(&next, op)?;
+                let timeline_index = active_timeline_index(next, op)?;
                 if let Some(tracks) = next["timelines"][timeline_index]["tracks"].as_array_mut() {
                     for track in tracks {
                         if let Some(items) = track.get_mut("items").and_then(Value::as_array_mut) {
@@ -753,20 +774,23 @@ pub fn apply_ops(
                     .get("timeline")
                     .and_then(Value::as_str)
                     .ok_or_else(|| TimelineError::new("invalid_op", "timeline is required"))?;
-                let index = active_timeline_index(&next, &json!({"timeline": id}))?;
+                let index = active_timeline_index(next, &json!({"timeline": id}))?;
                 next["active"] = next["timelines"][index]["id"].clone();
                 json!({"op": "set_active"})
             }
-            "place_audio" => place_audio(&mut next, op)?,
-            "place_music" => place_music(&mut next, op)?,
-            "auto_duck" => json!({"op": "auto_duck"}),
+            "place_audio" => place_audio(next, op)?,
+            "place_music" => place_music(next, op)?,
+            "set_volume_key" => volume::op_set_volume_key(next, op)?,
+            "remove_volume_key" => volume::op_remove_volume_key(next, op)?,
+            "clear_volume_keys" => volume::op_clear_volume_keys(next, op)?,
+            "auto_duck" => volume::op_auto_duck(next, op)?,
             "trim" => {
                 let id = op
                     .get("clip")
                     .and_then(Value::as_str)
                     .ok_or_else(|| TimelineError::new("invalid_op", "clip is required"))?;
                 let delta = op.get("delta").and_then(Value::as_i64).unwrap_or(0);
-                let item = item_mut(&mut next, id, op)?.as_object_mut().expect("item");
+                let item = item_mut(next, id, op)?.as_object_mut().expect("item");
                 let duration = item
                     .get("duration_frames")
                     .and_then(Value::as_i64)
@@ -780,8 +804,8 @@ pub fn apply_ops(
                     .and_then(Value::as_u64)
                     .ok_or_else(|| TimelineError::new("invalid_op", "at_frame is required"))?;
                 let mut created = Vec::new();
-                let mut taken = all_ids(&next);
-                let timeline_index = active_timeline_index(&next, op)?;
+                let mut taken = all_ids(next);
+                let timeline_index = active_timeline_index(next, op)?;
                 let tracks = next["timelines"][timeline_index]["tracks"]
                     .as_array_mut()
                     .expect("tracks");
@@ -835,12 +859,7 @@ pub fn apply_ops(
                 ))
             }
         };
-        results.push(result);
-    }
-    if dry_run {
-        return Ok((state.clone(), results));
-    }
-    Ok((next, results))
+        Ok(result)
 }
 
 fn index(state: &Value) -> BTreeMap<String, (String, Value)> {

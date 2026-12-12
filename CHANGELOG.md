@@ -4,6 +4,35 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.80.0] - 2026-12-12
+
+### Added
+
+- The volume lane (lane fs-duck + p12-cutb): `set_volume_key`,
+  `remove_volume_key`, `clear_volume_keys` and `auto_duck` on
+  `POST /api/projects/timeline/apply`, ported from the reference's
+  `ops_volume.py`. Volume keys sit in a sound clip's own source frames (they
+  move, trim and split with it), gain in 0.1 dB steps added to clip and track
+  gain and linear in dB between keys; a re-run of `auto_duck` replaces only
+  auto keys, hand keys stay, and the track keeps its parameters (`duck`) for
+  the next run.
+- The local speech detector (lane fs-duck): `auto_duck` without `speech`
+  fills the regions from the Silero VAD engine (`silero-vad-6.2`), the same
+  python-subprocess pattern as the ASR lane — ffmpeg decodes to 16 kHz mono,
+  the engine runs in a child runtime, regions are merged and cached per file.
+  An engine that is absent or a different build answers the timeline's one
+  unavailable refusal, never a half-ducked timeline.
+- The re-duck after a dialogue edit (lane p12-cutb): an apply that changes
+  the duck inputs (where the key-role sound is) re-keys every unlocked duck-on
+  music track with its stored parameters in the same revision; hand keys stay.
+- The `ducking` member of `POST /api/projects/timeline/read`: every music
+  track's ducking switch (`on`) plus the standing notice ("Speech detector not
+  installed · ducking is off") when dialogue sits under duck-on music with no
+  automatic keys landed and the detector could not run.
+- The reference's timeline error table: every known code keeps its public
+  message, `retryable` and `next`, and a refusal names the op's position
+  (`op_index`); an unknown code becomes `timeline_unavailable`.
+
 ## [0.79.0] - 2026-12-12
 
 ### Added

@@ -95,9 +95,11 @@ mod scene;
 mod settings;
 mod song_map;
 mod sound_check;
+mod speech;
 mod styles;
 mod subtitles;
 mod suite_bridge;
+mod timeline_duck;
 mod timeline_export;
 mod timeline_refs;
 mod timeline_resolve;
@@ -5080,19 +5082,93 @@ async fn projects_timeline_apply(
     if by != "artist" && by != "hermes" {
         return timeline_error("invalid_op", "by must be artist or hermes");
     }
-    match cineo_store::project::apply_timeline(
+    let project_id = &body.project_ref.project_id;
+    let directory = match body.project_ref.directory.clone() {
+        Some(directory) if !directory.trim().is_empty() => PathBuf::from(directory),
+        _ => match cineo_store::project::find_recent(&state.layout.home, project_id) {
+            Ok(directory) => directory,
+            Err(error) => return timeline_error(&error.code, &error.message),
+        },
+    };
+    // The current document and the conflict check (the reference's
+    // `_timeline_current`), then enrich -> apply -> re-duck -> write, so the
+    // duck lands in the SAME revision the edit writes (lane p12-cutb).
+    let directory_str: &str = match directory.to_str() {
+        Some(directory) => directory,
+        None => {
+            return timeline_error("timeline_unavailable", "The project folder is unavailable");
+        }
+    };
+    let (revision, before) = match cineo_store::project::timeline_before(
         &state.layout.home,
-        &body.project_ref.project_id,
-        body.project_ref.directory.as_deref(),
-        body.expected_revision,
-        &body.ops,
-        body.label.as_deref().unwrap_or(""),
+        project_id,
+        Some(directory_str),
+    ) {
+        Ok(value) => value,
+        Err(error) => return timeline_error(&error.code, &error.message),
+    };
+    if body.expected_revision != revision {
+        return timeline_error_at(
+            "timeline_conflict",
+            &format!("the timeline is at revision {revision}"),
+            None,
+        );
+    }
+    let directory = PathBuf::from(directory_str);
+    // Enrich (the reference's `_timeline_enrich`): auto_duck speech from the
+    // detector, place_audio media_info from the resolver.
+    let ops = match timeline_duck::enrich(&state, &directory, project_id, &body.ops, Some(&before))
+    {
+        Ok(ops) => ops,
+        Err(error) => return timeline_error_response(&error),
+    };
+    // The batch: all verbs or none; a refusal carries op_index.
+    let (mut after, results) = match cineo_timeline::apply_ops(&before, &ops, false) {
+        Ok(value) => value,
+        Err(error) => return timeline_error_response(&error),
+    };
+    // Lane p12-cutb (CUT-043): the music ducks under the edited dialogue in
+    // this same revision (one Undo).
+    let ducking =
+        match timeline_duck::reduck_batch(&state, &directory, project_id, &before, &mut after, &ops)
+        {
+            Ok(ducking) => ducking,
+            Err(error) => return timeline_error_response(&error),
+        };
+    let summary = cineo_timeline::summarize(&before, &after);
+    let label = body.label.as_deref().unwrap_or("");
+    let mut answer = json!({
+        "dry_run": body.dry_run,
+        "revision": if body.dry_run { Value::from(revision) } else { Value::Null },
+        "label": label,
+        "results": results
+    });
+    if let Some(map) = summary.as_object() {
+        for (key, value) in map {
+            answer[key] = value.clone();
+        }
+    }
+    if let Some(ducking) = ducking {
+        answer["ducking"] = ducking;
+    }
+    if body.dry_run {
+        return Json(answer).into_response();
+    }
+    match cineo_store::project::commit_timeline(
+        &state.layout.home,
+        project_id,
+        Some(directory_str),
+        revision,
+        after,
+        label,
         by,
         body.reason.as_deref().unwrap_or(""),
         body.request_id.as_deref(),
-        body.dry_run,
     ) {
-        Ok(value) => Json(value).into_response(),
+        Ok(written) => {
+            answer["revision"] = written["revision"].clone();
+            Json(answer).into_response()
+        }
         Err(error) => timeline_error(&error.code, &error.message),
     }
 }
@@ -5345,6 +5421,17 @@ async fn projects_timeline_read(
                     &reference.project_id,
                     &state_value
                 ));
+            }
+            // Lane p12-cutb: each music track's ducking switch + the last
+            // edit's notice, only when the cut exists.
+            if value.get("exists").and_then(Value::as_bool) == Some(true) {
+                if let Some(timeline_state) = value.get("state") {
+                    if let Some(ducking) =
+                        timeline_duck::ducking_state(timeline_state, &reference.project_id)
+                    {
+                        value["ducking"] = ducking;
+                    }
+                }
             }
             Json(value).into_response()
         }
@@ -6038,20 +6125,174 @@ fn project_error_response(error: &cineo_store::project::ProjectError) -> Respons
     }
 }
 
+/// `document.ERRORS`: stable error code -> (retryable, what to do next).
+/// ``retryable`` means the same intent can succeed after the named step, never
+/// that the same bytes will.
+const TIMELINE_ERRORS: [(&str, bool, &str); 39] = [
+    ("timeline_conflict", true, "The timeline changed since this revision."),
+    (
+        "invalid_timeline",
+        false,
+        "The named field is invalid; the document was not saved.",
+    ),
+    ("invalid_op", false, "The named argument of the op is invalid."),
+    (
+        "unknown_op",
+        false,
+        "Verb not among those in the tool description.",
+    ),
+    ("not_found", true, "No such id in the current timeline."),
+    ("locked", false, "The artist locked the track."),
+    (
+        "overlap",
+        false,
+        "The overlay track holds a clip there; overwrite replaces it.",
+    ),
+    (
+        "not_on_storyline",
+        false,
+        "Overwrite is for overlay tracks; the storyline takes insert or append.",
+    ),
+    (
+        "not_adjacent",
+        true,
+        "Roll needs the clip directly after the left one.",
+    ),
+    ("nothing_to_split", true, "Frame not strictly inside a clip."),
+    ("out_of_range", false, "Frame outside the timeline."),
+    ("take_too_short", false, "Take shorter than the clip."),
+    ("no_music_lane", false, "No music lane (place_music places one)."),
+    (
+        "linked",
+        false,
+        "Sound linked to a picture clip (unlink_sound unlinks it).",
+    ),
+    (
+        "track_full",
+        false,
+        "The cut has three sound tracks (A1-A3), named by track or role.",
+    ),
+    ("not_empty", false, "The track holds sound clips."),
+    (
+        "no_sound",
+        false,
+        "The picture clip's take or file has no sound.",
+    ),
+    (
+        "already_linked",
+        false,
+        "The picture's sound is already on a sound track.",
+    ),
+    (
+        "no_handles",
+        false,
+        "The clips have too few unused frames at the cut for this transition.",
+    ),
+    (
+        "retimed",
+        false,
+        "The clip is retimed and its sound is linked; sound is not retimed yet.",
+    ),
+    (
+        "music_map_mismatch",
+        true,
+        "Song map of another song than the placed one.",
+    ),
+    ("timeline_too_large", false, "The document is capped at 4 MiB."),
+    ("revision_unknown", true, "No kept revision with this id."),
+    (
+        "source_offline",
+        false,
+        "Source not a finished take or picture of this project, and no media_info given.",
+    ),
+    (
+        "timeline_unavailable",
+        true,
+        "The project folder could not be read or written.",
+    ),
+    ("project_conflict", true, "The project changed since it was opened."),
+    ("project_not_found", false, "No project open."),
+    (
+        "project_scope_mismatch",
+        false,
+        "The timeline belongs to another project.",
+    ),
+    (
+        "request_id_reused",
+        false,
+        "This request_id already applied other ops; a retry repeats the same ops with the same request_id.",
+    ),
+    ("no_picture", false, "The cut has no picture clip."),
+    ("nothing_to_trim", false, "The song already ends with the picture."),
+    (
+        "nothing_in_range",
+        true,
+        "No clip lies between IN and OUT on the chosen tracks.",
+    ),
+    (
+        "nest_cycle",
+        false,
+        "A cut cannot contain itself, directly or through another cut.",
+    ),
+    (
+        "nest_rate",
+        false,
+        "The nested cut runs at another frame rate than this cut.",
+    ),
+    ("nest_empty", false, "The cut has no item to place."),
+    ("last_cut", false, "The project keeps at least one cut."),
+    (
+        "cut_in_use",
+        false,
+        "Another cut holds this cut as a nested clip.",
+    ),
+    (
+        "not_framable",
+        false,
+        "Framing is for take, picture and footage clips on V1.",
+    ),
+    (
+        "speed_curve",
+        false,
+        "Adjust the speed keys or the clip before this edit.",
+    ),
+];
+
+/// `_timeline_error`: a code the public table knows keeps its code and names
+/// the field that refused; any other code becomes `timeline_unavailable` under
+/// the one public message. A refusal of one op of a batch carries its
+/// `op_index`.
+fn timeline_error_at(code: &str, message: &str, op_index: Option<usize>) -> Response {
+    let known = TIMELINE_ERRORS
+        .iter()
+        .find(|(entry, _, _)| *entry == code);
+    let (code, message) = match known {
+        Some(_) if code != "timeline_unavailable" => (code, message),
+        _ => ("timeline_unavailable", "Timeline is unavailable"),
+    };
+    let (_, retryable, next) = TIMELINE_ERRORS
+        .iter()
+        .find(|(entry, _, _)| *entry == code)
+        .copied()
+        .unwrap_or(("", false, "The timeline was not changed."));
+    let mut body = json!({
+        "code": code,
+        "message": message,
+        "retryable": retryable,
+        "next": next
+    });
+    if let Some(op_index) = op_index {
+        body["op_index"] = json!(op_index);
+    }
+    Json(json!({"error": body})).into_response()
+}
+
 fn timeline_error(code: &str, message: &str) -> Response {
-    let retryable = matches!(
-        code,
-        "timeline_conflict" | "not_found" | "revision_unknown" | "project_conflict"
-    );
-    Json(json!({
-        "error": {
-            "code": code,
-            "message": message,
-            "retryable": retryable,
-            "next": if retryable { "Reload the cut and retry." } else { "The cut was not changed." }
-        }
-    }))
-    .into_response()
+    timeline_error_at(code, message, None)
+}
+
+fn timeline_error_response(error: &cineo_timeline::TimelineError) -> Response {
+    timeline_error_at(&error.code, &error.message, error.op_index)
 }
 
 fn script_error(code: &str, message: &str) -> Response {

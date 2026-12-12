@@ -506,6 +506,12 @@ fn resolve_ref(app: &AppState, directory: &Path, project_id: &str, reference: &s
     }
 }
 
+/// One ref with its private path (the reference's `resolver.resolve_ref`):
+/// the enrich step of an apply names sources and needs the file behind them.
+pub fn resolve(app: &AppState, directory: &Path, project_id: &str, reference: &str) -> Value {
+    resolve_ref(app, directory, project_id, reference)
+}
+
 /// The music lane's pinned recordings (``track_sha256``), in first-seen order.
 fn music_refs(state: &Value) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();

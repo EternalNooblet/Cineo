@@ -2776,6 +2776,45 @@ fn timeline_schema(state: &Value) -> &'static str {
     }
 }
 
+/// The cut as it stands (the reference's `_timeline_current`): its revision
+/// and state, a fresh default document when none was ever written. An apply
+/// reads this first, enriches its ops against it and commits the result.
+pub fn timeline_before(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+) -> Result<(u64, Value), ProjectError> {
+    let (_envelope, revision, state) = timeline_envelope(home, project_id, directory)?;
+    Ok((revision, state))
+}
+
+/// Write an already-computed timeline (the reference's `store.write_timeline`
+/// for an apply): the conflict check, the revision bump and the request record.
+#[allow(clippy::too_many_arguments)]
+pub fn commit_timeline(
+    home: &Path,
+    project_id: &str,
+    directory: Option<&str>,
+    expected_revision: u64,
+    state: Value,
+    label: &str,
+    by: &str,
+    reason: &str,
+    request_id: Option<&str>,
+) -> Result<Value, ProjectError> {
+    write_timeline_envelope(
+        home,
+        project_id,
+        directory,
+        expected_revision,
+        state,
+        label,
+        by,
+        reason,
+        request_id,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn write_timeline_envelope(
     home: &Path,
