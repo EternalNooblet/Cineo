@@ -816,12 +816,34 @@ async fn execute(
         .view(&Value::Object(reference))
         .await
         .map_err(|_| RunFailure::Other)?;
-    // The Python sky colour refinement (`refine_sky_png`) is not ported yet.
     let one_object = matches!(mode, "points" | "box");
+    // w24-edit2 (owner decision 2, Photoshop Select Sky + Refine Edge): a
+    // text mask for "sky" is refined by the picture's colour before it is
+    // returned (image_mask_jobs.refine_sky_png).
+    let sky = mode == "text"
+        && job
+            .spec
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .eq_ignore_ascii_case("sky");
     let (width, height) = (job.width, job.height);
-    let mask = tokio::task::spawn_blocking(move || {
-        cineo_media::mask::mask_from_png(&data, width, height, one_object)
-    })
+    let picture = job.picture.clone();
+    let mask = tokio::task::spawn_blocking(
+        move || -> Result<cineo_media::mask::MaskOutput, cineo_media::mask::MaskError> {
+            let mask = cineo_media::mask::mask_from_png(&data, width, height, one_object)?;
+            if !sky {
+                return Ok(mask);
+            }
+            let (png, bbox, coverage) = cineo_media::sky::refine_sky_png(&mask.png, &picture)?;
+            Ok(cineo_media::mask::MaskOutput {
+                sha256: hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&png)),
+                png,
+                bbox,
+                coverage_pct: coverage,
+            })
+        },
+    )
     .await
     .map_err(|_| RunFailure::Other)?
     .map_err(|_| RunFailure::Other)?;

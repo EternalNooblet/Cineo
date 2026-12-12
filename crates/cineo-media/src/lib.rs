@@ -9,6 +9,7 @@ pub mod marks;
 pub mod mask;
 pub mod peaks;
 pub mod probe;
+pub mod sky;
 
 use std::collections::HashSet;
 use std::fs;

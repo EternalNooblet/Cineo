@@ -4,6 +4,30 @@ All notable changes to Cineo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.81.0] - 2026-12-12
+
+### Added
+
+- Sky colour refinement for AI masks (lane w24-edit2, owner decision 2 —
+  Photoshop Select Sky + Refine Edge / Lightroom Select Sky): a text mask
+  for "sky" from `POST /api/image/mask-job` is refined by the picture's
+  colour before the job answers, ported from the reference's
+  `refine_sky_png` / `refine_sky`. Sky seen through small enclosed gaps
+  (a mast-jib slot) and in the frame's top rows joins the matte; a
+  sky-coloured pixel below the horizon (water reflecting the sky) stays
+  out; thin dark lines through the sky (rigging, a mast) leave it, softly,
+  by their hat over the old sky's local colour. The job's PNG, bbox,
+  coverage and sha256 are the refined matte's.
+- The numerical core in `cineo-media` (`sky.rs`): the reference's
+  `local_colour`, `sky_horizon`, `sky_both_sides` and the normalised-
+  convolution blur with its image pyramid above sigma 6, on the reference's
+  own scipy/numpy conventions — half-sample reflection folded repeatedly,
+  round-half-to-even, raster-order component labels, linear-interpolated
+  median, an exact Euclidean distance transform. A gated cross-check test
+  (`crates/cineo-media/tests/sky_cross.rs`, `CINEO_SKY_CHECK_DIR`) runs
+  both sides on nine synthetic cases and the comparison checks them byte
+  for byte.
+
 ## [0.80.0] - 2026-12-12
 
 ### Added
